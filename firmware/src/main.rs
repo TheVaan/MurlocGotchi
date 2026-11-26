@@ -12,6 +12,7 @@ extern crate alloc;
 mod audio;
 mod clock;
 mod display;
+mod sd;
 mod scene;
 mod touch;
 
@@ -21,6 +22,7 @@ use core::fmt::Write;
 use audio::Audio;
 use display::{Display, PIXELS};
 use embedded_hal::i2c::I2c as _;
+use embedded_sdmmc::Timestamp;
 use scene::Scene;
 use touch::TouchTest;
 use embedded_hal_bus::i2c::RefCellDevice;
@@ -48,6 +50,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// QSPI clock for the panel. 80 MHz (as in the reference firmware) corrupts the picture on
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
+
+/// Run the microSD self test once at boot (task 10).
+const SD_TEST: bool = true;
 
 /// Switch the whole audio path off (debugging: does it disturb anything else?).
 const AUDIO_ENABLED: bool = true;
@@ -303,6 +308,24 @@ fn main() -> ! {
         a.play(audio::JINGLE, Instant::now().duration_since_epoch().as_micros());
     }
 
+    // Task 10: microSD self test (blocks for a few seconds, once). File time stamps use the
+    // local time shown by the clock.
+    let sd_lines = if SD_TEST {
+        let local = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
+        let stamp = Timestamp::from_calendar(local.year, local.month, local.day, local.hour, local.minute, local.second)
+            .unwrap_or(Timestamp::from_calendar(2026, 1, 1, 0, 0, 0).unwrap());
+        sd::selftest(
+            peripherals.SPI3,
+            peripherals.GPIO2,
+            peripherals.GPIO1,
+            peripherals.GPIO3,
+            peripherals.GPIO41,
+            stamp,
+        )
+    } else {
+        Vec::new()
+    };
+
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let (mut frames, mut flush_us, mut draw_us, mut busy_us) = (0u32, 0u64, 0u64, 0u64);
     let (mut max_period_us, mut last_start_us, mut overruns) = (0u64, 0u64, 0u32);
@@ -547,6 +570,9 @@ fn main() -> ! {
                 touch_test.as_ref().map_or(0, |t| t.dots)
             );
             log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
+            for l in &sd_lines {
+                log_line!(delay, "SD {}", l);
+            }
             log_line!(
                 delay,
                 "AUDIO i2s={:?} codec_probe={} codec_init={} pa={} played={} frames={} free={} dma_errors={}",
