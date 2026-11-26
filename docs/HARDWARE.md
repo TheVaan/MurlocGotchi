@@ -90,6 +90,25 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Lautstärke:** Rechteck mit Amplitude 3500 von 32767 (ca. −19 dBFS) und DAC-Lautstärke `0xBF` (≈ 0 dB) ist angenehm; die Töne haben 64 Samples Anstieg und 96 Samples Abfall gegen Knacken (`hw-drivers::tone`)
 - **Auslöser in der Demo:** Jingle beim Start (vier Töne), kurzer Piep bei jedem Tipper, zwei Töne bei jedem Wisch. Gemessen: 29 Töne = 1 Jingle + 17 Tipper + 11 Wischer, Verstärker im Leerlauf aus
 
+## microSD (geprüft am 2026-11-26)
+- **Verdrahtung und Modus:** Der Slot ist wie ein SDMMC-Slot verdrahtet (CLK 2, CMD 1, DAT0 3, DAT3/CS 41, nur DAT0 als Datenleitung). esp-hal hat keinen SDMMC-Host, deshalb läuft die Karte im **SPI-Modus** auf SPI3: CLK = SCK, CMD = MOSI, DAT0 = MISO, DAT3 = CS (GPIO 41, per GPIO gesteuert). Es sind keine zusätzlichen Pull-ups nötig
+- **Start:** Mindestens 74 Takte bei hohem CS und höchstens 400 kHz (`SpiBus::write(&[0xFF; 10])`), danach erst die Karte ansprechen; Init dauerte 2–38 ms. Danach lässt sich der Takt umstellen (`ExclusiveDevice::bus_mut().apply_config`)
+- **Software:** `embedded-sdmmc 0.10` (`default-features = false`, damit kein `log` mitkommt) auf `embedded-hal-bus::ExclusiveDevice`; FAT16/FAT32 bis 2 TB, kein exFAT. Dateien mit 8.3-Namen (`MG_TEST.TXT`), Verzeichnisse per `iterate_dir`, Zeitstempel über eine `TimeSource` (hier die lokale RTC-Zeit)
+- **Getestet:** SDHC/SDXC-Karte mit 15 634 MB, FAT, mit macOS-Altlasten. Datei geschrieben, zurückgelesen und verglichen (OK), Wurzelverzeichnis aufgelistet (5 Einträge), 1-MiB-Datei geschrieben und gelesen. `MG_TEST.TXT` (54 Byte) bleibt auf der Karte, `MG_BENCH.BIN` wird gelöscht
+- **Durchsatz (1 MiB sequenziell, mit CRC-Prüfung, alle Daten korrekt):**
+
+| SPI-Takt | Lesen |
+|---|---|
+| 10 MHz | 606 KB/s |
+| 20 MHz | 828 KB/s |
+| 26 MHz | 912 KB/s |
+| 40 MHz | 1016 KB/s |
+
+  Schreiben: 261 KB/s bei 20 MHz. 40 MHz liegt über der Spezifikation für den Standardmodus (25 MHz), die Daten waren auf dieser Karte trotzdem korrekt; für Kompatibilität mit anderen Karten besser 20–26 MHz verwenden
+- **Engpass ist die CPU, nicht die Leitung:** Bei 20 MHz könnte die Leitung 2,5 MB/s, gemessen werden 0,83. Die CRC-Prüfung in Software kostet nur etwa 8 % (ohne CRC 894 statt 828 KB/s). Pro 512-Byte-Block bleiben bei 10 MHz und bei 40 MHz fast gleich viele Mikrosekunden Festaufwand übrig (ca. 360–390 µs); das passt zu vielen kleinen Einzeltransaktionen (Befehl, Antwort, Token) und den 64-Byte-FIFO-Schritten des blockierenden SPI, ist aber nur geschlossen, nicht einzeln nachgemessen. Hebel dafür: SPI mit DMA, Mehrblock-Lesen
+- **Folgerung für das Sprite-Streaming:** Ein Frame mit ca. 31 KB bei 20 fps braucht ca. 620 KB/s. Das schafft die Karte ab etwa 20 MHz, aber das blockierende Lesen belegt dabei die CPU vollständig (und Zeichnen braucht allein schon 22 ms pro Bild). Für echtes Streaming muss das Lesen über DMA im Hintergrund laufen oder die Frames werden vorab in den PSRAM geladen
+- **Nicht getestet:** Karte im Betrieb ziehen und stecken, exFAT-Karten (Karten ab 64 GB sind werksseitig exFAT), SDMMC-Modus mit 1 Bit, Schreib-Dauertest
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
