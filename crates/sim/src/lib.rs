@@ -1,0 +1,135 @@
+//! The simulator: the game logic and the screens on the PC.
+//!
+//! [`Sim`] holds everything the device holds (game, screens, assets, clock). It is driven either by
+//! a script (headless, writes PNG screenshots; see [`script`]) or by the SDL window
+//! (feature `window`). Time is virtual: the script can let a day pass in one line.
+use murlocgotchi_core::{Rng, Settings, XorShift32};
+use murlocgotchi_gen_assets::{generate_all, png};
+use murlocgotchi_hw_drivers::cst9217::Point;
+use murlocgotchi_hw_drivers::gesture::Gesture;
+use murlocgotchi_ui::fb::{H, W};
+use murlocgotchi_ui::{App, Assets, Event, Framebuffer, MemAssets, Renderer};
+use std::path::Path;
+
+pub mod script;
+
+/// The clock at the start: 2027-01-15 08:00 UTC.
+pub const START_UNIX: u64 = 1_800_000_000;
+
+pub struct Sim {
+    pub app: App,
+    pub assets: Box<dyn Assets>,
+    renderer: Renderer,
+    fb: Framebuffer,
+    rng: XorShift32,
+    /// Virtual milliseconds since the start; the game clock is `START_UNIX + ms / 1000` (plus any
+    /// jump made with `set_unix`).
+    ms: u64,
+    unix_offset: i64,
+    /// What happened, one line per event (sounds, saves, ...).
+    pub log: Vec<String>,
+}
+
+/// The placeholder assets from the generator, in memory.
+pub fn generated_assets() -> MemAssets {
+    let mut m = MemAssets::new();
+    for a in generate_all() {
+        m.insert(&a.path, a.bytes);
+    }
+    m
+}
+
+impl Sim {
+    /// A new device with nothing saved.
+    pub fn new(assets: Box<dyn Assets>) -> Self {
+        Self {
+            app: App::new(Settings::default()),
+            assets,
+            renderer: Renderer::new(),
+            fb: Framebuffer::new(false),
+            rng: XorShift32::new(0x4D47),
+            ms: 0,
+            unix_offset: 0,
+            log: Vec::new(),
+        }
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.ms
+    }
+
+    pub fn now_unix(&self) -> u64 {
+        (START_UNIX as i64 + self.unix_offset + (self.ms / 1000) as i64) as u64
+    }
+
+    fn note(&mut self, events: Vec<Event>) {
+        for e in events {
+            self.log.push(format!("{:>9} ms  {e:?}", self.ms));
+        }
+    }
+
+    /// Let `ms` milliseconds pass (game and animations) and bring the game up to date.
+    pub fn wait_ms(&mut self, ms: u64) {
+        self.ms += ms;
+        let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);
+        self.note(ev);
+    }
+
+    /// Let a long time pass at once, like a clock jump: `offline` uses the rules for a device that
+    /// was off or asleep, otherwise the game runs through the time live.
+    pub fn skip_secs(&mut self, secs: u64, offline: bool) {
+        self.ms += secs * 1000;
+        let ev = if offline {
+            self.app.resume(self.now_unix(), self.ms, &mut self.rng)
+        } else {
+            self.app.update(self.now_unix(), self.ms, &mut self.rng)
+        };
+        self.note(ev);
+    }
+
+    /// Move the clock to the unix time `t` (like setting the RTC), then bring the game up to date.
+    pub fn set_unix(&mut self, t: u64) {
+        let now = self.now_unix();
+        self.unix_offset += t as i64 - now as i64;
+        let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);
+        self.note(ev);
+    }
+
+    pub fn gesture(&mut self, g: Gesture) {
+        let ev = self.app.handle(g, self.now_unix(), self.ms, &mut self.rng);
+        self.note(ev);
+    }
+
+    pub fn tap(&mut self, x: u16, y: u16) {
+        self.gesture(Gesture::Tap(Point { x, y }));
+    }
+
+    pub fn set_screen_off(&mut self, off: bool) {
+        self.app.set_screen_off(off);
+        let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);
+        self.note(ev);
+    }
+
+    pub fn rng(&mut self) -> &mut dyn Rng {
+        &mut self.rng
+    }
+
+    /// Draw the current screen and return the buffer.
+    pub fn render(&mut self) -> &Framebuffer {
+        let (unix, ms) = (self.now_unix(), self.ms);
+        self.renderer.render(&self.app, &mut self.fb, self.assets.as_ref(), unix, ms);
+        &self.fb
+    }
+
+    /// Draw the screen and write it as a PNG file.
+    pub fn screenshot(&mut self, path: &Path) -> std::io::Result<()> {
+        let rgb = self.render().to_rgb();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, png::encode_rgb(W, H, &rgb))
+    }
+}
+
+#[cfg(test)]
+mod tests;

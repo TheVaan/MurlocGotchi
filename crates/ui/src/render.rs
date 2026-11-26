@@ -93,14 +93,14 @@ impl Renderer {
     fn area_select(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, choice: u8) {
         self.background_for(fb, assets, choice, false);
         draw_label(fb, CENTER_X, 58, tr(lang, Key::ChooseArea), 3, WHITE);
-        draw_label(fb, CENTER_X, 330, area_name(lang, choice), 5, WHITE);
+        draw_label(fb, CENTER_X, 314, area_name(lang, choice), 5, WHITE);
         draw_label(fb, AREA_PREV.center_x(), 205, "<", 7, WHITE);
         draw_label(fb, AREA_NEXT.center_x(), 205, ">", 7, WHITE);
         button(fb, AREA_OK, tr(lang, Key::Ok), 3);
         // dots for the position
         for i in 0..6 {
             let c = if i == choice { WHITE } else { rgb565(120, 130, 150) };
-            fill_circle(fb, CENTER_X - 50 + i32::from(i) * 20, 382, 4, c);
+            fill_circle(fb, CENTER_X - 50 + i32::from(i) * 20, 372, 4, c);
         }
     }
 
