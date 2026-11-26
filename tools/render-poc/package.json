@@ -1,0 +1,12 @@
+{
+  "name": "murlocgotchi-render-poc",
+  "private": true,
+  "description": "Proof of concept: render sprite frames from wow.export glTF files",
+  "license": "MIT",
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}

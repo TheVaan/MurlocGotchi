@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body style="margin:0;background:transparent">
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const SIZE = 240;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(SIZE, SIZE);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(2, 3, 4); scene.add(sun);
+
+const gltf = await new GLTFLoader().loadAsync(new URLSearchParams(location.search).get('m'));
+const root = gltf.scene; scene.add(root);
+root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; const m = o.material; m.alphaTest = 0.5; m.transparent = false; } });
+
+// Kamera aus der Bounding-Box der Stand-Pose ableiten (fester Preset)
+const mixer = new THREE.AnimationMixer(root);
+const byName = {}; gltf.animations.forEach(c => byName[c.name] = c);
+mixer.clipAction(gltf.animations[0]).play(); mixer.update(0);
+const box = new THREE.Box3().setFromObject(root, true);
+const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+const h = Math.max(s.x, s.y, s.z) * 1.25;
+const cam = new THREE.OrthographicCamera(-h/2, h/2, h/2, -h/2, 0.01, 100);
+const dir = new THREE.Vector3(Math.sin(0.5), 0.25, Math.cos(0.5)).normalize(); // 3/4-Ansicht
+cam.position.copy(c).addScaledVector(dir, 10); cam.lookAt(c);
+
+window.info = { clips: gltf.animations.map(a => [a.name, a.duration]), size: s.toArray() };
+window.renderClip = (name, fps) => {
+  mixer.stopAllAction();
+  const clip = byName[name] || gltf.animations.find(a => a.name.startsWith(name + ' (')); const act = mixer.clipAction(clip); act.reset().play();
+  const n = Math.max(1, Math.round(clip.duration * fps)); const frames = [];
+  for (let i = 0; i < n; i++) {
+    mixer.setTime(i / fps);
+    renderer.render(scene, cam);
+    frames.push(renderer.domElement.toDataURL('image/png'));
+  }
+  return frames;
+};
+window.ready = true;
+</script></body></html>
