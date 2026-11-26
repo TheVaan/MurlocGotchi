@@ -20,7 +20,7 @@ Quelle: TamaPoke `pin_config.h` (auf dem Board verifiziert), Arduino_GFX, Sensor
 | ES8311 Audio | 0x18 |
 | AXP2101 PMU | 0x34 (geprüft: antwortet, Chip-ID 0x4A) |
 | PCF85063 RTC | 0x51 (geprüft: Zeit lesen und setzen, hält über MCU-Reset) |
-| QMI8658 IMU | 0x6B (antwortet; Zuordnung vermutet, Chip-ID noch nicht gelesen) |
+| QMI8658 IMU | 0x6B (geprüft: Chip-ID 0x05, Beschleunigung gelesen) |
 | TCA9554 IO-Expander | 0x20 (antwortet; Zuordnung vermutet) |
 | ES7210 Mikrofon-ADC | 0x40 (antwortet; wird nicht verwendet) |
 
@@ -132,6 +132,14 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
   | 21 ms PSRAM schreiben | sehr selten |
 
   **Ausgeschlossen:** (1) Puffer läuft leer: kleinster Füllstand beim Nachfüllen immer ca. 21 ms, nie nahe 0, auch in knarzenden Phasen; (2) DMA-Puffer oder Deskriptoren im PSRAM: liegen im internen RAM (`0x3fc9…`); (3) SD-Lesen oder Senden allein als Ursache (beide klingen sauber). **Auffällig:** Auch reines Rechnen ohne Speicherzugriff knarzt leicht; je mehr CPU-Last, desto mehr Knarzen. Offene Vermutungen (ungeprüft): Versorgungs- oder Einstreuungseffekt durch Lastwechsel (12 Hz-Muster) auf Codec/Verstärker, der erst am Tonende (Signal fällt auf null) hörbar wird; oder ein Detail des Tonende-Pfads (Rampe, Stille) im Codec. Nächste Experimente: Verstärker an und Codec still mit CPU-Last (knarzt es auch ohne Töne?), Rampe am Tonende verlängern, DAC-Lautstärke senken, Last gleichmäßiger verteilen
+
+## IMU QMI8658 (geprüft am 2026-11-26)
+- **Adresse und Chip:** I2C 0x6B am gemeinsamen Bus, WHO_AM_I (Register 0x00) liefert 0x05. Damit ist auch die Zuordnung dieser Adresse bestätigt
+- **Konfiguration (aus dem Gedächtnis, durch Messung bestätigt):** Reset (Register 0x60 ← 0xB0, 15 ms warten), CTRL1 (0x02) ← 0x40 (Adress-Auto-Inkrement, Little-Endian), CTRL2 (0x03) ← 0x16 (±4 g), CTRL7 (0x08) ← 0x01 (Beschleunigungssensor an; das Gyroskop bleibt aus). Daten: STATUS0 (0x2D) Bit 0 = neues Sample, Beschleunigung X/Y/Z ab 0x35 (je 16 Bit, Little-Endian), 8192 LSB pro g bei ±4 g
+- **Selbstprüfung über die Schwerkraft:** Im Ruhezustand liegt der Betrag der Beschleunigung bei 958–970 mg, also etwa 1 g (4 % darunter, vermutlich Kalibrierung ohne Offset-Abgleich). Das bestätigt Registerwahl, Byte-Reihenfolge und Empfindlichkeit zugleich. Ein Vektor wie `[455, 96, -842] mg` zeigt, dass das Board nicht ganz flach liegt
+- **Abtastrate:** Gemessen ca. 58 Samples pro Sekunde, **unabhängig vom Raten-Code** in CTRL2 (0x13, 0x15 und 0x16 versucht, alle 57–58 Hz). Die Ursache ist nicht geklärt (der Code wirkt nicht wie vermutet, oder das Sample-Flag ist anders gelagert). Für Schütteln mehr als genug, für schnellere Auswertung offen
+- **Schüttel-Erkennung (`hw-drivers::shake`):** Nur der Betrag der Beschleunigung wird bewertet, die Lage des Geräts spielt keine Rolle. Ein „Treffer“ ist eine Abweichung von mindestens 500 mg von 1 g (erst nach Rückkehr auf unter 250 mg zählt der nächste); vier Treffer innerhalb einer Sekunde sind ein Schütteln, danach 1,5 s Sperre. Auf dem Board: kräftiges Schütteln wird erkannt (4 von 4 Versuchen im Zähler), Klopfen, langsames Kippen und sanftes Wackeln lösen nichts aus. Rückmeldung in der Demo: gelber Balken oben für 0,6 s und ein dreiteiliges Zwitschern
+- **Nicht getestet:** Gyroskop, Neigungswinkel, Wake-on-Motion für den Schlaf, FIFO, Verhalten im fertigen Gehäuse (dort ändern sich Lage und Dämpfung), Schwellen bei unterschiedlich kräftigem Schütteln
 
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
