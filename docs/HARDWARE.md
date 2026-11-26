@@ -61,6 +61,16 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Log stört die Animation:** Jede Log-Zeile blockiert auf dem USB-Puffer und kostet ein bis mehrere Bilder. Im Spike nur alle 10 s loggen; die Demo-Firmware soll im Normalbetrieb nicht loggen
 - **Init:** `INIT_SEQUENCE` aus `hw-drivers` läuft unverändert (Sleep-Out, 0xC4=0x80, COLMOD 0x55, TE, 0x53=0x20, Helligkeit, Display-On); Reset-Puls 10/20/120 ms
 
+## Touch CST9217 (geprüft am 2026-11-26)
+- **Verdrahtung:** I2C 0x5A am gemeinsamen Bus, INT = GPIO 11 (active low, Pull-up), RST = GPIO 40
+- **Reset:** RST 10 ms auf Low, dann High und 100 ms warten genügt; eine ID-Abfrage ist nicht nötig (damit entfällt auch der Hardware-Reset „nach dem Kommandomodus“)
+- **Report (bestätigt):** `[06, XH, YH, XL|YL, 00, Anzahl, AB, 00, 00, 00]` mit `x = XH<<4 | XL>>4`, `y = YH<<4 | YL&F`; `06` = gedrückt, Anzahl 1, `AB` = Gültigkeitsmarke. Das Loslassen kommt als Report mit Status `00` (Anzahl 1, `AB`). Beispiel: Druck `06 15 15 A1 …`, Loslassen `00 0E 01 03 …`
+- **Spiegelung (bestätigt):** X und Y müssen gespiegelt werden (`465 − x`, `465 − y`); Punkte erscheinen in allen vier Quadranten an der Fingerposition, Farben pro Quadrant stimmen
+- **Takt der Meldungen:** ein INT-Impuls pro Report, bei bewegtem Finger rund 100 pro Sekunde (728 Flanken bei einer Testrunde mit Zeichnen und Wischen)
+- **Falle 1: nur nach INT-Flanke lesen.** Wer zusätzlich liest, solange INT niedrig ist (Pegel), erwischt den Controller im falschen Moment: Er hält dann die Leitung fest und der I2C-Aufruf kommt nie zurück. Beobachtet: Firmware friert nach wenigen Berührungen komplett ein (kein Panik-Text, Statuszeilen hören auf; ein Lese-Skript mit `tcsetattr` hängt dann ebenfalls). Lösung: GPIO-Interrupt auf fallende Flanke zählt die Impulse (`firmware/src/touch.rs`), gelesen wird genau einmal pro Flanke (Lesevorgänge = Flanken)
+- **Falle 2: I2C-Software-Timeout setzen.** esp-hal blockiert im Standard ohne Software-Timeout für immer. `Config::with_software_timeout(SoftwareTimeout::Transaction(Duration::from_millis(50)))` macht aus dem Einfrieren einen Fehler. Gilt für den ganzen Bus (auch PMU, RTC)
+- **Gesten:** `GestureDetector` aus `hw-drivers`: unter 60 px Bewegung = Tap, sonst Wisch in der dominanten Achse. Ein Finger gilt nach 120 ms ohne Report als losgelassen. Auf dem Board erkannt: Tap, Wisch links, rechts, hoch, runter (je Richtung mehrfach, ohne Fehlklassifikation)
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
@@ -74,7 +84,7 @@ Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup
   - PWR-Langdruck (geprüft): wird nach ca. 2 s Halten als `Long` gemeldet (2 von 2 Drücken); ein längeres Halten (Board schaltet sich ab) wurde nicht ausprobiert
   - **Noch nicht geprüft:** Lade-Flag (Akku war voll, `chg=false`), Verhalten ohne Akku
 - PCF85063: Zeit ab Register 0x04, BCD, Bit 7 der Sekunden = Oszillator-Stopp
-- CST9217: Register 0xD000, 10 Byte, Quittung 0xAB nach dem Lesen
+- CST9217 (geprüft): Register 0xD000 lesen (10 Byte), danach `D0 00 AB` schreiben (Quittung); Details im Abschnitt „Touch CST9217“
 - CO5300: Befehle siehe `co5300.rs` (0x11, 0x29, 0x2A/2B/2C, 0x3A, 0x51, 0x53, 0xC4)
 
 ## Credits
