@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/assets-format", "crates/hw-drivers"]
+members = ["crates/core", "crates/assets-format", "crates/hw-drivers", "crates/gen-assets"]
 # The firmware needs the Xtensa toolchain (espup) and is built on its own.
 exclude = ["firmware"]
 
@@ -8,3 +8,7 @@ exclude = ["firmware"]
 edition = "2021"
 license = "MIT"
 version = "0.1.0"
+
+# The asset generator draws a lot of pixels; unoptimized it is far too slow for its tests.
+[profile.dev.package.murlocgotchi-gen-assets]
+opt-level = 3
