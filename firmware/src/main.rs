@@ -1,31 +1,42 @@
 //! Phase 0 hardware spike (work in progress).
 //!
-//! Done on the board: boot, USB log, PSRAM heap + 434 KB framebuffer (tasks 1/2).
-//! Task 3 (this file): shared I2C bus, bus scan, AXP2101 (display rail, battery, charge,
-//! USB, PWR button). The remaining steps (QSPI display, touch, audio, SD, ...) are tracked
-//! in docs/HANDOVER.md. Driver logic that does not depend on the chip lives in
-//! `crates/hw-drivers` and is covered by host unit tests.
+//! Done on the board: boot, USB log, PSRAM heap + framebuffer (tasks 1/2), shared I2C bus and
+//! AXP2101 (task 3). Task 4 (this file): CO5300 over QSPI + DMA, test image, fps in the log.
+//! The remaining steps (touch, audio, SD, ...) are tracked in docs/HANDOVER.md. Driver logic
+//! that does not depend on the chip lives in `crates/hw-drivers` (host unit tests).
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod display;
+
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
+use display::{rgb565, Display, PIXELS};
 use embedded_hal::i2c::I2c as _;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_backtrace as _;
 use esp_hal::{
     delay::Delay,
+    gpio::{Level, Output, OutputConfig},
     i2c::master::{Config as I2cConfig, I2c},
     main,
+    spi::{
+        master::{Config as SpiConfig, Spi},
+        Mode,
+    },
     time::{Instant, Rate},
 };
 use murlocgotchi_hw_drivers::axp2101::{self, Axp2101, BatteryCache, ButtonEvent};
 use murlocgotchi_hw_drivers::co5300::{HEIGHT, WIDTH};
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+/// QSPI clock for the panel. 80 MHz (as in the reference firmware) corrupts the picture on
+/// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
+const SPI_MHZ: u32 = 40;
 
 /// Fixed-size line buffer so a status line goes out in a single write.
 ///
@@ -68,6 +79,41 @@ macro_rules! log_line {
     }};
 }
 
+/// Colour bars, grey ramp, edge circle (checks the column offset) and a centre cross.
+fn draw_test_image(d: &mut Display) {
+    d.fill_rect(0, 0, WIDTH as i32, HEIGHT as i32, rgb565(0, 0, 0));
+
+    // 8 vertical bars: white, yellow, cyan, green, magenta, red, blue, black.
+    let bars = [
+        (255, 255, 255),
+        (255, 255, 0),
+        (0, 255, 255),
+        (0, 255, 0),
+        (255, 0, 255),
+        (255, 0, 0),
+        (0, 0, 255),
+        (40, 40, 40),
+    ];
+    let bw = WIDTH as i32 / 8;
+    for (i, (r, g, b)) in bars.iter().enumerate() {
+        d.fill_rect(i as i32 * bw, 100, bw + 1, 160, rgb565(*r, *g, *b));
+    }
+
+    // Grey ramp below the bars.
+    for x in 0..WIDTH as i32 {
+        let v = (x * 255 / (WIDTH as i32 - 1)) as u8;
+        d.fill_rect(x, 270, 1, 40, rgb565(v, v, v));
+    }
+
+    // Circle on the outer edge: if the offset is wrong it is cut off on one side.
+    let c = WIDTH as i32 / 2;
+    d.circle_outline(c, c, c - 1, 3, rgb565(255, 255, 255));
+
+    // Centre cross.
+    d.fill_rect(c - 15, c - 1, 30, 2, rgb565(255, 0, 0));
+    d.fill_rect(c - 1, c - 15, 2, 30, rgb565(255, 0, 0));
+}
+
 #[main]
 fn main() -> ! {
     let config = esp_hal::Config::default();
@@ -77,12 +123,11 @@ fn main() -> ! {
     // Heap in external PSRAM (8 MB OPI on the ESP32-S3R8).
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
 
-    // Task 2 acceptance: the full RGB565 framebuffer (466*466*2 = 434 KB) must fit.
-    let pixels = WIDTH as usize * HEIGHT as usize;
+    // Task 2: the full RGB565 framebuffer (466*466*2 = 434 KB) must fit.
     let mut fb: Vec<u16> = Vec::new();
-    let fb_ok = fb.try_reserve_exact(pixels).is_ok();
+    let fb_ok = fb.try_reserve_exact(PIXELS).is_ok();
     if fb_ok {
-        fb.resize(pixels, 0);
+        fb.resize(PIXELS, 0);
     }
 
     // Task 3: one I2C bus (SDA 15, SCL 14) shared by PMU, RTC, touch, codec, IMU, IO expander.
@@ -95,7 +140,6 @@ fn main() -> ! {
     .with_scl(peripherals.GPIO14);
     let bus = RefCell::new(i2c);
 
-    // Bus scan: which addresses ack? (verifies the [ungeprueft] addresses in HARDWARE.md)
     let mut found = [0u8; 16];
     let mut n_found = 0;
     {
@@ -113,64 +157,109 @@ fn main() -> ! {
     // The OLED VDD hangs on BLDO1: 3.3 V before any display init.
     let rail_ok = pmu.enable_display_rail(3300).is_ok();
     let irq_ok = pmu.enable_button_irq().is_ok();
-
     let mut battery = BatteryCache::new();
     let (mut short_presses, mut long_presses) = (0u32, 0u32);
 
+    // Task 4: CO5300 on SPI2 (SCLK 38, CS 12, SIO0-3 = GPIO 4-7), reset on GPIO 39.
+    let spi = Spi::new(
+        peripherals.SPI2,
+        SpiConfig::default()
+            .with_frequency(Rate::from_mhz(SPI_MHZ))
+            .with_mode(Mode::_0),
+    )
+    .unwrap()
+    .with_sck(peripherals.GPIO38)
+    .with_cs(peripherals.GPIO12)
+    .with_sio0(peripherals.GPIO4)
+    .with_sio1(peripherals.GPIO5)
+    .with_sio2(peripherals.GPIO6)
+    .with_sio3(peripherals.GPIO7)
+    .with_dma(peripherals.DMA_CH0);
+    let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
+    let mut disp = Display::new(spi, rst, fb);
+    let init = disp.init(&delay);
+    draw_test_image(&mut disp);
+    let first_flush = disp.flush();
+
+    let (mut frames, mut flush_us) = (0u32, 0u64);
+    let mut window_start = Instant::now();
+    let mut marker_x = 0i32;
+    let mut seconds = 0u32;
+
     loop {
-        let t = Instant::now().duration_since_epoch().as_millis();
+        // Animated marker below the ramp: every frame differs.
+        disp.fill_rect(0, 330, WIDTH as i32, 40, rgb565(0, 0, 0));
+        disp.fill_rect(marker_x, 330, 40, 40, rgb565(255, 128, 0));
+        marker_x = (marker_x + 7) % (WIDTH as i32 - 40);
 
-        // Wait one second, polling the PWR button every 50 ms.
-        let start = Instant::now();
-        while start.elapsed().as_millis() < 1000 {
-            match pmu.poll_button() {
-                Ok(Some(ButtonEvent::Short)) => {
-                    short_presses += 1;
-                    log_line!(delay, "BTN short #{}", short_presses);
-                }
-                Ok(Some(ButtonEvent::Long)) => {
-                    long_presses += 1;
-                    log_line!(delay, "BTN long #{}", long_presses);
-                }
-                _ => {}
+        let t0 = Instant::now();
+        let flushed = disp.flush();
+        flush_us += t0.elapsed().as_micros();
+        frames += 1;
+
+        match pmu.poll_button() {
+            Ok(Some(ButtonEvent::Short)) => {
+                short_presses += 1;
+                log_line!(delay, "BTN short #{}", short_presses);
             }
-            delay.delay_millis(50);
+            Ok(Some(ButtonEvent::Long)) => {
+                long_presses += 1;
+                log_line!(delay, "BTN long #{}", long_presses);
+            }
+            _ => {}
         }
 
-        if fb_ok {
-            log_line!(delay, "FB ok {} B t={}", fb.len() * 2, t);
-        } else {
-            log_line!(delay, "FB FAIL t={}", t);
+        let elapsed_ms = window_start.elapsed().as_millis();
+        if elapsed_ms >= 1000 {
+            seconds += 1;
+            let fps_x10 = frames as u64 * 10_000 / elapsed_ms.max(1);
+            let flush_ms_x10 = flush_us / frames.max(1) as u64 / 100;
+            log_line!(
+                delay,
+                "DISP fps={}.{} flush={}.{}ms spi={}MHz init={:?} first={:?} now={:?}",
+                fps_x10 / 10,
+                fps_x10 % 10,
+                flush_ms_x10 / 10,
+                flush_ms_x10 % 10,
+                SPI_MHZ,
+                init,
+                first_flush,
+                flushed
+            );
+            if seconds % 3 == 1 {
+                let t =Instant::now().duration_since_epoch().as_millis();
+                let mut scan = Line::new();
+                let _ = write!(scan, "I2C found:");
+                for a in &found[..n_found] {
+                    let _ = write!(scan, " {:02X}", a);
+                }
+                let _ = scan.write_str("\r\n");
+                scan.emit();
+                delay.delay_millis(20);
+                log_line!(
+                    delay,
+                    "PMU id={:?} (want {}) rail={} irq={} fb={} t={}",
+                    chip_id,
+                    axp2101::EXPECTED_CHIP_ID,
+                    rail_ok,
+                    irq_ok,
+                    fb_ok,
+                    t
+                );
+                let pct = battery.get(t, || pmu.battery_percent()).ok();
+                log_line!(
+                    delay,
+                    "PMU bat={:?}% usb={:?} chg={:?} short={} long={}",
+                    pct,
+                    pmu.usb_present().ok(),
+                    pmu.is_charging().ok(),
+                    short_presses,
+                    long_presses
+                );
+            }
+            frames = 0;
+            flush_us = 0;
+            window_start = Instant::now();
         }
-
-        let mut scan = Line::new();
-        let _ = write!(scan, "I2C found:");
-        for a in &found[..n_found] {
-            let _ = write!(scan, " {:02X}", a);
-        }
-        let _ = scan.write_str("\r\n");
-        scan.emit();
-        delay.delay_millis(20);
-
-        log_line!(
-            delay,
-            "PMU id={:?} (want {}) rail={} irq={}",
-            chip_id,
-            axp2101::EXPECTED_CHIP_ID,
-            rail_ok,
-            irq_ok
-        );
-
-        let pct = battery.get(t, || pmu.battery_percent()).ok();
-        log_line!(
-            delay,
-            "PMU bat={:?}% present={:?} usb={:?} chg={:?} short={} long={}",
-            pct,
-            pmu.battery_present().ok(),
-            pmu.usb_present().ok(),
-            pmu.is_charging().ok(),
-            short_presses,
-            long_presses
-        );
     }
 }
