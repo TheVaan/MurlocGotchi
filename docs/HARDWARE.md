@@ -36,6 +36,16 @@ Quelle: TamaPoke `pin_config.h` (auf dem Board verifiziert), Arduino_GFX, Sensor
 4. **CST9217:** erste Init schlägt manchmal fehl; nach der ID-Abfrage bleibt der Chip im Kommandomodus → Reset nach dem Init; X und Y spiegeln (Panel 180° gedreht); nur lesen, wenn INT ausgelöst hat
 5. **ES8311:** MCLK = GPIO 42; Init-Sequenz aus TamaPoke `audio.cpp`
 6. **AXP2101:** Akkustand höchstens alle ~2 s abfragen (`BatteryCache`), sonst flackert die Anzeige
+7. **PSRAM (geprüft):** Das Board hat 8 MB **Octal**-PSRAM. esp-hal 1.0 nimmt standardmäßig `quad`; deshalb `ESP_HAL_CONFIG_PSRAM_MODE = "octal"` in `firmware/.cargo/config.toml`. Die 434-KB-Framebuffer-Allokation (`Vec<u16>`, 466×466) funktioniert damit. Die esp-hal-Docs verlangen für PSRAM-Code einen Release-Build
+8. **USB-Log:** `esp-println` liest das Log-Level zur Compile-Zeit aus `ESP_LOG` (gesetzt in `.cargo/config.toml`); ohne die Variable bleibt das Log stumm
+9. **USB-Log unter WSL/usbipd:** Der USB-Serial-JTAG-Puffer wird über USB/IP langsam geleert, zerstückelte `println!`-Ausgaben verlieren Bytes (es kamen nur Präfixe an). Zuverlässig ist eine Zeile pro Schreibaufruf (Stack-Puffer, `esp_println::print!("{}", zeile)`), ohne Farbcodes (Feature `colors` aus)
+
+## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
+Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
+- Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
+- Pro Sitzung: eine WSL-Shell offen halten, dann `usbipd attach --wsl Ubuntu --busid <BUSID> --auto-attach`; im Kernel liegt `cdc_acm` nur als Modul vor (`sudo modprobe cdc_acm`, steht in `/etc/wsl.conf` als Boot-Befehl); `/dev/ttyACM0` gehört root (`sudo chmod 666`, nach jedem Neuauftauchen nötig)
+- **Reset:** `espflash` per DTR/RTS (Hard-Reset) landet über usbipd im Download-Modus (`boot:0x23 DOWNLOAD`, „waiting for download“), die Firmware läuft nicht. Lösung: `espflash flash --after watchdog-reset …`. Ein reines `espflash reset` oder `board-info` hinterlässt dieselbe Lage; dann Kabel ab- und anstecken oder RESET drücken
+- `espflash monitor` verbindet nicht ohne Bootloader-Reset; zum Mitlesen den Port direkt mit einem Python-Skript lesen
 
 ## Register (in `crates/hw-drivers`, host-getestet, Hardware-Abgleich offen)
 - AXP2101: Status1 0x00 (Bit 5 VBUS), Status2 0x01 (Bits 6:5 Laderichtung), LDO-Enable 0x90 (Bit 4 BLDO1), BLDO1-Spannung 0x96 ((mV−500)/100), IRQ-Enable 0x41, IRQ-Status 0x49 (Bit 3 kurz, Bit 2 lang), Akku-% 0xA4
