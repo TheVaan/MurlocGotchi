@@ -33,20 +33,52 @@ pub fn blend565(dst: u16, src: u16, a: u8) -> u16 {
 }
 
 /// Blit `sprite` onto a framebuffer of `fb_w` x `fb_h` at (x, y) (may be partly off-screen).
+/// The framebuffer holds native RGB565 values.
 pub fn blit(fb: &mut [u16], fb_w: usize, fb_h: usize, sprite: &Sprite, x: i32, y: i32) {
-    for sy in 0..sprite.height as i32 {
-        let dy = y + sy;
-        if dy < 0 || dy >= fb_h as i32 {
-            continue;
-        }
-        for sx in 0..sprite.width as i32 {
-            let dx = x + sx;
-            if dx < 0 || dx >= fb_w as i32 {
+    blit_impl::<false>(fb, fb_w, fb_h, sprite, x, y);
+}
+
+/// Like [`blit`] for a framebuffer that stores big-endian RGB565 (high byte first, as the
+/// display's DMA wants it). Sprite pixels stay native RGB565.
+pub fn blit_be(fb: &mut [u16], fb_w: usize, fb_h: usize, sprite: &Sprite, x: i32, y: i32) {
+    blit_impl::<true>(fb, fb_w, fb_h, sprite, x, y);
+}
+
+fn blit_impl<const BE: bool>(
+    fb: &mut [u16],
+    fb_w: usize,
+    fb_h: usize,
+    sprite: &Sprite,
+    x: i32,
+    y: i32,
+) {
+    // Visible part of the sprite, so the inner loop needs no per-pixel clipping.
+    let sx0 = (-x).max(0);
+    let sx1 = (fb_w as i32 - x).min(sprite.width as i32);
+    let sy0 = (-y).max(0);
+    let sy1 = (fb_h as i32 - y).min(sprite.height as i32);
+    if sx0 >= sx1 || sy0 >= sy1 {
+        return;
+    }
+    for sy in sy0..sy1 {
+        let src_row = sy as usize * sprite.width as usize;
+        let dst_row = (y + sy) as usize * fb_w;
+        for sx in sx0..sx1 {
+            let a = sprite.alpha[src_row + sx as usize];
+            if a == 0 {
                 continue;
             }
-            let si = (sy as usize) * sprite.width as usize + sx as usize;
-            let di = dy as usize * fb_w + dx as usize;
-            fb[di] = blend565(fb[di], sprite.pixels[si], sprite.alpha[si]);
+            let di = dst_row + (x + sx) as usize;
+            let src = sprite.pixels[src_row + sx as usize];
+            fb[di] = if BE {
+                if a == 255 {
+                    src.swap_bytes()
+                } else {
+                    blend565(fb[di].swap_bytes(), src, a).swap_bytes()
+                }
+            } else {
+                blend565(fb[di], src, a)
+            };
         }
     }
 }
@@ -96,6 +128,35 @@ mod tests {
         assert_eq!(fb[8], 0xFFFF);
         assert_eq!(fb.iter().filter(|&&p| p != 0).count(), 1);
         blit(&mut fb, 3, 3, &s, -5, -5); // fully off-screen
+    }
+
+    #[test]
+    fn blit_be_matches_blit_on_swapped_buffer() {
+        // A 4x4 sprite with opaque, transparent and half-transparent pixels.
+        let px: [u16; 16] = core::array::from_fn(|i| 0x1111u16.wrapping_mul(i as u16 + 1));
+        let al: [u8; 16] = core::array::from_fn(|i| [0, 255, 128, 77][i % 4]);
+        let s = Sprite { width: 4, height: 4, pixels: &px, alpha: &al };
+        let bg: [u16; 36] = core::array::from_fn(|i| 0x0421u16.wrapping_mul(i as u16 + 3));
+
+        let mut native = bg;
+        blit(&mut native, 6, 6, &s, 1, 2);
+
+        let mut swapped = bg.map(u16::swap_bytes);
+        blit_be(&mut swapped, 6, 6, &s, 1, 2);
+
+        assert_eq!(swapped.map(u16::swap_bytes), native);
+    }
+
+    #[test]
+    fn blit_clips_every_edge() {
+        let (px, al) = ([0xFFFFu16; 9], [255u8; 9]);
+        let s = Sprite { width: 3, height: 3, pixels: &px, alpha: &al };
+        let cases = [(-1, -1, 4), (3, 3, 4), (-2, 4, 1), (4, -2, 1), (0, 0, 9), (4, 0, 3), (5, 0, 0), (0, 5, 0)];
+        for (x, y, visible) in cases {
+            let mut fb = [0u16; 25];
+            blit(&mut fb, 5, 5, &s, x, y);
+            assert_eq!(fb.iter().filter(|&&p| p != 0).count(), visible, "at ({x},{y})");
+        }
     }
 
     #[test]
