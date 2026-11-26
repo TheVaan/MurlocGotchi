@@ -20,6 +20,7 @@ Die erste Sitzung lief ohne Board. Die zweite lief auf einem Windows-PC mit WSL2
 - `docs/HARDWARE.md` (Pins, Adressen, Init-Reihenfolge, Stolperfallen inkl. WSL-Setup)
 
 ## Offen (Reihenfolge laut Auftrag)
+0. Dirty-Rect-Flush gegen Tearing (Zeilenbänder des Framebuffers, `Display::flush_rows`), spätestens zusammen mit Aufgabe 6; die Firmware läuft derzeit auf festem 30-fps-Raster (`FRAME_US`) mit Log alle 10 s
 1. Aufgaben 5–12: Helligkeit und Display aus/an (Methoden sind schon da, nur noch am PWR-Taster verdrahten), Sprite-Blitting (Alpha-Blit liegt in `hw-drivers::sprite`, Framebuffer ist byte-vertauscht!), Touch-INT, RTC, ES8311+I2S, SD, IMU, Sleep
 2. Alle Register/Befehle in `hw-drivers` gegen das Board prüfen (in HARDWARE.md als [ungeprüft] markiert), insbesondere CO5300-Init, AXP2101-Register, CST9217-Frameformat
 3. Messwerte nachtragen: fps (Ziel ≥ 20), SD-Durchsatz, Stromaufnahme
@@ -27,7 +28,7 @@ Die erste Sitzung lief ohne Board. Die zweite lief auf einem Windows-PC mit WSL2
 
 ## Messwerte
 - Framebuffer 434 312 Byte in PSRAM
-- Display: Vollbild-Flush 24,0 ms bei 40 MHz QSPI, ≈ 36 fps inklusive Zeichnen und PMU-Abfrage (bei 80 MHz würden es 60 fps, aber das Bild ist dort verfälscht)
+- Display: Vollbild-Flush 24,0 ms bei 40 MHz QSPI, ≈ 36 fps ungebremst inklusive Zeichnen und PMU-Abfrage (bei 80 MHz würden es 60 fps, aber das Bild ist dort verfälscht). Mit festem Raster 30,0 fps, größter Bildabstand 33,3 ms, 0 überzogene Frames in 10 s (Arbeit pro Bild 27,9 ms). Sichtbar bleiben kurzes Tearing alle ~6 s und ein Hänger pro Log-Zeile
 - Noch offen: SD-Durchsatz, Stromaufnahme
 
 ## Empfehlung zur Variante
