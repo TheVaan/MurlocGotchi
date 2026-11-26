@@ -58,6 +58,18 @@ pub const OFFLINE_FLOOR: u8 = 15;
 /// One poop per this many offline minutes (awake only).
 pub const OFFLINE_POOP_MINUTES: u32 = 240;
 
+/// The night window in local hours: from `NIGHT_START_HOUR` (inclusive) to `NIGHT_END_HOUR`
+/// (exclusive). May cross midnight (start above end) or not.
+pub const NIGHT_START_HOUR: u8 = 0;
+pub const NIGHT_END_HOUR: u8 = 6;
+/// The background shows day from this local hour (inclusive) to the next one (exclusive).
+pub const DAY_START_HOUR: u8 = 6;
+pub const DAY_END_HOUR: u8 = 20;
+/// Time zone offsets: steps of 15 minutes from -12 h to +14 h.
+pub const TZ_MIN_MINUTES: i16 = -12 * 60;
+pub const TZ_MAX_MINUTES: i16 = 14 * 60;
+pub const TZ_STEP_MINUTES: i16 = 15;
+
 pub const SKIN_COUNT: u8 = 2;
 pub const FOOD_KINDS: u8 = 3;
 
