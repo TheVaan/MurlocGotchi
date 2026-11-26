@@ -1,0 +1,307 @@
+use super::*;
+use crate::game::{Area, Catchup, Needs};
+
+const T0: u64 = 1_800_000_000;
+const DAY: u64 = 86_400;
+
+struct Fixed(u32);
+impl Rng for Fixed {
+    fn below(&mut self, n: u32) -> u32 {
+        self.0.min(n - 1)
+    }
+}
+
+/// A baby hatched with skin 1 and favourite food 1.
+fn baby() -> Game {
+    let mut g = Game::new(T0, Area::ElwynnForest);
+    g.advance(T0 + 180, Catchup::Live, &mut Fixed(1));
+    assert_eq!((g.skin, g.favorite_food), (1, 1));
+    g
+}
+
+fn needs(food: u8, joy: u8, energy: u8, hygiene: u8) -> Needs {
+    Needs { food, joy, energy, hygiene }
+}
+
+// ---- feeding ----
+
+#[test]
+fn a_plain_food_gives_25_food_and_nothing_else() {
+    let mut g = baby();
+    g.needs = needs(50, 60, 70, 80);
+    let out = g.feed(0).unwrap();
+    assert_eq!(g.needs, needs(75, 60, 70, 80));
+    assert_eq!(out, Outcome::default());
+    assert!(!g.favorite_known);
+}
+
+#[test]
+fn the_favourite_food_gives_more_joy_a_heart_and_is_found_out() {
+    let mut g = baby();
+    g.needs = needs(50, 60, 70, 80);
+    let out = g.feed(1).unwrap();
+    assert_eq!(g.needs, needs(85, 70, 70, 80));
+    assert!(out.heart && out.favorite_found);
+    assert!(g.favorite_known);
+    // Fed again: still loved, but no longer a discovery.
+    g.needs.food = 50;
+    let out = g.feed(1).unwrap();
+    assert!(out.heart && !out.favorite_found);
+}
+
+#[test]
+fn feeding_stops_at_100_and_a_full_murloc_refuses() {
+    let mut g = baby();
+    g.needs.food = 90;
+    g.feed(0).unwrap();
+    assert_eq!(g.needs.food, 100);
+    let before = g.clone();
+    assert_eq!(g.feed(0), Err(ActionError::Full));
+    assert_eq!(g.feed(1), Err(ActionError::Full));
+    assert_eq!(g.feed_candy(), Err(ActionError::Full));
+    assert_eq!(g, before, "a refused action changes nothing");
+}
+
+#[test]
+fn an_unknown_food_is_refused() {
+    let mut g = baby();
+    let before = g.clone();
+    assert_eq!(g.feed(3), Err(ActionError::UnknownFood));
+    assert_eq!(g, before);
+}
+
+#[test]
+fn the_candy_gives_food_and_joy_but_adds_weight() {
+    let mut g = baby();
+    g.needs = needs(50, 60, 70, 80);
+    g.feed_candy().unwrap();
+    assert_eq!(g.needs, needs(60, 72, 70, 80));
+    assert_eq!(g.weight, 12);
+    g.needs.food = 50;
+    g.weight = 95;
+    g.feed_candy().unwrap();
+    assert_eq!(g.weight, 100, "weight is capped");
+}
+
+// ---- playing ----
+
+#[test]
+fn the_simple_play_form_gives_joy_and_costs_energy_and_food() {
+    let mut g = baby();
+    g.needs = needs(50, 40, 50, 80);
+    let out = g.play().unwrap();
+    assert_eq!(g.needs, needs(45, 65, 40, 80));
+    assert!(out.heart);
+}
+
+#[test]
+fn the_mini_game_joy_is_5_plus_2_per_point_up_to_35() {
+    let joy_after = |score: u32| {
+        let mut g = baby();
+        g.needs = needs(80, 40, 80, 80);
+        g.play_result(score).unwrap();
+        g.needs.joy
+    };
+    assert_eq!(joy_after(0), 45);
+    assert_eq!(joy_after(10), 65);
+    assert_eq!(joy_after(15), 75);
+    assert_eq!(joy_after(16), 75, "capped at +35 in total");
+    assert_eq!(joy_after(500), 75);
+}
+
+#[test]
+fn the_mini_game_costs_energy_and_food_but_never_below_5() {
+    let mut g = baby();
+    g.needs = needs(80, 40, 80, 80);
+    g.play_result(10).unwrap();
+    assert_eq!((g.needs.energy, g.needs.food), (65, 75)); // energy -(10 + 10/2)
+
+    let mut g = baby();
+    g.needs = needs(8, 40, 8, 80);
+    g.play_result(0).unwrap();
+    assert_eq!((g.needs.energy, g.needs.food), (5, 5));
+    g.play_result(10).unwrap();
+    assert_eq!((g.needs.energy, g.needs.food), (5, 5), "already at the floor stays there");
+
+    let mut g = baby();
+    g.needs = needs(3, 40, 2, 80);
+    g.play_result(10).unwrap();
+    assert_eq!((g.needs.energy, g.needs.food), (2, 3), "a value under the floor is not raised");
+}
+
+#[test]
+fn the_mini_game_burns_weight_and_shows_a_heart_from_5_points() {
+    let mut g = baby();
+    g.weight = 30;
+    assert!(!g.play_result(4).unwrap().heart);
+    assert_eq!(g.weight, 22);
+    assert!(g.play_result(5).unwrap().heart);
+    assert_eq!(g.weight, 12);
+    g.play_result(20).unwrap();
+    assert_eq!(g.weight, 0);
+}
+
+// ---- clean, caress ----
+
+#[test]
+fn the_bath_clears_the_poops_and_restores_hygiene() {
+    let mut g = baby();
+    g.poops = 3;
+    g.needs.hygiene = 20;
+    g.clean().unwrap();
+    assert_eq!((g.poops, g.needs.hygiene), (0, 100));
+}
+
+#[test]
+fn the_bath_also_works_while_asleep_but_not_for_an_egg() {
+    let mut g = baby();
+    g.sleeping = true;
+    g.poops = 1;
+    assert!(g.clean().is_ok());
+    assert_eq!(g.poops, 0);
+    let mut egg = Game::new(T0, Area::Mulgore);
+    assert_eq!(egg.clean(), Err(ActionError::IsEgg));
+}
+
+#[test]
+fn caressing_gives_5_joy_and_a_heart() {
+    let mut g = baby();
+    g.needs.joy = 50;
+    let out = g.caress().unwrap();
+    assert_eq!(g.needs.joy, 55);
+    assert!(out.heart);
+    g.needs.joy = 98;
+    g.caress().unwrap();
+    assert_eq!(g.needs.joy, 100);
+}
+
+// ---- refusals: egg and sleep ----
+
+#[test]
+fn an_egg_refuses_every_care_action_and_changes_nothing() {
+    let mut g = Game::new(T0, Area::Durotar);
+    let before = g.clone();
+    assert_eq!(g.feed(0), Err(ActionError::IsEgg));
+    assert_eq!(g.feed_candy(), Err(ActionError::IsEgg));
+    assert_eq!(g.play(), Err(ActionError::IsEgg));
+    assert_eq!(g.play_result(10), Err(ActionError::IsEgg));
+    assert_eq!(g.caress(), Err(ActionError::IsEgg));
+    assert_eq!(g.clean(), Err(ActionError::IsEgg));
+    assert_eq!(g.toggle_light(), Err(ActionError::IsEgg));
+    assert_eq!(g, before);
+}
+
+#[test]
+fn a_sleeping_murloc_refuses_feeding_playing_and_stroking() {
+    let mut g = baby();
+    g.sleeping = true;
+    let before = g.clone();
+    assert_eq!(g.feed(0), Err(ActionError::Asleep));
+    assert_eq!(g.feed_candy(), Err(ActionError::Asleep));
+    assert_eq!(g.play(), Err(ActionError::Asleep));
+    assert_eq!(g.play_result(10), Err(ActionError::Asleep));
+    assert_eq!(g.caress(), Err(ActionError::Asleep));
+    assert_eq!(g, before);
+}
+
+// ---- sleep ----
+
+#[test]
+fn the_light_button_toggles_sleep_and_marks_the_player_as_the_cause() {
+    let mut g = baby();
+    assert!(!g.sleeping);
+    g.toggle_light().unwrap();
+    assert!(g.sleeping);
+    assert_eq!(g.sleep_origin, SleepOrigin::Player);
+    g.toggle_light().unwrap();
+    assert!(!g.sleeping);
+    assert_eq!(g.sleep_origin, SleepOrigin::Player, "the player's choice stays until morning");
+}
+
+// ---- the egg ----
+
+#[test]
+fn the_third_tap_hatches_the_egg_and_rolls_the_dice() {
+    let mut g = Game::new(T0, Area::Teldrassil);
+    assert_eq!(g.tap_egg(&mut Fixed(1)).unwrap(), Outcome::default());
+    assert_eq!(g.tap_egg(&mut Fixed(1)).unwrap(), Outcome::default());
+    assert!(g.is_egg());
+    assert_eq!(g.egg_taps, 2);
+    let out = g.tap_egg(&mut Fixed(1)).unwrap();
+    assert!(out.hatched);
+    assert_eq!(g.stage, Stage::Baby);
+    assert_eq!((g.skin, g.favorite_food), (1, 1));
+    assert_eq!(g.egg_taps, 0);
+    assert_eq!(g.tap_egg(&mut Fixed(1)), Err(ActionError::NotEgg));
+}
+
+// ---- bond and streak ----
+
+#[test]
+fn the_first_care_of_the_day_adds_4_bond_and_actions_add_their_share() {
+    let mut g = baby();
+    g.feed(1).unwrap(); // favourite: bond +2, first care of the day: +4
+    assert_eq!(g.bond, 6);
+    assert_eq!(g.streak, 1);
+    g.caress().unwrap(); // +1, no new day
+    assert_eq!(g.bond, 7);
+    assert_eq!(g.streak, 1);
+}
+
+#[test]
+fn actions_add_at_most_20_bond_points_per_day() {
+    let mut g = baby();
+    for _ in 0..40 {
+        g.needs.joy = 10;
+        g.caress().unwrap();
+    }
+    // 1 for the first stroke (not counted against the cap) + 4 daily bonus + 20 capped.
+    assert_eq!(g.bond, 25);
+    assert_eq!(g.bond_today, 20);
+}
+
+#[test]
+fn the_cap_starts_again_the_next_day() {
+    let mut g = baby();
+    for _ in 0..40 {
+        g.caress().unwrap();
+    }
+    let bond = g.bond;
+    g.last_unix += DAY;
+    g.caress().unwrap();
+    // New day: the stroke itself still meets the old cap (as in TamaPoke), only the +4 bonus
+    // counts, and then the daily counter starts again.
+    assert_eq!(g.bond, bond + 4);
+    assert_eq!(g.bond_today, 0);
+    assert_eq!(g.streak, 2);
+}
+
+#[test]
+fn the_streak_counts_days_in_a_row_and_restarts_after_a_gap() {
+    let mut g = baby();
+    g.caress().unwrap();
+    assert_eq!(g.streak, 1);
+    g.caress().unwrap();
+    assert_eq!(g.streak, 1, "the same day counts once");
+    g.last_unix += DAY;
+    g.caress().unwrap();
+    assert_eq!(g.streak, 2);
+    g.last_unix += 3 * DAY; // two days missed
+    g.caress().unwrap();
+    assert_eq!((g.streak, g.best_streak), (1, 2));
+}
+
+#[test]
+fn without_a_clock_no_streak_is_counted() {
+    let mut g = baby();
+    g.last_unix = 0;
+    g.caress().unwrap();
+    assert_eq!((g.streak, g.last_care_day), (0, 0));
+}
+
+#[test]
+fn tapping_the_egg_does_not_count_as_care() {
+    let mut g = Game::new(T0, Area::Mulgore);
+    g.tap_egg(&mut Fixed(0)).unwrap();
+    assert_eq!((g.streak, g.bond), (0, 0));
+}
