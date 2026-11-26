@@ -1,0 +1,197 @@
+//! Task 9: audio output. ES8311 codec (DAC -> PA -> speaker) fed over I2S0 with a circular DMA
+//! buffer, 16 kHz, 16 bit, stereo (left = right). The codec itself is set up by
+//! `hw-drivers::es8311`; I2S has to run first because the codec derives its clock from BCLK.
+//!
+//! The buffer is small (64 ms) and refilled from the main loop, so a new sound starts within a
+//! few dozen milliseconds; the amplifier (GPIO 46) is on only while sound plays.
+use alloc::boxed::Box;
+use esp_hal::{
+    dma::DmaTransferTxCircular,
+    dma_circular_buffers_chunk_size,
+    gpio::{Level, Output, OutputConfig},
+    i2s::master::{Channels, Config, DataFormat, I2s, I2sTx},
+    peripherals::{DMA_CH1, GPIO42, GPIO45, GPIO46, GPIO8, GPIO9, I2S0},
+    time::Rate,
+    Blocking,
+};
+use murlocgotchi_hw_drivers::es8311::SAMPLE_RATE;
+use murlocgotchi_hw_drivers::tone::{note, Note, ToneSynth};
+
+/// Size of the circular DMA buffer in bytes (stereo i16 = 4 bytes per frame): 64 ms.
+const BUF_BYTES: usize = 4096;
+/// One DMA descriptor covers this many bytes (16 ms). esp-hal reports free space in whole
+/// descriptors, so this is the granularity of the refill and bounds the start latency.
+const CHUNK_BYTES: usize = 1024;
+/// Amplitude of the square waves (full scale is 32767); about -19 dBFS.
+const AMPLITUDE: i16 = 3500;
+/// The amplifier stays on this long after the last note: it must cover the queued audio, and
+/// sounds that follow quickly then need no start-up wait.
+const PA_HOLD_US: u64 = 5_000_000;
+/// After the amplifier is switched on it needs about 100 ms before it passes sound (measured:
+/// the first 60-100 ms of every sound were inaudible with a 6 ms wait). Silence is streamed
+/// meanwhile.
+const PA_STARTUP_US: u64 = 150_000;
+
+// Measured on the board: an 880 Hz beep of 20 ms is not heard, 40 ms and longer are. Tones
+// below ~600 Hz are weak on the small speaker. So: nothing shorter than ~60 ms, and rests
+// between notes so they can be told apart.
+pub const TAP: &[Note] = &[note(880, 60)];
+pub const SWIPE: &[Note] = &[note(784, 60), note(0, 20), note(988, 80)];
+pub const JINGLE: &[Note] = &[
+    note(659, 100),
+    note(0, 30),
+    note(784, 100),
+    note(0, 30),
+    note(988, 100),
+    note(0, 30),
+    note(1319, 200),
+];
+
+pub struct Audio {
+    transfer: DmaTransferTxCircular<'static, I2sTx<'static, Blocking>>,
+    synth: ToneSynth,
+    pa: Output<'static>,
+    pa_on: bool,
+    /// A sound waiting for the amplifier to come up, and the time it may start.
+    pending: Option<&'static [Note]>,
+    pending_at_us: u64,
+    /// Time since which nothing has been playing (0 = playing or never started).
+    idle_since_us: u64,
+    /// Sounds started so far (for the status line).
+    pub played: u32,
+    /// Frames (stereo samples) pushed to the DMA buffer.
+    pub frames: u64,
+    /// Free bytes reported by the last refill, and how often the DMA query failed.
+    pub last_free: usize,
+    pub errors: u32,
+}
+
+impl Audio {
+    /// Start I2S0 (BCLK, WS, DOUT, MCLK) with DMA channel 1 and prepare the amplifier pin.
+    /// The caller must initialise the codec afterwards.
+    pub fn start(
+        i2s0: I2S0<'static>,
+        dma: DMA_CH1<'static>,
+        mclk: GPIO42<'static>,
+        bclk: GPIO9<'static>,
+        ws: GPIO45<'static>,
+        dout: GPIO8<'static>,
+        pa: GPIO46<'static>,
+    ) -> Result<Self, &'static str> {
+        let (_, _, tx_buffer, tx_descriptors) =
+            dma_circular_buffers_chunk_size!(0, BUF_BYTES, CHUNK_BYTES);
+        let config = Config::new_tdm_philips()
+            .with_sample_rate(Rate::from_hz(SAMPLE_RATE))
+            .with_data_format(DataFormat::Data16Channel16)
+            .with_channels(Channels::STEREO);
+        let i2s = I2s::new(i2s0, dma, config).map_err(|_| "i2s config")?.with_mclk(mclk);
+        let tx = i2s.i2s_tx.with_bclk(bclk).with_ws(ws).with_dout(dout).build(tx_descriptors);
+
+        // The transfer borrows the I2S channel and the buffer for as long as it runs: leak both
+        // so the borrow is 'static and the transfer can live inside this struct.
+        let tx: &'static mut I2sTx<'static, Blocking> = Box::leak(Box::new(tx));
+        let buffer: &'static &'static mut [u8; BUF_BYTES] = Box::leak(Box::new(tx_buffer));
+        let transfer = tx.write_dma_circular(buffer).map_err(|_| "i2s dma start")?;
+
+        Ok(Self {
+            transfer,
+            synth: ToneSynth::new(SAMPLE_RATE, AMPLITUDE),
+            pa: Output::new(pa, Level::Low, OutputConfig::default()),
+            pa_on: false,
+            pending: None,
+            pending_at_us: 0,
+            idle_since_us: 0,
+            played: 0,
+            frames: 0,
+            last_free: 0,
+            errors: 0,
+        })
+    }
+
+    pub fn pa_on(&self) -> bool {
+        self.pa_on
+    }
+
+    /// Start a sound (replaces the current one). If the amplifier is off it is switched on and
+    /// the sound starts [`PA_STARTUP_US`] later, otherwise right away.
+    pub fn play(&mut self, notes: &'static [Note], now_us: u64) {
+        self.played += 1;
+        self.idle_since_us = 0;
+        if self.pa_on && self.pending.is_none() {
+            self.synth.start(notes);
+            return;
+        }
+        if !self.pa_on {
+            self.pa.set_high();
+            self.pa_on = true;
+            self.pending_at_us = now_us + PA_STARTUP_US;
+        }
+        self.pending = Some(notes);
+    }
+
+    /// Keep the DMA buffer topped up; call at least every ~30 ms. Also switches the amplifier
+    /// off when nothing has played for a while.
+    pub fn service(&mut self, now_us: u64) {
+        if let Some(notes) = self.pending {
+            if now_us >= self.pending_at_us {
+                self.synth.start(notes);
+                self.pending = None;
+            }
+        }
+        let free = match self.transfer.available() {
+            Ok(f) => f,
+            Err(_) => {
+                self.errors += 1;
+                0
+            }
+        };
+        self.last_free = free;
+        if free >= 4 {
+            let mut want = free & !3;
+            let synth = &mut self.synth;
+            let mut pushed_frames = 0u64;
+            // The free space can wrap around the end of the ring, so it may take two pushes.
+            for _ in 0..2 {
+                if want < 4 {
+                    break;
+                }
+                let n = self
+                    .transfer
+                    .push_with(|buf| {
+                        let frames = (buf.len().min(want)) / 4;
+                        let mut mono = [0i16; 128];
+                        let mut done = 0;
+                        while done < frames {
+                            let n = (frames - done).min(mono.len());
+                            synth.render(&mut mono[..n]);
+                            for (i, s) in mono[..n].iter().enumerate() {
+                                let b = s.to_le_bytes();
+                                let o = (done + i) * 4;
+                                buf[o..o + 4].copy_from_slice(&[b[0], b[1], b[0], b[1]]);
+                            }
+                            done += n;
+                        }
+                        frames * 4
+                    })
+                    .unwrap_or(0);
+                pushed_frames += (n / 4) as u64;
+                want = want.saturating_sub(n);
+                if n == 0 {
+                    break;
+                }
+            }
+            self.frames += pushed_frames;
+        }
+
+        if self.synth.busy() || self.pending.is_some() {
+            self.idle_since_us = 0;
+        } else if self.pa_on {
+            if self.idle_since_us == 0 {
+                self.idle_since_us = now_us.max(1);
+            } else if now_us.saturating_sub(self.idle_since_us) > PA_HOLD_US {
+                self.pa.set_low();
+                self.pa_on = false;
+            }
+        }
+    }
+}
