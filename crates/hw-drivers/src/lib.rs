@@ -8,6 +8,8 @@
 pub mod axp2101;
 pub mod co5300;
 pub mod cst9217;
+pub mod es8311;
 pub mod gesture;
 pub mod pcf85063;
 pub mod sprite;
+pub mod tone;
