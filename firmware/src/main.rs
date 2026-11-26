@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod clock;
 mod display;
 mod scene;
 mod touch;
@@ -37,6 +38,7 @@ use esp_hal::{
 use murlocgotchi_hw_drivers::axp2101::{self, Axp2101, BatteryCache, ButtonEvent};
 use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
 use murlocgotchi_hw_drivers::gesture::Gesture;
+use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -44,8 +46,32 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
 
-/// Task 7 touch test (paint canvas) instead of the task 6 sprite scene.
-const TOUCH_TEST: bool = true;
+/// What the firmware shows: task 6 sprite scene, task 7 touch paint canvas or task 8 clock.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // the demo in use is picked by the DEMO constant
+enum Demo {
+    Sprite,
+    Touch,
+    Clock,
+}
+const DEMO: Demo = Demo::Clock;
+
+/// Unix time of the flash (set by `MG_BUILD_UNIX`, see `build.rs`): start time for an RTC
+/// that has lost its time.
+const BUILD_UNIX: u64 = parse_u64(env!("MG_BUILD_UNIX"));
+/// The clock demo shows local time: UTC + 1 h (CET). The RTC itself always holds UTC.
+const DISPLAY_OFFSET_S: i64 = 3600;
+
+const fn parse_u64(s: &str) -> u64 {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut v = 0u64;
+    while i < b.len() {
+        v = v * 10 + (b[i] - b'0') as u64;
+        i += 1;
+    }
+    v
+}
 
 /// Send the whole frame every time instead of the dirty rectangle (for comparing the two).
 const FULL_FLUSH: bool = false;
@@ -85,6 +111,22 @@ impl Write for Line {
         self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
         self.len += n;
         Ok(())
+    }
+}
+
+/// `YYYY-MM-DD HH:MM:SS` for the log, `none` when there is no valid time.
+struct DtStr(Option<DateTime>);
+
+impl core::fmt::Display for DtStr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match &self.0 {
+            Some(d) => write!(
+                f,
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                d.year, d.month, d.day, d.hour, d.minute, d.second
+            ),
+            None => f.write_str("none"),
+        }
     }
 }
 
@@ -208,9 +250,28 @@ fn main() -> ! {
     let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
     let mut disp = Display::new(spi, rst, fb);
     let init = disp.init(&delay);
-    let mut scene = (!TOUCH_TEST).then(|| Scene::new(&mut disp));
-    let mut touch_test = TOUCH_TEST.then(|| TouchTest::new(&mut disp));
+    let mut scene = (DEMO == Demo::Sprite).then(|| Scene::new(&mut disp));
+    let mut touch_test = match DEMO {
+        Demo::Touch => Some(TouchTest::new(&mut disp)),
+        Demo::Clock => Some(TouchTest::gestures_only()),
+        Demo::Sprite => None,
+    };
     let first_flush = disp.flush();
+
+    // Task 8: PCF85063 RTC. It keeps UTC; a time that is missing or implausible (oscillator
+    // stopped, factory value) is replaced by the build/flash time, a valid one is kept.
+    let mut rtc = Pcf85063::new(RefCellDevice::new(&bus));
+    let build_time = DateTime::from_unix(BUILD_UNIX);
+    let boot_time = rtc.read().ok().flatten().filter(|d| d.is_plausible() && d.year >= 2025);
+    let boot_action = if boot_time.is_some() {
+        "kept"
+    } else if rtc.set(&build_time).is_ok() {
+        "set_to_build"
+    } else {
+        "set_FAILED"
+    };
+    let (mut rtc_now, mut rtc_last_us, mut rtc_sets, mut rtc_errors) = (boot_time, 0u64, 0u32, 0u32);
+    let mut pending_gesture: Option<Gesture> = None;
 
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let (mut frames, mut flush_us, mut draw_us, mut busy_us) = (0u32, 0u64, 0u64, 0u64);
@@ -242,6 +303,7 @@ fn main() -> ! {
                         if let Some(t) = touch_test.as_mut() {
                             if let Some(g) = t.handle(&mut disp, p, now_us()) {
                                 gestures.record(g);
+                                pending_gesture = Some(g);
                             }
                         }
                     }
@@ -251,6 +313,7 @@ fn main() -> ! {
             if let Some(t) = touch_test.as_mut() {
                 if let Some(g) = t.tick(&mut disp, now_us()) {
                     gestures.record(g);
+                    pending_gesture = Some(g);
                 }
             }
         }};
@@ -290,6 +353,47 @@ fn main() -> ! {
         }
         frames += 1;
 
+        // Task 8: swipes set the RTC (left/right -/+ 1 minute, down/up -/+ 1 hour).
+        if let Some(g) = pending_gesture.take() {
+            let delta = match g {
+                Gesture::SwipeRight => 60,
+                Gesture::SwipeLeft => -60,
+                Gesture::SwipeUp => 3600,
+                Gesture::SwipeDown => -3600,
+                Gesture::Tap(_) => 0,
+            };
+            if DEMO == Demo::Clock && delta != 0 {
+                if let Some(dt) = rtc_now {
+                    if rtc.set(&dt.shifted(delta)).is_ok() {
+                        rtc_sets += 1;
+                        rtc_last_us = 0; // read back and redraw right away
+                    }
+                }
+            }
+        }
+
+        // Task 8: read the RTC once per second; in the clock demo draw it (local time =
+        // UTC + DISPLAY_OFFSET_S) and send only the clock area.
+        if now_us().saturating_sub(rtc_last_us) >= 1_000_000 {
+            rtc_last_us = now_us();
+            rtc_now = match rtc.read() {
+                Ok(Some(dt)) if dt.is_plausible() => Some(dt),
+                _ => {
+                    rtc_errors += 1;
+                    None
+                }
+            };
+            if DEMO == Demo::Clock && disp_on {
+                let shown = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
+                let t0 = Instant::now();
+                let area = clock::draw(&mut disp, &shown, rtc_now.is_some());
+                draw_us += t0.elapsed().as_micros();
+                let t1 = Instant::now();
+                flushed = disp.flush_rect(area);
+                flush_us += t1.elapsed().as_micros();
+            }
+        }
+
         match pmu.poll_button() {
             Ok(Some(ButtonEvent::Short)) => {
                 short_presses += 1;
@@ -302,6 +406,17 @@ fn main() -> ! {
                     if disp_on { "ON" } else { "OFF" },
                     r
                 );
+            }
+            Ok(Some(ButtonEvent::Long)) if DEMO == Demo::Clock => {
+                // Back to a known time: flash moment + time since boot.
+                long_presses += 1;
+                let uptime_s = (now_us() / 1_000_000) as i64;
+                let r = rtc.set(&build_time.shifted(uptime_s));
+                if r.is_ok() {
+                    rtc_sets += 1;
+                    rtc_last_us = 0;
+                }
+                log_line!(delay, "BTN long #{} -> RTC set to build time ({:?})", long_presses, r.is_ok());
             }
             Ok(Some(ButtonEvent::Long)) => {
                 long_presses += 1;
@@ -383,6 +498,15 @@ fn main() -> ! {
                 touch_test.as_ref().map_or(0, |t| t.dots)
             );
             log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
+            log_line!(
+                delay,
+                "RTC now={} boot={} action={} sets={} errors={} (UTC)",
+                DtStr(rtc_now),
+                DtStr(boot_time),
+                boot_action,
+                rtc_sets,
+                rtc_errors
+            );
             log_line!(
                 delay,
                 "GESTURES tap={} left={} right={} up={} down={} last={:?}",
