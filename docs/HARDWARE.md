@@ -1,0 +1,47 @@
+# Hardware-Wissen: Waveshare ESP32-S3-Touch-AMOLED-1.75
+
+Quelle: TamaPoke `pin_config.h` (auf dem Board verifiziert), Arduino_GFX, SensorLib, Espressif esp-bsp. Alles, was unten mit **[ungeprüft]** markiert ist, stammt aus dem Gedächtnis/der Referenz und wurde in diesem Repo noch **nicht** auf dem Board bestätigt.
+
+## Pins
+| Funktion | Pin |
+|---|---|
+| Display QSPI SDIO0–3 | GPIO 4 / 5 / 6 / 7 |
+| Display SCLK / CS / RST | 38 / 12 / 39 |
+| I2C SDA / SCL | 15 / 14 (geteilt, Timeout ca. 50 ms) |
+| Touch INT (active-low) / RST | 11 / 40 |
+| ES8311 MCLK / BCLK / WS / DOUT / DIN | 42 (nicht 16!) / 9 / 45 / 8 / 10 |
+| Verstärker-Enable (PA) | 46 |
+| SD CLK / CMD / DATA / CS | 2 / 1 / 3 / 41 |
+
+## I2C-Adressen
+| Chip | Adresse |
+|---|---|
+| CST9217 Touch | 0x5A |
+| ES8311 Audio | 0x18 |
+| AXP2101 PMU | 0x34 [ungeprüft] |
+| PCF85063 RTC | 0x51 [ungeprüft] |
+| QMI8658 IMU, TCA9554 IO-Expander | Adressen noch zu ermitteln |
+
+## Init-Reihenfolge
+1. I2C-Bus (Shared-Bus) starten
+2. AXP2101: BLDO1 auf 3,3 V und einschalten (**vor** dem Display), PWR-Taster-IRQ aktivieren
+3. Display: RST-Puls, CO5300-Init-Sequenz (QSPI), Helligkeit
+4. Touch: Init mit bis zu 3 Versuchen (150 ms Pause), danach Hardware-Reset über TP_RESET (GPIO 40)
+5. Audio: ES8311-Init, MCLK 42, PA (GPIO 46) erst für die Wiedergabe einschalten
+
+## Stolperfallen
+1. **Display-Strom:** OLED-VDD hängt an BLDO1; ohne 3,3 V davor bleibt das Panel nach einem PMU-Reset schwarz
+2. **CO5300:** QSPI 80 MHz (bei Bildfehlern 40 MHz), 466×466, Spalten-Offset 6, RGB565-Vollbild = 434 KB → PSRAM
+3. **I2C geteilt** zwischen Touch, AXP2101, PCF85063, ES8311, QMI8658, TCA9554
+4. **CST9217:** erste Init schlägt manchmal fehl; nach der ID-Abfrage bleibt der Chip im Kommandomodus → Reset nach dem Init; X und Y spiegeln (Panel 180° gedreht); nur lesen, wenn INT ausgelöst hat
+5. **ES8311:** MCLK = GPIO 42; Init-Sequenz aus TamaPoke `audio.cpp`
+6. **AXP2101:** Akkustand höchstens alle ~2 s abfragen (`BatteryCache`), sonst flackert die Anzeige
+
+## Register (in `crates/hw-drivers`, host-getestet, Hardware-Abgleich offen)
+- AXP2101: Status1 0x00 (Bit 5 VBUS), Status2 0x01 (Bits 6:5 Laderichtung), LDO-Enable 0x90 (Bit 4 BLDO1), BLDO1-Spannung 0x96 ((mV−500)/100), IRQ-Enable 0x41, IRQ-Status 0x49 (Bit 3 kurz, Bit 2 lang), Akku-% 0xA4
+- PCF85063: Zeit ab Register 0x04, BCD, Bit 7 der Sekunden = Oszillator-Stopp
+- CST9217: Register 0xD000, 10 Byte, Quittung 0xAB nach dem Lesen
+- CO5300: Befehle siehe `co5300.rs` (0x11, 0x29, 0x2A/2B/2C, 0x3A, 0x51, 0x53, 0xC4)
+
+## Credits
+Init-Sequenzen und Register-Wissen angelehnt an TamaPoke (MIT), Arduino_GFX (`Arduino_CO5300.cpp`), SensorLib (CST92xx) und Espressif esp-bsp (ES8311).
