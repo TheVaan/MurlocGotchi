@@ -120,6 +120,13 @@ pub struct Game {
     pub neglect_ticks: u8,
     /// 0 to 100, counted now and shown in phase 3.
     pub bond: u8,
+    /// Bond points added by actions today (capped).
+    pub bond_today: u8,
+    /// Days in a row with care, and the best run (counted now, shown in phase 3).
+    pub streak: u16,
+    pub best_streak: u16,
+    /// The day (days since 1970, UTC) of the last care; 0 = never.
+    pub last_care_day: u32,
     /// Level at which the evolution was declined; it is offered again at the next level.
     pub evolution_declined_level: u8,
     /// The time up to which the minutes have been applied (UTC seconds); 0 = no reference yet.
@@ -146,6 +153,10 @@ impl Game {
             mistake_cooldown: 0,
             neglect_ticks: 0,
             bond: 0,
+            bond_today: 0,
+            streak: 0,
+            best_streak: 0,
+            last_care_day: 0,
             evolution_declined_level: 0,
             last_unix: now_unix,
         }
@@ -197,6 +208,7 @@ impl Game {
         self.favorite_food = rng.below(u32::from(FOOD_KINDS)) as u8;
         self.favorite_known = false;
         self.bond = 0;
+        self.bond_today = 0;
         self.sleeping = false;
         self.sleep_origin = SleepOrigin::None;
     }

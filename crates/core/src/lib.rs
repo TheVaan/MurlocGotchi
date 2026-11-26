@@ -7,9 +7,11 @@
 // `is_multiple_of` needs a newer Rust than the ESP toolchain may have; `% n == 0` works everywhere.
 #![allow(unknown_lints, clippy::manual_is_multiple_of)]
 
+pub mod actions;
 pub mod game;
 pub mod rng;
 pub mod values;
 
+pub use actions::{ActionError, Outcome};
 pub use game::{Advance, Area, Catchup, Game, Needs, SleepOrigin, Stage};
 pub use rng::{Rng, XorShift32};

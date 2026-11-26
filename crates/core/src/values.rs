@@ -60,3 +60,36 @@ pub const OFFLINE_POOP_MINUTES: u32 = 240;
 
 pub const SKIN_COUNT: u8 = 2;
 pub const FOOD_KINDS: u8 = 3;
+
+// Actions (TP `feedBerry`, `feedCandy`, `play`, `playResult`, `clean`, `caress`).
+pub const FOOD_GAIN: u8 = 25;
+pub const FAVORITE_FOOD_GAIN: u8 = 35;
+pub const FAVORITE_JOY_GAIN: u8 = 10;
+pub const FAVORITE_BOND_GAIN: u8 = 2;
+pub const CANDY_FOOD_GAIN: u8 = 10;
+pub const CANDY_JOY_GAIN: u8 = 12;
+pub const CANDY_WEIGHT_GAIN: u8 = 12;
+/// The simple form of playing (no mini game).
+pub const PLAY_JOY_GAIN: u8 = 25;
+pub const PLAY_ENERGY_COST: u8 = 10;
+pub const PLAY_FOOD_COST: u8 = 5;
+pub const PLAY_BOND_GAIN: u8 = 2;
+/// Mini game: joy is `PLAY_GAME_JOY_BASE + 2 * score`, at most `PLAY_GAME_JOY_BASE + PLAY_GAME_JOY_MAX`.
+pub const PLAY_GAME_JOY_BASE: u8 = 5;
+pub const PLAY_GAME_JOY_MAX: u32 = 30;
+pub const PLAY_GAME_ENERGY_BASE: u32 = 10;
+/// Playing never drains energy or food below this.
+pub const PLAY_GAME_FLOOR: u8 = 5;
+pub const PLAY_GAME_FOOD_COST: u8 = 5;
+/// A score from this on shows a heart.
+pub const PLAY_GAME_HEART_SCORE: u32 = 5;
+/// Weight burnt per score point.
+pub const PLAY_GAME_WEIGHT_BURN: u32 = 2;
+pub const CLEAN_BOND_GAIN: u8 = 1;
+pub const CARESS_JOY_GAIN: u8 = 5;
+pub const CARESS_BOND_GAIN: u8 = 1;
+
+/// Bond points that actions can add per day.
+pub const BOND_DAILY_CAP: u8 = 20;
+/// Bond for the first care of a new day.
+pub const BOND_DAILY_BONUS: u8 = 4;

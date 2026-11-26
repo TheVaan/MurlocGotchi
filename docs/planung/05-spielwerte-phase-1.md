@@ -55,6 +55,8 @@ Füttern, Spielen und Streicheln sind im Ei und im Schlaf **abgelehnt**. Baden i
 | **Schlafen / Aufwecken** (Lichttaste) | schaltet den Schlaf um; ein vom Spieler eingeschlafener Murloc bleibt im Schlaf, bis der Spieler ihn weckt | TP |
 | **Ei antippen** | zählt bis 3, dann Schlüpfen (würfelt Hautfarbe und Lieblingssorte, Alter bleibt 3 min) | TP, Hautfarbe neu |
 
+**Überfüttern (neu, aus dem Auftrag):** Füttern und Leckerei werden **abgelehnt, wenn FOOD schon 100 ist** (TP würde nur auf 100 begrenzen). Darunter wird wie in TP auf 100 begrenzt, es gibt also keine „fast voll“-Sperre.
+
 **Bindung** (`bond`, 0–100) und **Pflege-Serie** (`streak`) werden schon in Phase 1 mitgezählt und gespeichert, aber **nicht angezeigt** (Anzeige und Wirkung in Phase 3): Aktionsgewinne wie oben, **Tagesobergrenze 20** Punkte durch Aktionen, **−1 pro Pflegefehler** (nie unter 1), **+4 beim ersten Pflegen eines neuen Tages**, Serie +1 pro aufeinanderfolgendem Tag (Lücke → 1). Quelle TP (`addBond`, `registerCare`); so gehen später keine Daten verloren.
 
 ## 4. Schlaf und Nacht
