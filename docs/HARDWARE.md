@@ -109,6 +109,30 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Folgerung für das Sprite-Streaming:** Ein Frame mit ca. 31 KB bei 20 fps braucht ca. 620 KB/s. Das schafft die Karte ab etwa 20 MHz, aber das blockierende Lesen belegt dabei die CPU vollständig (und Zeichnen braucht allein schon 22 ms pro Bild). Für echtes Streaming muss das Lesen über DMA im Hintergrund laufen oder die Frames werden vorab in den PSRAM geladen
 - **Nicht getestet:** Karte im Betrieb ziehen und stecken, exFAT-Karten (Karten ab 64 GB sind werksseitig exFAT), SDMMC-Modus mit 1 Bit, Schreib-Dauertest
 
+## Animation von der SD-Karte (Zwischenschritt 10b, geprüft am 2026-11-26)
+- **Aufbau:** Testdatei `MG_ANIM.BIN` (24 Frames × 31 744 B = 762 KB, die Größe eines RLE-komprimierten 240×240-Frames laut Render-Test; wird beim ersten Start auf der Karte angelegt, 3,1 s Schreiben). Abgespielt wird mit 12 fps. Pro Bild: Frame lesen, gegen sein Muster prüfen, Sprite 240×240 mit Alpha zeichnen, Dirty-Rect senden. **Annahme:** Der Alpha-Blit steht für das Dekodieren eines RLE-Frames; das Dekodieren selbst wurde nicht gemessen
+- **Modus „stream“ (jeden Frame von der Karte lesen, in 4-KB-Stücken, dazwischen Audio nachfüllen):** 12,0 fps, 0 verpasste Bilder, größter Bildabstand 83,3 ms. Frame lesen 40,6 ms (ca. 762 KB/s), Zeichnen 21,5 ms, Senden 9,0 ms, **Arbeit pro Bild 71,3 ms von 83,3 ms = 86 % Auslastung**. 0 Datenfehler über mehrere Minuten. Größte Pause zwischen Audio-Nachfüllungen 35 ms (Grenze 48 ms)
+- **Modus „preload“ (ganze Animation einmal in den PSRAM laden, dann aus dem Speicher abspielen):** Laden 955 ms bei 797 KB/s, danach Arbeit pro Bild **33,4 ms = 40 % Auslastung** (Frame holen 2,7 ms)
+- **Folgerung:** Der **SPI-Modus reicht für eine Kreatur-Animation mit 12 fps**, auch im reinen Streaming; die Reserve ist mit 12 ms aber klein, mehr als etwa eine solche Animation gleichzeitig (zweite Figur, Effekte) würde sie aufbrauchen. Preload senkt die Last auf 40 % und kostet eine Sekunde beim Animationswechsel und 31 KB × Frames PSRAM (8 MB reichen für mehrere Animationen). Für DMA oder den zweiten Kern gibt es damit keinen Zwang, nur Reserve
+- **Falle: Das Status-Log blockiert die Schleife.** Alle 10 s gaben ca. 11 Log-Zeilen mit je 20 ms Pause rund 250 ms Stillstand: Die Animation hing kurz, und der 64-ms-Audio-Puffer lief leer (der Ring wiederholt dann alte Daten, hörbar als Knarzen). Behoben, indem das Log in der Animations-Demo auf zwei Zeilen kürzer ist und Audio zwischen den Zeilen nachgefüllt wird; danach läuft die Animation einwandfrei
+- **Falle: Lange Blockierungen in der Hauptschleife** (Lesen, Zeichnen, Senden) müssen Audio zwischendurch nachfüllen. Beim Lesen geschieht das in 4-KB-Stücken; beim Zeichnen und Senden (zusammen ca. 31 ms am Stück) geschieht es bisher nicht
+- **Offen: Audio knarzt leicht unter CPU-Last (Ursache nicht gefunden).** Gleichmäßige Ticks (659 Hz, 100 ms, alle 500 ms) während der Animation klingen unsauber, die Effekt-Piepser bei Tipper und Wisch dagegen sauber. Das Knarzen sitzt hörbar **am Ende der Töne** und alle ca. 14–15 Töne gibt es einen Stolperer. Messreihe (Phasen je 25 s, Gehör):
+
+  | Was läuft | Knarzen |
+  |---|---|
+  | alles (SD lesen + zeichnen + senden) | viele Töne |
+  | lesen + zeichnen | einige |
+  | zeichnen + senden (ohne SD) | einige |
+  | nur SD lesen | keins |
+  | nur senden | keins |
+  | nichts | keins |
+  | nur zeichnen | leicht |
+  | 21 ms rechnen ohne Speicherzugriff | leicht |
+  | 21 ms PSRAM lesen | leicht (wie rechnen) |
+  | 21 ms PSRAM schreiben | sehr selten |
+
+  **Ausgeschlossen:** (1) Puffer läuft leer: kleinster Füllstand beim Nachfüllen immer ca. 21 ms, nie nahe 0, auch in knarzenden Phasen; (2) DMA-Puffer oder Deskriptoren im PSRAM: liegen im internen RAM (`0x3fc9…`); (3) SD-Lesen oder Senden allein als Ursache (beide klingen sauber). **Auffällig:** Auch reines Rechnen ohne Speicherzugriff knarzt leicht; je mehr CPU-Last, desto mehr Knarzen. Offene Vermutungen (ungeprüft): Versorgungs- oder Einstreuungseffekt durch Lastwechsel (12 Hz-Muster) auf Codec/Verstärker, der erst am Tonende (Signal fällt auf null) hörbar wird; oder ein Detail des Tonende-Pfads (Rampe, Stille) im Codec. Nächste Experimente: Verstärker an und Codec still mit CPU-Last (knarzt es auch ohne Töne?), Rampe am Tonende verlängern, DAC-Lautstärke senken, Last gleichmäßiger verteilen
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
