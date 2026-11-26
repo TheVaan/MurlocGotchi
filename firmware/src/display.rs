@@ -29,6 +29,11 @@ const PIX_DESCRIPTORS: usize = MAX_CHUNK.div_ceil(4095) + 1;
 static mut PIX_DESC: [DmaDescriptor; PIX_DESCRIPTORS] = [DmaDescriptor::EMPTY; PIX_DESCRIPTORS];
 static mut CMD_DESC: [DmaDescriptor; 1] = [DmaDescriptor::EMPTY; 1];
 static mut CMD_BUF: [u8; 64] = [0; 64];
+/// Pixel data is copied here (internal RAM) before it is sent, so the DMA never reads the PSRAM:
+/// a DMA read from the PSRAM now and then stalled while the CPU used the PSRAM or the flash
+/// cache, and the data stream of the first block of a flush broke up (random coloured band at
+/// the top of the panel).
+static mut PIX_BOUNCE: [u8; MAX_CHUNK] = [0; MAX_CHUNK];
 
 pub const PIXELS: usize = WIDTH as usize * HEIGHT as usize;
 
@@ -163,7 +168,7 @@ impl Display {
     }
 
     /// Send `len` bytes of the framebuffer starting at byte offset `off` as pixel data
-    /// (blocking, DMA straight from PSRAM, split into esp-hal-sized transfers). `first`
+    /// (blocking, DMA from an internal-RAM bounce buffer, split into esp-hal-sized transfers). `first`
     /// selects RAMWR (0x2C) for the very first transfer after a window change and the
     /// continue command (0x3C) afterwards.
     fn send_pixels(&mut self, off: usize, len: usize, first: &mut bool) -> Result<(), &'static str> {
@@ -171,10 +176,14 @@ impl Display {
         let mut done = 0;
         while done < len {
             let n = (len - done).min(MAX_CHUNK);
-            // SAFETY: the framebuffer is leaked ('static) and not touched by the CPU until
-            // `wait()` below returns; the DMA only reads from it. Callers keep
-            // `off + len` within the framebuffer.
-            let chunk = unsafe { core::slice::from_raw_parts_mut(base.add(off + done), n) };
+            // SAFETY: the framebuffer is leaked ('static); callers keep `off + len` within it.
+            // The bounce buffer is only used here, one transfer at a time, and the DMA is
+            // finished (`wait()` below) before it is written again.
+            let chunk = unsafe {
+                let bounce = core::slice::from_raw_parts_mut(addr_of_mut!(PIX_BOUNCE) as *mut u8, n);
+                bounce.copy_from_slice(core::slice::from_raw_parts(base.add(off + done), n));
+                bounce
+            };
             let desc = self.pix_desc.take().ok_or("pix desc missing")?;
             let buf = DmaTxBuf::new(desc, chunk).map_err(|_| "pixel dma buffer")?;
             let ram_cmd = if *first { CMD_RAMWR } else { 0x3C };
