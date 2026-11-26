@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 mod window;
 
 fn usage() -> ! {
-    eprintln!("usage: sim [--out DIR] [--script FILE] [--assets DIR] [--window]");
+    eprintln!("usage: sim [--out DIR] [--script FILE] [--assets DIR | --no-assets] [--window]");
     std::process::exit(2);
 }
 
@@ -44,6 +44,7 @@ fn main() {
     let mut script_file: Option<PathBuf> = None;
     let mut assets_dir: Option<PathBuf> = None;
     let mut use_window = false;
+    let mut no_assets = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -51,11 +52,16 @@ fn main() {
             "--script" => script_file = Some(args.next().map(PathBuf::from).unwrap_or_else(|| usage())),
             "--assets" => assets_dir = Some(args.next().map(PathBuf::from).unwrap_or_else(|| usage())),
             "--window" => use_window = true,
+            "--no-assets" => no_assets = true,
             _ => usage(),
         }
     }
 
-    let assets: Box<dyn Assets> = match &assets_dir {
+    let assets: Box<dyn Assets> = if no_assets {
+        // what the firmware shows without an SD card: plain stand-ins for every picture
+        Box::new(MemAssets::new())
+    } else {
+        match &assets_dir {
         Some(dir) => match load_assets(dir) {
             Ok(m) if !m.is_empty() => Box::new(m),
             Ok(_) => {
@@ -68,6 +74,7 @@ fn main() {
             }
         },
         None => Box::new(generated_assets()),
+        }
     };
     let mut sim = Sim::new(assets);
 

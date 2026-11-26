@@ -20,6 +20,8 @@ embedded-hal = "1.0"
 embedded-hal-bus = "0.3"
 embedded-sdmmc = { version = "0.10", default-features = false }
 murlocgotchi-hw-drivers = { path = "../crates/hw-drivers" }
+murlocgotchi-core = { path = "../crates/core" }
+murlocgotchi-ui = { path = "../crates/ui" }
 
 [profile.release]
 opt-level = 3
