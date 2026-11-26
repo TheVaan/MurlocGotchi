@@ -5,8 +5,8 @@
 //! - Deep sleep powers almost everything off: the wake-up is a reboot. Wake sources: INT (ext0,
 //!   GPIO 11 is an RTC pin) and a timer. A few variables live in RTC fast memory and survive it.
 //!
-//! The PWR button is not a wake source here: it goes to the PMU / IO expander, and no ESP32 pin
-//! for the PMU interrupt has been identified yet.
+//! The PWR button is not a wake source for the chip: it only reaches the ESP32 over I2C (IO
+//! expander), so the firmware naps in short intervals and polls it between them; see main.
 use crate::touch;
 use core::ptr::{addr_of, addr_of_mut};
 use core::time::Duration;
@@ -30,7 +30,10 @@ static mut DEEP_SLEEPS: u32 = 0;
 #[ram(unstable(rtc_fast, persistent))]
 static mut DEEP_START_UNIX: u64 = 0;
 
+// The deep-sleep helpers below work (tested on the board, wake by touch or timer) but the PWR
+// button no longer triggers them: "off" is the PMU shutdown, see `pmu.shutdown()` in main.
 /// Remember that a deep sleep starts now (`unix` = RTC chip time, UTC seconds).
+#[allow(dead_code)]
 pub fn record_deep_sleep(unix: u64) {
     // SAFETY: single core, only called from the main loop right before sleeping.
     unsafe {
@@ -63,16 +66,20 @@ pub fn cause_code(cause: &str) -> u32 {
         "Ext0" => 3,
         "Ext1" => 4,
         "All" => 5,
+        "Pwr" => 6, // the PWR button (found by polling, not reported by esp-hal)
+        "Int" => 7, // the touch line was low when checked after a nap
         "Undefined" => 0,
         _ => 9,
     }
 }
 
-/// Enter light sleep until the touch INT line goes low or `max_secs` have passed. Returns the
-/// wake-up cause and the time spent asleep (µs, from the RTC timer).
-pub fn light_sleep(rtc: &mut Rtc<'_>, max_secs: u64) -> (SleepSource, u64) {
+/// Enter light sleep until the touch INT line goes low or `max_ms` milliseconds have passed.
+/// Returns the wake-up cause and the time spent asleep (µs, from the RTC timer). Both are
+/// unreliable: the cause is `Undefined` after light sleep, and the time read 0 for naps of
+/// 100 ms, so the caller must not depend on either (the timer itself runs about 10 % fast).
+pub fn light_sleep(rtc: &mut Rtc<'_>, max_ms: u64) -> (SleepSource, u64) {
     touch::set_wakeup(true);
-    let timer = TimerWakeupSource::new(Duration::from_secs(max_secs));
+    let timer = TimerWakeupSource::new(Duration::from_millis(max_ms));
     let gpio = GpioWakeupSource::new();
     let t0 = rtc.current_time_us();
     rtc.sleep_light(&[&timer, &gpio]);
@@ -83,6 +90,7 @@ pub fn light_sleep(rtc: &mut Rtc<'_>, max_secs: u64) -> (SleepSource, u64) {
 
 /// Enter deep sleep until the touch INT line goes low or `max_secs` have passed. Does not
 /// return: the wake-up is a reboot.
+#[allow(dead_code)]
 pub fn deep_sleep(rtc: &mut Rtc<'_>, max_secs: u64) -> ! {
     let timer = TimerWakeupSource::new(Duration::from_secs(max_secs));
     // SAFETY: the touch driver keeps this pin as an input for INT; nothing else uses it, and
