@@ -10,15 +10,18 @@
 extern crate alloc;
 
 mod display;
+mod scene;
 
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
-use display::{rgb565, Display, PIXELS};
+use display::{Display, PIXELS};
+use scene::Scene;
 use embedded_hal::i2c::I2c as _;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_backtrace as _;
 use esp_hal::{
+    clock::CpuClock,
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
     i2c::master::{Config as I2cConfig, I2c},
@@ -30,13 +33,15 @@ use esp_hal::{
     time::{Instant, Rate},
 };
 use murlocgotchi_hw_drivers::axp2101::{self, Axp2101, BatteryCache, ButtonEvent};
-use murlocgotchi_hw_drivers::co5300::{HEIGHT, WIDTH};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// QSPI clock for the panel. 80 MHz (as in the reference firmware) corrupts the picture on
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
+
+/// Send the whole frame every time instead of the dirty rectangle (for comparing the two).
+const FULL_FLUSH: bool = false;
 
 /// Frame period: 33.3 ms = 30 fps = exactly two refresh periods of a 60 Hz panel.
 const FRAME_US: u64 = 33_333;
@@ -51,13 +56,13 @@ const LOG_EVERY_MS: u64 = 10_000;
 /// Over USB/IP the USB-Serial-JTAG FIFO is drained slowly and fragmented
 /// `println!` output loses bytes; one `write_str` per line survives.
 struct Line {
-    buf: [u8; 128],
+    buf: [u8; 192],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
-        Self { buf: [0; 128], len: 0 }
+        Self { buf: [0; 192], len: 0 }
     }
 
     fn emit(&self) {
@@ -87,44 +92,10 @@ macro_rules! log_line {
     }};
 }
 
-/// Colour bars, grey ramp, edge circle (checks the column offset) and a centre cross.
-fn draw_test_image(d: &mut Display) {
-    d.fill_rect(0, 0, WIDTH as i32, HEIGHT as i32, rgb565(0, 0, 0));
-
-    // 8 vertical bars: white, yellow, cyan, green, magenta, red, blue, black.
-    let bars = [
-        (255, 255, 255),
-        (255, 255, 0),
-        (0, 255, 255),
-        (0, 255, 0),
-        (255, 0, 255),
-        (255, 0, 0),
-        (0, 0, 255),
-        (40, 40, 40),
-    ];
-    let bw = WIDTH as i32 / 8;
-    for (i, (r, g, b)) in bars.iter().enumerate() {
-        d.fill_rect(i as i32 * bw, 100, bw + 1, 160, rgb565(*r, *g, *b));
-    }
-
-    // Grey ramp below the bars.
-    for x in 0..WIDTH as i32 {
-        let v = (x * 255 / (WIDTH as i32 - 1)) as u8;
-        d.fill_rect(x, 270, 1, 40, rgb565(v, v, v));
-    }
-
-    // Circle on the outer edge: if the offset is wrong it is cut off on one side.
-    let c = WIDTH as i32 / 2;
-    d.circle_outline(c, c, c - 1, 3, rgb565(255, 255, 255));
-
-    // Centre cross.
-    d.fill_rect(c - 15, c - 1, 30, 2, rgb565(255, 0, 0));
-    d.fill_rect(c - 1, c - 15, 2, 30, rgb565(255, 0, 0));
-}
-
 #[main]
 fn main() -> ! {
-    let config = esp_hal::Config::default();
+    // The pixel work (blend, copy) is CPU bound: run at the maximum clock (240 MHz on the S3).
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
     let delay = Delay::new();
 
@@ -186,19 +157,18 @@ fn main() -> ! {
     let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
     let mut disp = Display::new(spi, rst, fb);
     let init = disp.init(&delay);
-    draw_test_image(&mut disp);
+    let mut scene = Scene::new(&mut disp);
     let first_flush = disp.flush();
 
     let now_us = || Instant::now().duration_since_epoch().as_micros();
-    let (mut frames, mut flush_us, mut busy_us) = (0u32, 0u64, 0u64);
+    let (mut frames, mut flush_us, mut draw_us, mut busy_us) = (0u32, 0u64, 0u64, 0u64);
     let (mut max_period_us, mut last_start_us, mut overruns) = (0u64, 0u64, 0u32);
     let mut window_start = Instant::now();
-    let mut marker_x = 0i32;
     let mut next_deadline_us = now_us() + FRAME_US;
 
     // Task 5 state: PWR short press = display off/on, long press = brightness sweep on/off.
     let mut disp_on = true;
-    let mut sweep = true;
+    let mut sweep = false; // off for the sprite test: full brightness
     let mut bright = 0xD0u8; // value set by the init sequence
     let mut flushed = first_flush;
 
@@ -223,14 +193,14 @@ fn main() -> ! {
         }
 
         if disp_on {
-            // Animated marker below the ramp: every frame differs.
-            disp.fill_rect(0, 330, WIDTH as i32, 40, rgb565(0, 0, 0));
-            disp.fill_rect(marker_x, 330, 40, 40, rgb565(255, 128, 0));
-            marker_x = (marker_x + 7) % (WIDTH as i32 - 40);
-
+            // Task 6: move the sprite, then send only the rectangle that changed.
             let t0 = Instant::now();
-            flushed = disp.flush();
-            flush_us += t0.elapsed().as_micros();
+            let dirty = scene.step(&mut disp);
+            draw_us += t0.elapsed().as_micros();
+
+            let t1 = Instant::now();
+            flushed = if FULL_FLUSH { disp.flush() } else { disp.flush_rect(dirty) };
+            flush_us += t1.elapsed().as_micros();
         }
         frames += 1;
 
@@ -279,13 +249,24 @@ fn main() -> ! {
         if elapsed_ms >= LOG_EVERY_MS {
             let fps_x10 = frames as u64 * 10_000 / elapsed_ms.max(1);
             let flush_ms_x10 = flush_us / frames.max(1) as u64 / 100;
+            let draw_ms_x10 = draw_us / frames.max(1) as u64 / 100;
+            let restore_x10 = scene.restore_us / frames.max(1) as u64 / 100;
+            let blit_x10 = scene.blit_us / frames.max(1) as u64 / 100;
+            scene.restore_us = 0;
+            scene.blit_us = 0;
             let busy_ms_x10 = busy_us / frames.max(1) as u64 / 100;
             let max_period_ms_x10 = max_period_us / 100;
             log_line!(
                 delay,
-                "DISP fps={}.{} flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} spi={}MHz on={} sweep={} bright={} init={:?} now={:?}",
+                "DISP fps={}.{} draw={}.{}ms (restore={}.{} blit={}.{}) flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} full={} on={} sweep={} bright={} init={:?} now={:?}",
                 fps_x10 / 10,
                 fps_x10 % 10,
+                draw_ms_x10 / 10,
+                draw_ms_x10 % 10,
+                restore_x10 / 10,
+                restore_x10 % 10,
+                blit_x10 / 10,
+                blit_x10 % 10,
                 flush_ms_x10 / 10,
                 flush_ms_x10 % 10,
                 busy_ms_x10 / 10,
@@ -293,7 +274,7 @@ fn main() -> ! {
                 max_period_ms_x10 / 10,
                 max_period_ms_x10 % 10,
                 overruns,
-                SPI_MHZ,
+                FULL_FLUSH,
                 disp_on,
                 sweep,
                 bright,
@@ -331,6 +312,7 @@ fn main() -> ! {
             );
             frames = 0;
             flush_us = 0;
+            draw_us = 0;
             busy_us = 0;
             max_period_us = 0;
             overruns = 0;
