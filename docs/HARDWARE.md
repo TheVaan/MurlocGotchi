@@ -18,9 +18,13 @@ Quelle: TamaPoke `pin_config.h` (auf dem Board verifiziert), Arduino_GFX, Sensor
 |---|---|
 | CST9217 Touch | 0x5A |
 | ES8311 Audio | 0x18 |
-| AXP2101 PMU | 0x34 [ungeprüft] |
-| PCF85063 RTC | 0x51 [ungeprüft] |
-| QMI8658 IMU, TCA9554 IO-Expander | Adressen noch zu ermitteln |
+| AXP2101 PMU | 0x34 (geprüft: antwortet, Chip-ID 0x4A) |
+| PCF85063 RTC | 0x51 (antwortet; Register noch nicht geprüft) |
+| QMI8658 IMU | 0x6B (antwortet; Zuordnung vermutet, Chip-ID noch nicht gelesen) |
+| TCA9554 IO-Expander | 0x20 (antwortet; Zuordnung vermutet) |
+| ES7210 Mikrofon-ADC | 0x40 (antwortet; wird nicht verwendet) |
+
+Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordnung von 0x20, 0x40 und 0x6B stammt aus den üblichen Standardadressen der Chips, nicht aus einer Chip-ID-Abfrage.
 
 ## Init-Reihenfolge
 1. I2C-Bus (Shared-Bus) starten
@@ -48,7 +52,9 @@ Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup
 - `espflash monitor` verbindet nicht ohne Bootloader-Reset; zum Mitlesen den Port direkt mit einem Python-Skript lesen
 
 ## Register (in `crates/hw-drivers`, host-getestet, Hardware-Abgleich offen)
-- AXP2101: Status1 0x00 (Bit 5 VBUS), Status2 0x01 (Bits 6:5 Laderichtung), LDO-Enable 0x90 (Bit 4 BLDO1), BLDO1-Spannung 0x96 ((mV−500)/100), IRQ-Enable 0x41, IRQ-Status 0x49 (Bit 3 kurz, Bit 2 lang), Akku-% 0xA4
+- AXP2101: Chip-ID 0x03 (0x4A), Status1 0x00 (Bit 5 VBUS, Bit 3 Akku vorhanden), Status2 0x01 (Bits 6:5 Laderichtung), LDO-Enable 0x90 (Bit 4 BLDO1), BLDO1-Spannung 0x96 ((mV−500)/100), IRQ-Enable 0x41, IRQ-Status 0x49 (Bit 3 kurz, Bit 2 lang), Akku-% 0xA4
+  - **Auf dem Board geprüft (2026-11-26):** Chip-ID, BLDO1 3,3 V an, VBUS-Bit, Akku-vorhanden-Bit, Akku-% (100 % bei vollem Akku am USB), PWR-Kurzdruck (3 von 3 Drücken erkannt)
+  - **Noch nicht geprüft:** Lade-Flag (Akku war voll, `chg=false`), PWR-Langdruck, Verhalten ohne Akku
 - PCF85063: Zeit ab Register 0x04, BCD, Bit 7 der Sekunden = Oszillator-Stopp
 - CST9217: Register 0xD000, 10 Byte, Quittung 0xAB nach dem Lesen
 - CO5300: Befehle siehe `co5300.rs` (0x11, 0x29, 0x2A/2B/2C, 0x3A, 0x51, 0x53, 0xC4)
