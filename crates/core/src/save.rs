@@ -1,0 +1,433 @@
+//! The save format: one record per slot, two slots written in turn.
+//!
+//! Record layout (little endian):
+//!
+//! | bytes | field |
+//! |---|---|
+//! | 4 | magic `MGSV` |
+//! | 2 | format version |
+//! | 4 | sequence number (rises by 1 with every save) |
+//! | 2 | payload length |
+//! | n | payload (the game and the settings, see `write_payload`) |
+//! | 4 | CRC-32 (IEEE) of everything before it |
+//!
+//! The device owns two slots (flash sectors). A save goes to the slot that does NOT hold the latest
+//! good record, with the next sequence number, so a power loss in the middle of a write can only
+//! damage the slot being written: the other one is intact and [`load_best`] picks it. Reading
+//! takes the valid record with the highest sequence number.
+//!
+//! Versions: [`FORMAT_VERSION`] is the current one. To change the payload, bump the version, keep
+//! the old reader as `read_payload_vN` and convert in [`decode`] (migration); a record with a
+//! newer version than this firmware knows is refused (never overwritten) with
+//! [`LoadError::NewerVersion`].
+use crate::game::{Area, Game, Needs, SleepOrigin, Stage};
+use crate::settings::{Language, Settings};
+use crate::time::valid_timezone;
+use crate::values::*;
+
+pub const MAGIC: [u8; 4] = *b"MGSV";
+pub const FORMAT_VERSION: u16 = 1;
+const HEADER_LEN: usize = 12;
+const CRC_LEN: usize = 4;
+/// A buffer of this size holds any record of the current version.
+pub const MAX_RECORD_LEN: usize = 128;
+/// The device has this many slots.
+pub const SLOTS: usize = 2;
+
+/// Everything that is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveData {
+    pub game: Game,
+    pub settings: Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodeError {
+    BufferTooSmall,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    TooShort,
+    BadMagic,
+    BadCrc,
+    /// The record is intact but written by a newer firmware.
+    NewerVersion(u16),
+    /// The record is intact but its version is older than any this firmware can read.
+    OlderVersion(u16),
+    /// Length field and record do not fit together.
+    BadLength,
+    /// The payload holds values the game cannot have (the CRC was fine).
+    Invalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadError {
+    /// Both slots are erased: a new game.
+    Empty,
+    /// No slot holds a good record.
+    Corrupt,
+    /// A slot holds a record from a newer firmware; nothing is loaded and nothing must be written.
+    NewerVersion(u16),
+    /// Only records from versions that can no longer be read exist.
+    OlderVersion(u16),
+}
+
+/// A record that was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    pub data: SaveData,
+    pub seq: u32,
+    /// The slot (0 or 1) it came from.
+    pub slot: usize,
+}
+
+// ---- CRC-32 ----
+
+/// CRC-32 (IEEE 802.3, the one of zlib and PNG).
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+// ---- byte helpers ----
+
+struct Writer<'a> {
+    buf: &'a mut [u8],
+    pos: usize,
+    overflow: bool,
+}
+
+impl<'a> Writer<'a> {
+    fn put(&mut self, bytes: &[u8]) {
+        match self.buf.get_mut(self.pos..self.pos + bytes.len()) {
+            Some(dst) => dst.copy_from_slice(bytes),
+            None => self.overflow = true,
+        }
+        self.pos += bytes.len();
+    }
+    fn u8(&mut self, v: u8) {
+        self.put(&[v]);
+    }
+    fn bool(&mut self, v: bool) {
+        self.u8(u8::from(v));
+    }
+    fn u16(&mut self, v: u16) {
+        self.put(&v.to_le_bytes());
+    }
+    fn i16(&mut self, v: i16) {
+        self.put(&v.to_le_bytes());
+    }
+    fn u32(&mut self, v: u32) {
+        self.put(&v.to_le_bytes());
+    }
+    fn u64(&mut self, v: u64) {
+        self.put(&v.to_le_bytes());
+    }
+}
+
+struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.buf.get(self.pos..self.pos.checked_add(n)?)?;
+        self.pos += n;
+        Some(s)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn bool(&mut self) -> Option<bool> {
+        match self.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+    fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+    }
+    fn i16(&mut self) -> Option<i16> {
+        Some(i16::from_le_bytes(self.take(2)?.try_into().ok()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+}
+
+fn stage_index(s: Stage) -> u8 {
+    match s {
+        Stage::Egg => 0,
+        Stage::Baby => 1,
+        Stage::Murloc => 2,
+    }
+}
+
+fn stage_from(i: u8) -> Option<Stage> {
+    match i {
+        0 => Some(Stage::Egg),
+        1 => Some(Stage::Baby),
+        2 => Some(Stage::Murloc),
+        _ => None,
+    }
+}
+
+fn origin_index(o: SleepOrigin) -> u8 {
+    match o {
+        SleepOrigin::None => 0,
+        SleepOrigin::Auto => 1,
+        SleepOrigin::Player => 2,
+    }
+}
+
+fn origin_from(i: u8) -> Option<SleepOrigin> {
+    match i {
+        0 => Some(SleepOrigin::None),
+        1 => Some(SleepOrigin::Auto),
+        2 => Some(SleepOrigin::Player),
+        _ => None,
+    }
+}
+
+// ---- payload, version 1 ----
+
+fn write_payload(w: &mut Writer, d: &SaveData) {
+    let g = &d.game;
+    w.u8(stage_index(g.stage));
+    w.u8(g.area.index());
+    w.u32(g.age_min);
+    w.u8(g.needs.food);
+    w.u8(g.needs.joy);
+    w.u8(g.needs.energy);
+    w.u8(g.needs.hygiene);
+    w.u8(g.weight);
+    w.u8(g.poops);
+    w.bool(g.sleeping);
+    w.u8(origin_index(g.sleep_origin));
+    w.u8(g.skin);
+    w.u8(g.favorite_food);
+    w.bool(g.favorite_known);
+    w.u8(g.egg_taps);
+    w.u32(g.care_mistakes);
+    w.u8(g.mistake_cooldown);
+    w.u8(g.neglect_ticks);
+    w.u8(g.bond);
+    w.u8(g.bond_today);
+    w.u16(g.streak);
+    w.u16(g.best_streak);
+    w.u32(g.last_care_day);
+    w.u8(g.evolution_declined_level);
+    w.bool(g.screen_off);
+    w.i16(g.tz_offset_min);
+    w.u64(g.last_unix);
+    let s = &d.settings;
+    w.u8(s.language.index());
+    w.u8(s.brightness);
+    w.u8(s.volume);
+    w.bool(s.sound_on);
+}
+
+/// Read a version 1 payload; `None` if it is cut short or holds values the game cannot have.
+fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
+    let mut r = Reader { buf: payload, pos: 0 };
+    let stage = stage_from(r.u8()?)?;
+    let area = Area::from_index(r.u8()?)?;
+    let age_min = r.u32()?;
+    let needs = Needs { food: r.u8()?, joy: r.u8()?, energy: r.u8()?, hygiene: r.u8()? };
+    let weight = r.u8()?;
+    let poops = r.u8()?;
+    let sleeping = r.bool()?;
+    let sleep_origin = origin_from(r.u8()?)?;
+    let skin = r.u8()?;
+    let favorite_food = r.u8()?;
+    let favorite_known = r.bool()?;
+    let egg_taps = r.u8()?;
+    let care_mistakes = r.u32()?;
+    let mistake_cooldown = r.u8()?;
+    let neglect_ticks = r.u8()?;
+    let bond = r.u8()?;
+    let bond_today = r.u8()?;
+    let streak = r.u16()?;
+    let best_streak = r.u16()?;
+    let last_care_day = r.u32()?;
+    let evolution_declined_level = r.u8()?;
+    let screen_off = r.bool()?;
+    let tz_offset_min = r.i16()?;
+    let last_unix = r.u64()?;
+    let language = Language::from_index(r.u8()?)?;
+    let brightness = r.u8()?;
+    let volume = r.u8()?;
+    let sound_on = r.bool()?;
+    if r.pos != payload.len() {
+        return None; // trailing bytes: not a version 1 payload
+    }
+
+    let sane = needs.food <= 100
+        && needs.joy <= 100
+        && needs.energy <= 100
+        && needs.hygiene <= 100
+        && weight <= 100
+        && poops <= MAX_POOPS
+        && skin < SKIN_COUNT
+        && favorite_food < FOOD_KINDS
+        && egg_taps < EGG_TAPS_TO_HATCH
+        && bond <= 100
+        && bond_today <= BOND_DAILY_CAP + 4
+        && evolution_declined_level <= MAX_LEVEL
+        && neglect_ticks <= NEGLECT_LIMIT
+        && valid_timezone(tz_offset_min)
+        && volume <= 100;
+    if !sane {
+        return None;
+    }
+    Some(SaveData {
+        game: Game {
+            stage,
+            area,
+            age_min,
+            needs,
+            weight,
+            poops,
+            sleeping,
+            sleep_origin,
+            skin,
+            favorite_food,
+            favorite_known,
+            egg_taps,
+            care_mistakes,
+            mistake_cooldown,
+            neglect_ticks,
+            bond,
+            bond_today,
+            streak,
+            best_streak,
+            last_care_day,
+            evolution_declined_level,
+            screen_off,
+            tz_offset_min,
+            last_unix,
+        },
+        settings: Settings { language, brightness, volume, sound_on },
+    })
+}
+
+// ---- records ----
+
+/// Write one record into `out`; returns its length (at most [`MAX_RECORD_LEN`]).
+pub fn encode(data: &SaveData, seq: u32, out: &mut [u8]) -> Result<usize, EncodeError> {
+    let mut w = Writer { buf: out, pos: 0, overflow: false };
+    w.put(&MAGIC);
+    w.u16(FORMAT_VERSION);
+    w.u32(seq);
+    w.u16(0); // payload length, filled in below
+    let payload_start = w.pos;
+    write_payload(&mut w, data);
+    let payload_len = w.pos - payload_start;
+    if w.overflow || w.pos + CRC_LEN > w.buf.len() {
+        return Err(EncodeError::BufferTooSmall);
+    }
+    w.buf[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&(payload_len as u16).to_le_bytes());
+    let crc = crc32(&w.buf[..w.pos]);
+    w.put(&crc.to_le_bytes());
+    if w.overflow {
+        return Err(EncodeError::BufferTooSmall);
+    }
+    Ok(w.pos)
+}
+
+/// Read one record: the data and its sequence number. The slot may be longer than the record
+/// (flash sectors are); only the part the length field names is looked at.
+pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
+    if slot.len() < HEADER_LEN + CRC_LEN {
+        return Err(DecodeError::TooShort);
+    }
+    if slot[..4] != MAGIC {
+        return Err(DecodeError::BadMagic);
+    }
+    let payload_len = usize::from(u16::from_le_bytes([slot[10], slot[11]]));
+    let total = HEADER_LEN + payload_len + CRC_LEN;
+    if total > slot.len() {
+        return Err(DecodeError::BadLength);
+    }
+    let stored_crc = u32::from_le_bytes(slot[total - CRC_LEN..total].try_into().unwrap());
+    if crc32(&slot[..total - CRC_LEN]) != stored_crc {
+        return Err(DecodeError::BadCrc);
+    }
+    let version = u16::from_le_bytes([slot[4], slot[5]]);
+    let seq = u32::from_le_bytes([slot[6], slot[7], slot[8], slot[9]]);
+    let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
+    // Migration: one reader per version, all producing the current `SaveData`.
+    let data = match version {
+        FORMAT_VERSION => read_payload_v1(payload).ok_or(DecodeError::Invalid)?,
+        v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
+        v => return Err(DecodeError::OlderVersion(v)),
+    };
+    Ok((data, seq))
+}
+
+/// Whether `a` was written after `b` (sequence numbers may wrap around).
+fn is_newer(a: u32, b: u32) -> bool {
+    a.wrapping_sub(b) as i32 > 0
+}
+
+/// Pick the state to continue with from the two slots.
+///
+/// The valid record with the higher sequence number wins; a damaged slot is ignored. If a slot
+/// holds an intact record of a NEWER format, nothing is loaded ([`LoadError::NewerVersion`]), so
+/// the caller can refuse to start and must not write over it.
+pub fn load_best(slots: [&[u8]; SLOTS]) -> Result<Loaded, LoadError> {
+    let results = [decode(slots[0]), decode(slots[1])];
+    for r in &results {
+        if let Err(DecodeError::NewerVersion(v)) = r {
+            return Err(LoadError::NewerVersion(*v));
+        }
+    }
+    let mut best: Option<Loaded> = None;
+    for (slot, r) in results.iter().enumerate() {
+        if let Ok((data, seq)) = r {
+            let better = match &best {
+                None => true,
+                Some(b) => is_newer(*seq, b.seq),
+            };
+            if better {
+                best = Some(Loaded { data: data.clone(), seq: *seq, slot });
+            }
+        }
+    }
+    if let Some(b) = best {
+        return Ok(b);
+    }
+    if slots.iter().all(|s| s.iter().all(|&b| b == 0xFF)) {
+        return Err(LoadError::Empty);
+    }
+    for r in &results {
+        if let Err(DecodeError::OlderVersion(v)) = r {
+            return Err(LoadError::OlderVersion(*v));
+        }
+    }
+    Err(LoadError::Corrupt)
+}
+
+/// Where the next save goes: the slot that does not hold the latest good record, with the next
+/// sequence number. With nothing loaded (a new game) it is slot 0 with sequence 1.
+pub fn next_write(latest: Option<&Loaded>) -> (usize, u32) {
+    match latest {
+        None => (0, 1),
+        Some(l) => ((l.slot + 1) % SLOTS, l.seq.wrapping_add(1)),
+    }
+}
+
+#[cfg(test)]
+mod tests;
