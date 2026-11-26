@@ -11,5 +11,7 @@ pub mod cst9217;
 pub mod es8311;
 pub mod gesture;
 pub mod pcf85063;
+pub mod qmi8658;
+pub mod shake;
 pub mod sprite;
 pub mod tone;
