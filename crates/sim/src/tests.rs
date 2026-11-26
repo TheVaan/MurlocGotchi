@@ -43,7 +43,7 @@ fn the_tour_through_all_screens_runs_and_writes_all_screenshots() {
     let out = temp_dir("tour");
     let mut s = sim();
     let report = run(&mut s, TOUR, &out).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(report.screenshots.len(), 24);
+    assert_eq!(report.screenshots.len(), 25);
     for path in &report.screenshots {
         let bytes = std::fs::read(path).unwrap();
         assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], "{}", path.display());
@@ -168,4 +168,15 @@ fn screenshots_of_different_screens_differ() {
     run(&mut s, "shot a\npress ok\nshot b\n", &out).unwrap();
     assert_ne!(std::fs::read(out.join("a.png")).unwrap(), std::fs::read(out.join("b.png")).unwrap());
     let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn the_clock_dialog_sets_the_clock_of_the_simulated_device() {
+    let mut s = sim();
+    assert_eq!(s.now_unix() % 86_400, 8 * 3600, "the simulated day starts at 08:00 UTC");
+    run_ok(&mut s, "press ok\nexpect scene clock\npress up3\npress up3\npress up4\npress clock-ok\nexpect scene egg\n");
+    assert_eq!(s.now_unix() % 86_400, 10 * 3600 + 60, "10:01 after two hours and a minute more");
+    assert!(s.log.iter().any(|l| l.contains("ClockSet")));
+    // the game was not aged by the jump of two hours
+    assert_eq!(s.app.game.as_ref().unwrap().age_min, 0);
 }

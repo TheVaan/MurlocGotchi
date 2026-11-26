@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{HATCH_MS, SETTINGS_ROWS};
+use crate::app::{ClockEdit, HATCH_MS, SETTINGS_ROWS};
 use crate::fb::{rgb565, H, W};
 use crate::i18n::{area_name, tr, Key};
 use crate::layout::*;
@@ -74,6 +74,7 @@ impl Rig {
             r.gesture(Gesture::SwipeLeft);
         }
         r.tap(AREA_OK);
+        r.tap(CLOCK_OK);
         for _ in 0..3 {
             r.tap(SCREEN);
         }
@@ -82,7 +83,7 @@ impl Rig {
         r
     }
 
-    fn render(&self, swap: bool) -> Framebuffer {
+    fn render(&self, swap: bool) -> Framebuffer<'static> {
         let mut fb = Framebuffer::new(swap);
         Renderer::new().render(&self.app, &mut fb, assets(), self.now_unix, self.now_ms);
         fb
@@ -120,10 +121,13 @@ fn confirming_the_area_starts_the_game_with_an_egg_in_that_area() {
     r.tap_at(10, 10); // outside the button: nothing happens
     assert!(r.app.game.is_none());
     let ev = r.tap(AREA_OK);
-    assert_eq!(r.app.scene(), Scene::Egg);
+    // the game starts with a dialog to set the clock, then the egg shows
+    assert_eq!(r.app.scene(), Scene::SetClock { first: true });
     assert_eq!(r.game().area, Area::Durotar);
     assert_eq!(r.game().last_unix, T0);
     assert!(ev.contains(&Event::Save));
+    r.tap(CLOCK_OK);
+    assert_eq!(r.app.scene(), Scene::Egg);
 }
 
 impl Rig {
@@ -136,6 +140,7 @@ impl Rig {
 fn three_taps_hatch_the_egg_and_the_animation_ends_in_the_main_screen() {
     let mut r = Rig::new();
     r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
     assert!(has_sound(&r.tap(SCREEN), "tap"));
     assert!(has_sound(&r.tap(SCREEN), "tap"));
     assert_eq!(r.game().egg_taps, 2);
@@ -155,6 +160,7 @@ fn three_taps_hatch_the_egg_and_the_animation_ends_in_the_main_screen() {
 fn an_egg_left_alone_hatches_by_itself_after_three_minutes() {
     let mut r = Rig::new();
     r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
     r.pass(120);
     assert_eq!(r.app.scene(), Scene::Egg);
     let ev = r.pass(60);
@@ -300,8 +306,9 @@ fn the_title_and_a_swipe_up_open_the_menu_and_its_rows_work() {
 
     r.gesture(Gesture::SwipeUp);
     assert_eq!(r.app.scene(), Scene::Menu);
-    let ev = r.tap(menu_row(0));
-    assert!(ev.contains(&Event::SetClockRequested));
+    r.tap(menu_row(0));
+    assert_eq!(r.app.scene(), Scene::SetClock { first: false });
+    r.gesture(Gesture::SwipeDown); // leave without setting
     assert_eq!(r.app.scene(), Scene::Main);
 
     r.tap(TITLE);
@@ -417,6 +424,8 @@ fn every_screen_draws_something_with_the_real_assets_and_with_none() {
     };
     shoot("area", &rig);
     rig.tap(AREA_OK);
+    shoot("clock", &rig);
+    rig.tap(CLOCK_OK);
     shoot("egg", &rig);
     for _ in 0..3 {
         rig.tap(SCREEN);
@@ -531,6 +540,7 @@ fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves
     r.gesture(Gesture::SwipeLeft);
     r.gesture(Gesture::SwipeLeft);
     r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
     for _ in 0..3 {
         r.tap(SCREEN);
     }
@@ -581,4 +591,177 @@ fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves
     assert!(g.streak >= 1 && g.bond > 0);
     // and the screen still draws
     assert!(r.render(false).pixels().iter().any(|&p| p != 0));
+}
+
+// ---- the clock dialog ----
+
+#[test]
+fn the_clock_dialog_shows_the_local_time_and_sets_the_clock() {
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    assert_eq!(r.app.scene(), Scene::SetClock { first: true });
+    // it starts with the current time (2027-01-15 08:00 UTC, zone +0)
+    assert_eq!((r.app.clock.value(0), r.app.clock.value(1), r.app.clock.value(2)), (2027, 1, 15));
+    assert_eq!((r.app.clock.value(3), r.app.clock.value(4)), (8, 0));
+    // a zone of +2 h, then 10:30 on 3 March 2028 as seen on the player's watch
+    r.tap(CLOCK_TZ_PLUS);
+    r.tap(CLOCK_TZ_PLUS);
+    r.tap(clock_up(0)); // 2028
+    for _ in 0..2 {
+        r.tap(clock_up(1)); // March
+    }
+    for _ in 0..12 {
+        r.tap(clock_down(2)); // day 15 -> 3
+    }
+    for _ in 0..2 {
+        r.tap(clock_up(3)); // 10
+    }
+    for _ in 0..30 {
+        r.tap(clock_up(4)); // :30
+    }
+    let ev = r.tap(CLOCK_OK);
+    let want_utc = murlocgotchi_hw_drivers::pcf85063::DateTime { year: 2028, month: 3, day: 3, weekday: 0, hour: 8, minute: 30, second: 0 }.to_unix();
+    assert!(ev.contains(&Event::ClockSet(want_utc)), "{ev:?}");
+    assert_eq!(r.game().tz_offset_min, 120);
+    assert_eq!(r.game().last_unix, want_utc, "the game does not age by the jump");
+    assert_eq!(r.app.scene(), Scene::Egg);
+}
+
+#[test]
+fn clock_fields_wrap_and_the_day_stays_valid() {
+    use murlocgotchi_hw_drivers::pcf85063::DateTime;
+    let mut c = ClockEdit::new(DateTime { year: 2028, month: 1, day: 31, weekday: 0, hour: 23, minute: 59, second: 0 }.to_unix(), 0);
+    c.step(4, 1);
+    assert_eq!(c.value(4), 0, "59 wraps to 0");
+    c.step(3, 1);
+    assert_eq!(c.value(3), 0, "23 wraps to 0");
+    c.step(1, 1); // February: 31 -> 29 (2028 is a leap year)
+    assert_eq!((c.value(1), c.value(2)), (2, 29));
+    c.step(0, 1); // 2029: not a leap year
+    assert_eq!((c.value(0), c.value(2)), (2029, 28));
+    c.step(2, 1);
+    assert_eq!(c.value(2), 1, "day 28 wraps to 1 in a 28-day month");
+    for _ in 0..100 {
+        c.step(0, -1);
+    }
+    assert_eq!(c.value(0), 2025, "the year stops at 2025");
+    for _ in 0..100 {
+        c.step(0, 1);
+    }
+    assert_eq!(c.value(0), 2099);
+    c.step_zone(-1);
+    c.step_zone(-1);
+    assert_eq!(c.tz_min, -120);
+    for _ in 0..30 {
+        c.step_zone(1);
+    }
+    assert_eq!(c.tz_min, 840);
+}
+
+#[test]
+fn the_time_zone_in_the_dialog_keeps_the_typed_local_time() {
+    let mut c = ClockEdit::new(T0, 0);
+    let before = c.local;
+    c.step_zone(1);
+    assert_eq!(c.local, before);
+    assert_eq!(c.utc_unix(), before.to_unix() - 3600);
+}
+
+// ---- drawing only what moves ----
+
+/// Plays a lot of different moments and, like the firmware, redraws the whole screen when the
+/// signature changes and otherwise only the animated area. What is on the "panel" must always
+/// be exactly what a full drawing gives.
+#[test]
+fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything() {
+    let mut r = Rig::start_hatched(1);
+    let mut panel = Framebuffer::new(true);
+    let mut renderer = Renderer::new();
+    let mut last_sig = None;
+    let mut partial = 0;
+    let mut full = 0;
+    for step in 0..400u64 {
+        // a mix of things happening
+        match step % 23 {
+            3 => {
+                r.tap(action_icon(1));
+            }
+            7 => {
+                r.tap(CREATURE_BODY);
+            }
+            11 => {
+                r.tap(action_icon(0));
+                r.tap(food_icon((step % 3) as usize));
+            }
+            13 => {
+                r.tap(action_icon(2));
+            }
+            17 => {
+                r.tap(action_icon(3));
+            }
+            19 => {
+                r.tap(TITLE);
+            }
+            20 => {
+                r.gesture(Gesture::SwipeDown);
+            }
+            _ => {}
+        }
+        if step == 150 {
+            let g = r.game_mut();
+            g.age_min = 3600;
+            g.needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+        }
+        let ev = r.pass(if step % 7 == 0 { 600 } else { 3 });
+        let _ = ev;
+        r.now_ms += 250; // animations keep running between the clock ticks
+
+        let sig = r.app.visual_signature(r.now_unix);
+        if last_sig != Some(sig) {
+            panel.set_clip(None);
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            last_sig = Some(sig);
+            full += 1;
+        } else if let Some((x, y, w, h)) = r.app.animated_area(r.now_ms).map(|a| (a.x, a.y, a.w, a.h)) {
+            panel.set_clip(Some((x, y, w, h)));
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            panel.set_clip(None);
+            partial += 1;
+        }
+        let mut reference = Framebuffer::new(true);
+        Renderer::new().render(&r.app, &mut reference, assets(), r.now_unix, r.now_ms);
+        assert!(panel.pixels() == reference.pixels(), "step {step}: the panel differs from a full drawing (scene {:?})", r.app.scene());
+    }
+    assert!(partial > 50 && full > 20, "the test should exercise both paths ({partial} partial, {full} full)");
+}
+
+#[test]
+fn a_standing_screen_has_no_animated_area_and_a_moving_one_has() {
+    let mut r = Rig::new();
+    assert!(r.app.animated_area(0).is_none(), "area selection stands still");
+    r.tap(AREA_OK);
+    assert!(r.app.animated_area(0).is_none(), "so does the clock dialog");
+    r.tap(CLOCK_OK);
+    assert!(r.app.animated_area(0).is_some(), "the egg wobbles");
+    for _ in 0..3 {
+        r.tap(SCREEN);
+    }
+    r.pass(2);
+    let area = r.app.animated_area(0).unwrap();
+    assert!(area.contains(233, 250), "the creature is in it");
+    r.tap(TITLE);
+    assert!(r.app.animated_area(0).is_none(), "a menu stands still");
+}
+
+#[test]
+fn the_signature_changes_with_what_is_visible_and_not_with_time_alone() {
+    let mut r = Rig::start_hatched(0);
+    let s0 = r.app.visual_signature(r.now_unix);
+    r.now_ms += 5000; // only animation time passes
+    assert_eq!(r.app.visual_signature(r.now_unix), s0);
+    r.game_mut().needs.food -= 1;
+    assert_ne!(r.app.visual_signature(r.now_unix), s0);
+    let s1 = r.app.visual_signature(r.now_unix);
+    r.app.settings.language = Language::En;
+    assert_ne!(r.app.visual_signature(r.now_unix), s1);
 }

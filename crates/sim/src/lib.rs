@@ -20,7 +20,7 @@ pub struct Sim {
     pub app: App,
     pub assets: Box<dyn Assets>,
     renderer: Renderer,
-    fb: Framebuffer,
+    fb: Framebuffer<'static>,
     rng: XorShift32,
     /// Virtual milliseconds since the start; the game clock is `START_UNIX + ms / 1000` (plus any
     /// jump made with `set_unix`).
@@ -65,6 +65,10 @@ impl Sim {
     fn note(&mut self, events: Vec<Event>) {
         for e in events {
             self.log.push(format!("{:>9} ms  {e:?}", self.ms));
+            // the clock dialog sets the clock of the device, like the firmware sets the RTC
+            if let Event::ClockSet(t) = e {
+                self.unix_offset += t as i64 - self.now_unix() as i64;
+            }
         }
     }
 
@@ -115,7 +119,7 @@ impl Sim {
     }
 
     /// Draw the current screen and return the buffer.
-    pub fn render(&mut self) -> &Framebuffer {
+    pub fn render(&mut self) -> &Framebuffer<'static> {
         let (unix, ms) = (self.now_unix(), self.ms);
         self.renderer.render(&self.app, &mut self.fb, self.assets.as_ref(), unix, ms);
         &self.fb

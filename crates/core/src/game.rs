@@ -220,6 +220,11 @@ impl Game {
         self.sleep_origin = SleepOrigin::None;
     }
 
+    /// Take `now_unix` as the new time reference without applying any time (the clock was set).
+    pub fn set_time_reference(&mut self, now_unix: u64) {
+        self.last_unix = now_unix;
+    }
+
     /// Apply the time that has passed since the last call, up to `now_unix` (UTC seconds).
     pub fn advance<R: Rng + ?Sized>(&mut self, now_unix: u64, mode: Catchup, rng: &mut R) -> Advance {
         let mut report = Advance::default();

@@ -1,29 +1,74 @@
 //! The frame buffer: 466 x 466 RGB565 pixels.
 use alloc::vec;
 use alloc::vec::Vec;
-use murlocgotchi_hw_drivers::sprite::{blit, blit_be, Sprite};
+use murlocgotchi_hw_drivers::sprite::{blend565, blit, blit_be, Sprite};
 
 pub const W: usize = 466;
 pub const H: usize = 466;
 
 pub use murlocgotchi_hw_drivers::sprite::rgb565;
 
+/// Where the pixels live: in a buffer of its own (the simulator) or in one the caller already
+/// has (the firmware draws straight into the display buffer).
+enum Store<'a> {
+    Owned(Vec<u16>),
+    Borrowed(&'a mut [u16]),
+}
+
 /// The picture the panel shows. The firmware's buffer is big endian (what the display DMA wants,
 /// `swap = true`); the simulator uses native values (`swap = false`). Colors given to the drawing
 /// functions are always native RGB565.
-pub struct Framebuffer {
-    px: Vec<u16>,
+///
+/// A **clip rectangle** can limit all drawing to one area. Drawing the same scene with a clip
+/// gives exactly the pixels a full drawing gives inside that area; this is how only the animated
+/// part of the screen is redrawn and sent to the panel.
+pub struct Framebuffer<'a> {
+    px: Store<'a>,
     swap: bool,
+    /// (x0, y0, x1, y1), end exclusive; always inside the panel.
+    clip: (i32, i32, i32, i32),
 }
 
-impl Framebuffer {
+const NO_CLIP: (i32, i32, i32, i32) = (0, 0, W as i32, H as i32);
+
+impl Framebuffer<'static> {
     pub fn new(swap: bool) -> Self {
-        Self { px: vec![0; W * H], swap }
+        Self { px: Store::Owned(vec![0; W * H]), swap, clip: NO_CLIP }
+    }
+}
+
+impl<'a> Framebuffer<'a> {
+    /// Draw into a buffer the caller owns (`W * H` pixels).
+    pub fn over(pixels: &'a mut [u16], swap: bool) -> Self {
+        assert_eq!(pixels.len(), W * H);
+        Self { px: Store::Borrowed(pixels), swap, clip: NO_CLIP }
+    }
+
+    fn px(&self) -> &[u16] {
+        match &self.px {
+            Store::Owned(v) => v,
+            Store::Borrowed(s) => s,
+        }
+    }
+
+    fn px_mut(&mut self) -> &mut [u16] {
+        match &mut self.px {
+            Store::Owned(v) => v,
+            Store::Borrowed(s) => s,
+        }
+    }
+
+    /// Limit drawing to the rectangle (x, y, w, h), or lift the limit with `None`.
+    pub fn set_clip(&mut self, r: Option<(i32, i32, i32, i32)>) {
+        self.clip = match r {
+            None => NO_CLIP,
+            Some((x, y, w, h)) => (x.max(0), y.max(0), (x + w).min(W as i32), (y + h).min(H as i32)),
+        };
     }
 
     /// The raw pixels, in the buffer's own byte order.
     pub fn pixels(&self) -> &[u16] {
-        &self.px
+        self.px()
     }
 
     pub fn is_swapped(&self) -> bool {
@@ -38,30 +83,30 @@ impl Framebuffer {
         }
     }
 
-    /// The color at (x, y) as a native RGB565 value (0 outside).
+    /// The color at (x, y) as a native RGB565 value (0 outside the panel).
     pub fn get(&self, x: i32, y: i32) -> u16 {
         if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 {
             return 0;
         }
-        self.enc(self.px[y as usize * W + x as usize])
+        self.enc(self.px()[y as usize * W + x as usize])
     }
 
-    /// Fill the whole picture with one color.
+    /// Fill the clip area (the whole picture without a clip) with one color.
     pub fn clear(&mut self, c: u16) {
-        let e = self.enc(c);
-        self.px.fill(e);
+        self.fill_rect(0, 0, W as i32, H as i32, c);
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u16) {
         let e = self.enc(c);
-        let (x0, x1) = (x.max(0), (x + w).min(W as i32));
-        let (y0, y1) = (y.max(0), (y + h).min(H as i32));
+        let (x0, x1) = (x.max(self.clip.0), (x + w).min(self.clip.2));
+        let (y0, y1) = (y.max(self.clip.1), (y + h).min(self.clip.3));
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let px = self.px_mut();
         for yy in y0..y1 {
             let row = yy as usize * W;
-            self.px[row + x0 as usize..row + x1 as usize].fill(e);
+            px[row + x0 as usize..row + x1 as usize].fill(e);
         }
     }
 
@@ -72,49 +117,81 @@ impl Framebuffer {
         self.fill_rect(x + w - t, y, t, h, c);
     }
 
-    /// Multiply every pixel by `num / den` (darken, for the dimmed picture behind a menu).
+    /// Multiply every pixel of the clip area by `num / den` (darken, for the dimmed picture
+    /// behind a menu).
     pub fn dim(&mut self, num: u32, den: u32) {
-        let swap = self.swap;
-        for p in &mut self.px {
-            let c = if swap { p.swap_bytes() } else { *p };
-            let (r, g, b) = (u32::from(c >> 11) * num / den, u32::from((c >> 5) & 63) * num / den, u32::from(c & 31) * num / den);
-            let n = ((r << 11) | (g << 5) | b) as u16;
-            *p = if swap { n.swap_bytes() } else { n };
+        let (swap, clip) = (self.swap, self.clip);
+        let px = self.px_mut();
+        for y in clip.1..clip.3 {
+            let row = y as usize * W;
+            for p in &mut px[row + clip.0 as usize..row + clip.2 as usize] {
+                let c = if swap { p.swap_bytes() } else { *p };
+                let (r, g, b) = (u32::from(c >> 11) * num / den, u32::from((c >> 5) & 63) * num / den, u32::from(c & 31) * num / den);
+                let n = ((r << 11) | (g << 5) | b) as u16;
+                *p = if swap { n.swap_bytes() } else { n };
+            }
         }
     }
 
     /// Copy an opaque picture of `w` x `h` native pixels to (x, y), clipped.
     pub fn copy_opaque(&mut self, pixels: &[u16], w: usize, h: usize, x: i32, y: i32) {
-        for sy in 0..h as i32 {
-            let dy = y + sy;
-            if dy < 0 || dy >= H as i32 {
-                continue;
-            }
-            for sx in 0..w as i32 {
-                let dx = x + sx;
-                if dx < 0 || dx >= W as i32 {
-                    continue;
+        let (sx0, sx1) = ((self.clip.0 - x).max(0), (self.clip.2 - x).min(w as i32));
+        let (sy0, sy1) = ((self.clip.1 - y).max(0), (self.clip.3 - y).min(h as i32));
+        if sx0 >= sx1 || sy0 >= sy1 {
+            return;
+        }
+        let swap = self.swap;
+        let px = self.px_mut();
+        for sy in sy0..sy1 {
+            let src = &pixels[sy as usize * w + sx0 as usize..sy as usize * w + sx1 as usize];
+            let dst_start = (y + sy) as usize * W + (x + sx0) as usize;
+            let dst = &mut px[dst_start..dst_start + src.len()];
+            if swap {
+                for (d, s) in dst.iter_mut().zip(src) {
+                    *d = s.swap_bytes();
                 }
-                let c = pixels[sy as usize * w + sx as usize];
-                self.px[dy as usize * W + dx as usize] = self.enc(c);
+            } else {
+                dst.copy_from_slice(src);
             }
         }
     }
 
     /// Blend a sprite (native pixels with an alpha channel) at (x, y), clipped.
     pub fn draw_sprite(&mut self, pixels: &[u16], alpha: &[u8], w: usize, h: usize, x: i32, y: i32) {
-        let sprite = Sprite { width: w as u16, height: h as u16, pixels, alpha };
-        if self.swap {
-            blit_be(&mut self.px, W, H, &sprite, x, y);
-        } else {
-            blit(&mut self.px, W, H, &sprite, x, y);
+        if self.clip == NO_CLIP {
+            let sprite = Sprite { width: w as u16, height: h as u16, pixels, alpha };
+            let swap = self.swap;
+            let px = self.px_mut();
+            if swap {
+                blit_be(px, W, H, &sprite, x, y);
+            } else {
+                blit(px, W, H, &sprite, x, y);
+            }
+            return;
+        }
+        let (sx0, sx1) = ((self.clip.0 - x).max(0), (self.clip.2 - x).min(w as i32));
+        let (sy0, sy1) = ((self.clip.1 - y).max(0), (self.clip.3 - y).min(h as i32));
+        let swap = self.swap;
+        let px = self.px_mut();
+        for sy in sy0..sy1.max(sy0) {
+            for sx in sx0..sx1.max(sx0) {
+                let i = sy as usize * w + sx as usize;
+                let a = alpha[i];
+                if a == 0 {
+                    continue;
+                }
+                let d = (y + sy) as usize * W + (x + sx) as usize;
+                let dst = if swap { px[d].swap_bytes() } else { px[d] };
+                let out = blend565(dst, pixels[i], a);
+                px[d] = if swap { out.swap_bytes() } else { out };
+            }
         }
     }
 
     /// 8-bit RGB bytes of the whole picture (for screenshots).
     pub fn to_rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(W * H * 3);
-        for &p in &self.px {
+        for &p in self.px() {
             let c = self.enc(p);
             let (r, g, b) = ((c >> 11) as u8, ((c >> 5) & 63) as u8, (c & 31) as u8);
             out.push((r << 3) | (r >> 2));
@@ -126,12 +203,85 @@ impl Framebuffer {
 }
 
 /// A filled circle (used for fallbacks and small marks).
-pub fn fill_circle(fb: &mut Framebuffer, cx: i32, cy: i32, r: i32, c: u16) {
+pub fn fill_circle(fb: &mut Framebuffer<'_>, cx: i32, cy: i32, r: i32, c: u16) {
     for y in -r..=r {
-        for x in -r..=r {
-            if x * x + y * y <= r * r {
-                fb.fill_rect(cx + x, cy + y, 1, 1, c);
+        // one horizontal span per row instead of a pixel at a time
+        let half = isqrt(r * r - y * y);
+        fb.fill_rect(cx - half, cy + y, 2 * half + 1, 1, c);
+    }
+}
+
+fn isqrt(n: i32) -> i32 {
+    let mut x = 0;
+    while (x + 1) * (x + 1) <= n {
+        x += 1;
+    }
+    x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clip_limits_every_kind_of_drawing_to_its_area() {
+        let red = rgb565(255, 0, 0);
+        for swap in [false, true] {
+            let mut fb = Framebuffer::new(swap);
+            fb.set_clip(Some((100, 100, 50, 50)));
+            fb.fill_rect(0, 0, 466, 466, red);
+            fb.copy_opaque(&[red; 400], 20, 20, 90, 90); // overlaps the corner of the clip
+            let alpha = [255u8; 400];
+            fb.draw_sprite(&[red; 400], &alpha, 20, 20, 140, 140);
+            let lit: Vec<(i32, i32)> = (0..466).flat_map(|y| (0..466).map(move |x| (x, y))).filter(|&(x, y)| fb.get(x, y) == red).collect();
+            assert!(!lit.is_empty());
+            assert!(lit.iter().all(|&(x, y)| (100..150).contains(&x) && (100..150).contains(&y)), "swap {swap}");
+            // dim also stays inside
+            fb.dim(1, 2);
+            assert_eq!(fb.get(0, 0), 0);
+        }
+    }
+
+    #[test]
+    fn a_clipped_sprite_equals_the_same_part_of_an_unclipped_one() {
+        let pixels: Vec<u16> = (0..60 * 60).map(|i| (i * 37) as u16).collect();
+        let alpha: Vec<u8> = (0..60 * 60).map(|i| (i % 256) as u8).collect();
+        for swap in [false, true] {
+            let mut full = Framebuffer::new(swap);
+            full.fill_rect(0, 0, 466, 466, rgb565(10, 20, 30));
+            full.draw_sprite(&pixels, &alpha, 60, 60, 80, 70);
+            let mut clipped = Framebuffer::new(swap);
+            clipped.fill_rect(0, 0, 466, 466, rgb565(10, 20, 30));
+            clipped.set_clip(Some((95, 85, 30, 25)));
+            clipped.draw_sprite(&pixels, &alpha, 60, 60, 80, 70);
+            for y in 0..466 {
+                for x in 0..466 {
+                    let inside = (95..125).contains(&x) && (85..110).contains(&y);
+                    let want = if inside { full.get(x, y) } else { rgb565(10, 20, 30) };
+                    assert_eq!(clipped.get(x, y), want, "({x}, {y}) swap {swap}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_framebuffer_over_a_borrowed_slice_draws_into_it() {
+        let mut buf = vec![0u16; W * H];
+        {
+            let mut fb = Framebuffer::over(&mut buf, true);
+            fb.fill_rect(5, 5, 2, 2, rgb565(255, 255, 255));
+        }
+        assert_eq!(buf[5 * W + 5], 0xFFFF);
+        assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn circles_have_the_right_size() {
+        let mut fb = Framebuffer::new(false);
+        fill_circle(&mut fb, 100, 100, 10, 0xFFFF);
+        assert_eq!(fb.get(100, 100), 0xFFFF);
+        assert_eq!(fb.get(110, 100), 0xFFFF);
+        assert_eq!(fb.get(111, 100), 0);
+        assert_eq!(fb.get(108, 108), 0);
     }
 }

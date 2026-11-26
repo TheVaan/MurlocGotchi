@@ -24,6 +24,12 @@ pub enum Key {
     Off,
     LanguageName,
     Feed,
+    ClockYear,
+    ClockMonth,
+    ClockDay,
+    ClockHour,
+    ClockMinute,
+    ClockZone,
 }
 
 pub fn tr(lang: Language, key: Key) -> &'static str {
@@ -49,6 +55,12 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::Off => if de { "Aus" } else { "Off" },
         Key::LanguageName => if de { "Deutsch" } else { "English" },
         Key::Feed => if de { "Füttern" } else { "Feed" },
+        Key::ClockYear => if de { "Jahr" } else { "Year" },
+        Key::ClockMonth => if de { "Monat" } else { "Month" },
+        Key::ClockDay => if de { "Tag" } else { "Day" },
+        Key::ClockHour => if de { "Std" } else { "Hour" },
+        Key::ClockMinute => "Min",
+        Key::ClockZone => if de { "Zeitzone" } else { "Time zone" },
     }
 }
 
