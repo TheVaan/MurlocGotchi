@@ -1,0 +1,62 @@
+//! Game numbers (`docs/planung/05-spielwerte-phase-1.md`). TP = TamaPoke, the reference.
+
+/// Real minutes per level (TP `MINUTES_PER_LEVEL`).
+pub const MINUTES_PER_LEVEL: u32 = 60;
+pub const MAX_LEVEL: u8 = 100;
+/// An egg hatches by itself at this age in minutes (TP).
+pub const EGG_HATCH_MINUTES: u32 = 3;
+pub const EGG_TAPS_TO_HATCH: u8 = 3;
+
+/// Level at which a baby may evolve; each care mistake adds one level (TP `canEvolveNow`).
+pub const EVOLVE_LEVEL: u32 = 16;
+/// Every need must be at least this high to evolve.
+pub const EVOLVE_MIN_NEED: u8 = 40;
+
+pub const START_FOOD: u8 = 80;
+pub const START_JOY: u8 = 80;
+pub const START_ENERGY: u8 = 80;
+pub const START_HYGIENE: u8 = 100;
+
+// Awake, per minute.
+pub const FOOD_DRAIN: u8 = 2;
+pub const ENERGY_DRAIN: u8 = 1;
+pub const OVERWEIGHT_LIMIT: u8 = 50;
+pub const HYGIENE_DRAIN: u8 = 1;
+pub const HYGIENE_DRAIN_PER_POOP: u8 = 4;
+pub const JOY_DRAIN: u8 = 1;
+pub const JOY_EXTRA_DRAIN: u8 = 2;
+/// Joy drains faster while food or hygiene is below this.
+pub const JOY_LOW_LIMIT: u8 = 30;
+
+pub const MAX_POOPS: u8 = 3;
+/// Percent chance per minute, only while food is above [`POOP_MIN_FOOD`].
+pub const POOP_CHANCE_PERCENT: u32 = 15;
+pub const POOP_MIN_FOOD: u8 = 40;
+
+/// One weight point is burnt every this many minutes (by age), awake and asleep.
+pub const WEIGHT_BURN_EVERY: u32 = 3;
+
+// Asleep, per minute.
+pub const SLEEP_ENERGY_GAIN: u8 = 6;
+pub const SLEEP_FOOD_FLOOR: u8 = 30;
+pub const SLEEP_JOY_FLOOR: u8 = 35;
+pub const SLEEP_HYGIENE_FLOOR: u8 = 45;
+
+/// A need at or below this is a care mistake.
+pub const MISTAKE_LIMIT: u8 = 10;
+/// A mistake counts once per this many minutes.
+pub const MISTAKE_COOLDOWN: u8 = 60;
+/// Minutes with every need at zero are counted up to this (no consequence in phase 1).
+pub const NEGLECT_LIMIT: u8 = 60;
+
+// Catching up after the device was off or asleep.
+/// Less than this many minutes is left for the next call.
+pub const OFFLINE_MIN_MINUTES: u32 = 2;
+pub const OFFLINE_MAX_MINUTES: u32 = 14 * 24 * 60;
+/// Awake needs do not drop below this while the device was off.
+pub const OFFLINE_FLOOR: u8 = 15;
+/// One poop per this many offline minutes (awake only).
+pub const OFFLINE_POOP_MINUTES: u32 = 240;
+
+pub const SKIN_COUNT: u8 = 2;
+pub const FOOD_KINDS: u8 = 3;

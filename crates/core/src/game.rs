@@ -1,0 +1,368 @@
+//! The state of one murloc and the passing of time.
+//!
+//! Time comes in as UTC seconds (the RTC chip). [`Game::advance`] works out how many whole minutes
+//! have passed since the last call and applies them one by one, either with the live rules
+//! (the device is running) or the offline rules (it was off or asleep, see [`Catchup`]).
+use crate::rng::Rng;
+use crate::values::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Egg,
+    Baby,
+    Murloc,
+}
+
+/// The six starting areas; they only choose the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    ElwynnForest,
+    DunMorogh,
+    Teldrassil,
+    Durotar,
+    Mulgore,
+    Tirisfal,
+}
+
+impl Area {
+    pub const ALL: [Area; 6] = [
+        Area::ElwynnForest,
+        Area::DunMorogh,
+        Area::Teldrassil,
+        Area::Durotar,
+        Area::Mulgore,
+        Area::Tirisfal,
+    ];
+}
+
+/// Who put the murloc to sleep (decides who may wake it, used by the night sleep and the actions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepOrigin {
+    None,
+    /// The night rule (screen off in the night window).
+    Auto,
+    /// The player, with the light button; stays until the player says otherwise.
+    Player,
+}
+
+/// The four needs, 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Needs {
+    pub food: u8,
+    pub joy: u8,
+    pub energy: u8,
+    pub hygiene: u8,
+}
+
+impl Needs {
+    pub const START: Needs = Needs {
+        food: START_FOOD,
+        joy: START_JOY,
+        energy: START_ENERGY,
+        hygiene: START_HYGIENE,
+    };
+
+    pub fn lowest(&self) -> u8 {
+        self.food.min(self.joy).min(self.energy).min(self.hygiene)
+    }
+
+    pub fn all_zero(&self) -> bool {
+        self.food == 0 && self.joy == 0 && self.energy == 0 && self.hygiene == 0
+    }
+}
+
+/// How the elapsed time is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Catchup {
+    /// The device was running: every minute with the full live rules (a need may reach zero).
+    Live,
+    /// The device was off or in light sleep: needs only fall to a floor, no care mistakes, no
+    /// weight burning, at least [`OFFLINE_MIN_MINUTES`] at a time, at most [`OFFLINE_MAX_MINUTES`].
+    Offline,
+}
+
+/// What happened during one [`Game::advance`], for sounds and messages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Advance {
+    /// Whole minutes applied.
+    pub minutes: u32,
+    pub hatched: bool,
+    pub leveled_up: bool,
+    /// New care mistakes.
+    pub slip_ups: u32,
+    /// The clock was behind the last reference; nothing was applied and the reference was reset.
+    pub time_went_back: bool,
+}
+
+/// The whole state of the game, one murloc. Fields are public so the UI can read them and the
+/// save format can store them; change them through the methods, which keep the rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Game {
+    pub stage: Stage,
+    pub area: Area,
+    /// Age in minutes, counted from the egg; also while asleep and offline.
+    pub age_min: u32,
+    pub needs: Needs,
+    /// 0 to 100; candy adds, playing and time burn it; above [`OVERWEIGHT_LIMIT`] energy drains faster.
+    pub weight: u8,
+    pub poops: u8,
+    pub sleeping: bool,
+    pub sleep_origin: SleepOrigin,
+    /// Skin colour, rolled at hatching, `0..SKIN_COUNT`.
+    pub skin: u8,
+    /// Favourite food, rolled at hatching, `0..FOOD_KINDS`.
+    pub favorite_food: u8,
+    pub favorite_known: bool,
+    pub egg_taps: u8,
+    pub care_mistakes: u32,
+    pub mistake_cooldown: u8,
+    /// Minutes with every need at zero, up to [`NEGLECT_LIMIT`].
+    pub neglect_ticks: u8,
+    /// 0 to 100, counted now and shown in phase 3.
+    pub bond: u8,
+    /// Level at which the evolution was declined; it is offered again at the next level.
+    pub evolution_declined_level: u8,
+    /// The time up to which the minutes have been applied (UTC seconds); 0 = no reference yet.
+    pub last_unix: u64,
+}
+
+impl Game {
+    /// A new game: an egg in `area`, time counted from `now_unix`.
+    pub fn new(now_unix: u64, area: Area) -> Self {
+        Self {
+            stage: Stage::Egg,
+            area,
+            age_min: 0,
+            needs: Needs::START,
+            weight: 0,
+            poops: 0,
+            sleeping: false,
+            sleep_origin: SleepOrigin::None,
+            skin: 0,
+            favorite_food: 0,
+            favorite_known: false,
+            egg_taps: 0,
+            care_mistakes: 0,
+            mistake_cooldown: 0,
+            neglect_ticks: 0,
+            bond: 0,
+            evolution_declined_level: 0,
+            last_unix: now_unix,
+        }
+    }
+
+    /// 1 at hatching, +1 per hour of age, at most [`MAX_LEVEL`].
+    pub fn level(&self) -> u8 {
+        let l = 1 + self.age_min / MINUTES_PER_LEVEL;
+        l.min(MAX_LEVEL as u32) as u8
+    }
+
+    pub fn is_egg(&self) -> bool {
+        self.stage == Stage::Egg
+    }
+
+    /// The baby may evolve now: old enough (a level more per care mistake), every need at 40 or
+    /// more, awake.
+    pub fn can_evolve(&self) -> bool {
+        self.stage == Stage::Baby
+            && !self.sleeping
+            && u32::from(self.level()) >= EVOLVE_LEVEL + self.care_mistakes
+            && self.needs.lowest() >= EVOLVE_MIN_NEED
+    }
+
+    /// Whether the "evolve" button is shown: possible, and not declined at this level.
+    pub fn evolution_offered(&self) -> bool {
+        self.can_evolve() && self.level() > self.evolution_declined_level
+    }
+
+    /// Evolve (a tap by the player, never automatic). False if it is not possible now.
+    pub fn evolve(&mut self) -> bool {
+        if !self.can_evolve() {
+            return false;
+        }
+        self.stage = Stage::Murloc;
+        true
+    }
+
+    /// "Keep form": the offer comes back at the next level.
+    pub fn decline_evolution(&mut self) {
+        self.evolution_declined_level = self.level();
+    }
+
+    /// Hatch: the egg becomes a baby; skin and favourite food are rolled, needs stay as they are.
+    pub(crate) fn hatch<R: Rng + ?Sized>(&mut self, rng: &mut R) {
+        self.stage = Stage::Baby;
+        self.egg_taps = 0;
+        self.skin = rng.below(u32::from(SKIN_COUNT)) as u8;
+        self.favorite_food = rng.below(u32::from(FOOD_KINDS)) as u8;
+        self.favorite_known = false;
+        self.bond = 0;
+        self.sleeping = false;
+        self.sleep_origin = SleepOrigin::None;
+    }
+
+    /// Apply the time that has passed since the last call, up to `now_unix` (UTC seconds).
+    pub fn advance<R: Rng + ?Sized>(&mut self, now_unix: u64, mode: Catchup, rng: &mut R) -> Advance {
+        let mut report = Advance::default();
+        if self.last_unix == 0 {
+            // No reference yet (clock was not set when the game was made): start counting now.
+            self.last_unix = now_unix;
+            return report;
+        }
+        if now_unix < self.last_unix {
+            // The clock jumped back (clock set, battery fault): nothing to apply, restart from here.
+            self.last_unix = now_unix;
+            report.time_went_back = true;
+            return report;
+        }
+        let mut minutes = ((now_unix - self.last_unix) / 60).min(u64::from(u32::MAX)) as u32;
+        match mode {
+            Catchup::Live => {
+                minutes = minutes.min(OFFLINE_MAX_MINUTES);
+                self.last_unix = if minutes == OFFLINE_MAX_MINUTES { now_unix } else { self.last_unix + u64::from(minutes) * 60 };
+                for _ in 0..minutes {
+                    self.tick_minute(rng, &mut report);
+                }
+            }
+            Catchup::Offline => {
+                if minutes < OFFLINE_MIN_MINUTES {
+                    // Too little to bother; the minutes stay counted for the next call.
+                    return report;
+                }
+                minutes = minutes.min(OFFLINE_MAX_MINUTES);
+                self.last_unix = now_unix;
+                self.offline_minutes(minutes, rng, &mut report);
+            }
+        }
+        report.minutes = minutes;
+        report
+    }
+
+    /// One minute with the live rules (TP `tick`).
+    fn tick_minute<R: Rng + ?Sized>(&mut self, rng: &mut R, report: &mut Advance) {
+        let level_before = self.level();
+        self.age_min += 1;
+        if self.level() != level_before {
+            report.leveled_up = true;
+        }
+
+        if self.is_egg() {
+            if self.age_min >= EGG_HATCH_MINUTES {
+                self.hatch(rng);
+                report.hatched = true;
+            }
+            return;
+        }
+
+        let n = &mut self.needs;
+        if self.sleeping {
+            // Rest: energy comes back, the others fall slowly to a floor. No poop, no mistakes.
+            n.energy = (n.energy + SLEEP_ENERGY_GAIN).min(100);
+            if self.weight > 0 && self.age_min % WEIGHT_BURN_EVERY == 0 {
+                self.weight -= 1;
+            }
+            self.sleep_drain();
+            return;
+        }
+
+        n.food = n.food.saturating_sub(FOOD_DRAIN);
+        n.energy = n.energy.saturating_sub(ENERGY_DRAIN);
+        if n.food > POOP_MIN_FOOD
+            && self.poops < MAX_POOPS
+            && rng.below(100) < POOP_CHANCE_PERCENT
+        {
+            self.poops += 1;
+        }
+        n.hygiene = n.hygiene.saturating_sub(HYGIENE_DRAIN + HYGIENE_DRAIN_PER_POOP * self.poops);
+        if self.weight > OVERWEIGHT_LIMIT {
+            n.energy = n.energy.saturating_sub(ENERGY_DRAIN);
+        }
+        if self.weight > 0 && self.age_min % WEIGHT_BURN_EVERY == 0 {
+            self.weight -= 1;
+        }
+        let mut joy_drain = JOY_DRAIN;
+        if n.food < JOY_LOW_LIMIT {
+            joy_drain += JOY_EXTRA_DRAIN;
+        }
+        if n.hygiene < JOY_LOW_LIMIT {
+            joy_drain += JOY_EXTRA_DRAIN;
+        }
+        n.joy = n.joy.saturating_sub(joy_drain);
+
+        // A need at the bottom is a care mistake, counted once per cooldown; it cools the bond.
+        self.mistake_cooldown = self.mistake_cooldown.saturating_sub(1);
+        if self.needs.lowest() <= MISTAKE_LIMIT && self.mistake_cooldown == 0 {
+            self.care_mistakes += 1;
+            self.mistake_cooldown = MISTAKE_COOLDOWN;
+            if self.bond > 1 {
+                self.bond -= 1;
+            }
+            report.slip_ups += 1;
+        }
+
+        if self.needs.all_zero() {
+            self.neglect_ticks = (self.neglect_ticks + 1).min(NEGLECT_LIMIT);
+        } else {
+            self.neglect_ticks = 0;
+        }
+    }
+
+    /// The slow drain while asleep: every 2nd minute food and joy, every 3rd hygiene, to floors.
+    fn sleep_drain(&mut self) {
+        if self.age_min % 2 == 0 {
+            self.needs.food = drop_to(self.needs.food, 1, SLEEP_FOOD_FLOOR);
+            self.needs.joy = drop_to(self.needs.joy, 1, SLEEP_JOY_FLOOR);
+        }
+        if self.age_min % 3 == 0 {
+            self.needs.hygiene = drop_to(self.needs.hygiene, 1, SLEEP_HYGIENE_FLOOR);
+        }
+    }
+
+    /// The minutes while the device was off (TP `syncClock`): gentle, with a floor, no mistakes.
+    fn offline_minutes<R: Rng + ?Sized>(&mut self, minutes: u32, rng: &mut R, report: &mut Advance) {
+        let was_sleeping = self.sleeping;
+        for _ in 0..minutes {
+            let level_before = self.level();
+            self.age_min += 1;
+            if self.level() != level_before {
+                report.leveled_up = true;
+            }
+            if self.is_egg() {
+                if self.age_min >= EGG_HATCH_MINUTES {
+                    self.hatch(rng);
+                    report.hatched = true;
+                }
+                continue;
+            }
+            if self.sleeping {
+                self.needs.energy = (self.needs.energy + SLEEP_ENERGY_GAIN).min(100);
+                self.sleep_drain();
+                continue;
+            }
+            let n = &mut self.needs;
+            n.food = drop_to(n.food, FOOD_DRAIN, OFFLINE_FLOOR);
+            n.energy = drop_to(n.energy, ENERGY_DRAIN, OFFLINE_FLOOR);
+            n.hygiene = drop_to(n.hygiene, HYGIENE_DRAIN, OFFLINE_FLOOR);
+            n.joy = drop_to(n.joy, JOY_DRAIN, OFFLINE_FLOOR);
+        }
+        // Evolution is not applied offline: it waits for the player. Poop appears while awake.
+        if !self.is_egg() && !was_sleeping {
+            let add = (minutes / OFFLINE_POOP_MINUTES).min(u32::from(MAX_POOPS)) as u8;
+            self.poops = (self.poops + add).min(MAX_POOPS);
+        }
+    }
+}
+
+/// Lower `v` by `d`, but never below `floor`; a value already at or below the floor is kept.
+fn drop_to(v: u8, d: u8, floor: u8) -> u8 {
+    if v <= floor {
+        v
+    } else if v - floor > d {
+        v - d
+    } else {
+        floor
+    }
+}
+
+#[cfg(test)]
+mod tests;
