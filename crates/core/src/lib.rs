@@ -1,2 +1,15 @@
-//! Game logic (placeholder for phase 0). no_std, no hardware dependencies.
-#![no_std]
+//! Game logic: the state of one murloc and how it changes with time. `no_std`, no hardware, no
+//! clock and no random source of its own; both are passed in, so every rule can be tested over
+//! hours and days on the host.
+//!
+//! The numbers follow `docs/planung/05-spielwerte-phase-1.md`.
+#![cfg_attr(not(test), no_std)]
+// `is_multiple_of` needs a newer Rust than the ESP toolchain may have; `% n == 0` works everywhere.
+#![allow(unknown_lints, clippy::manual_is_multiple_of)]
+
+pub mod game;
+pub mod rng;
+pub mod values;
+
+pub use game::{Advance, Area, Catchup, Game, Needs, SleepOrigin, Stage};
+pub use rng::{Rng, XorShift32};
