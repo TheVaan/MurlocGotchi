@@ -129,6 +129,11 @@ pub struct Game {
     pub last_care_day: u32,
     /// Level at which the evolution was declined; it is offered again at the next level.
     pub evolution_declined_level: u8,
+    /// The screen is off (PWR short press, or the device is off); with the night window this puts
+    /// the murloc to sleep.
+    pub screen_off: bool,
+    /// Local time = UTC + this many minutes, in steps of 15 (see [`crate::time::valid_timezone`]).
+    pub tz_offset_min: i16,
     /// The time up to which the minutes have been applied (UTC seconds); 0 = no reference yet.
     pub last_unix: u64,
 }
@@ -158,6 +163,8 @@ impl Game {
             best_streak: 0,
             last_care_day: 0,
             evolution_declined_level: 0,
+            screen_off: false,
+            tz_offset_min: 0,
             last_unix: now_unix,
         }
     }
@@ -232,8 +239,10 @@ impl Game {
             Catchup::Live => {
                 minutes = minutes.min(OFFLINE_MAX_MINUTES);
                 self.last_unix = if minutes == OFFLINE_MAX_MINUTES { now_unix } else { self.last_unix + u64::from(minutes) * 60 };
-                for _ in 0..minutes {
-                    self.tick_minute(rng, &mut report);
+                let end = self.last_unix;
+                for i in 0..minutes {
+                    let t = end - u64::from(minutes - 1 - i) * 60;
+                    self.tick_minute(t, rng, &mut report);
                 }
             }
             Catchup::Offline => {
@@ -243,7 +252,7 @@ impl Game {
                 }
                 minutes = minutes.min(OFFLINE_MAX_MINUTES);
                 self.last_unix = now_unix;
-                self.offline_minutes(minutes, rng, &mut report);
+                self.offline_minutes(now_unix, minutes, rng, &mut report);
             }
         }
         report.minutes = minutes;
@@ -251,7 +260,7 @@ impl Game {
     }
 
     /// One minute with the live rules (TP `tick`).
-    fn tick_minute<R: Rng + ?Sized>(&mut self, rng: &mut R, report: &mut Advance) {
+    fn tick_minute<R: Rng + ?Sized>(&mut self, minute_unix: u64, rng: &mut R, report: &mut Advance) {
         let level_before = self.level();
         self.age_min += 1;
         if self.level() != level_before {
@@ -265,6 +274,8 @@ impl Game {
             }
             return;
         }
+
+        self.apply_auto_sleep(minute_unix);
 
         let n = &mut self.needs;
         if self.sleeping {
@@ -331,9 +342,9 @@ impl Game {
     }
 
     /// The minutes while the device was off (TP `syncClock`): gentle, with a floor, no mistakes.
-    fn offline_minutes<R: Rng + ?Sized>(&mut self, minutes: u32, rng: &mut R, report: &mut Advance) {
-        let was_sleeping = self.sleeping;
-        for _ in 0..minutes {
+    fn offline_minutes<R: Rng + ?Sized>(&mut self, end_unix: u64, minutes: u32, rng: &mut R, report: &mut Advance) {
+        let mut awake_minutes = 0u32;
+        for i in 0..minutes {
             let level_before = self.level();
             self.age_min += 1;
             if self.level() != level_before {
@@ -346,20 +357,26 @@ impl Game {
                 }
                 continue;
             }
+            if self.screen_off {
+                // Asleep in light sleep or switched off with the screen off: the night rule
+                // still puts it to bed at midnight, as it would have live.
+                self.apply_auto_sleep(end_unix - u64::from(minutes - 1 - i) * 60);
+            }
             if self.sleeping {
                 self.needs.energy = (self.needs.energy + SLEEP_ENERGY_GAIN).min(100);
                 self.sleep_drain();
                 continue;
             }
+            awake_minutes += 1;
             let n = &mut self.needs;
             n.food = drop_to(n.food, FOOD_DRAIN, OFFLINE_FLOOR);
             n.energy = drop_to(n.energy, ENERGY_DRAIN, OFFLINE_FLOOR);
             n.hygiene = drop_to(n.hygiene, HYGIENE_DRAIN, OFFLINE_FLOOR);
             n.joy = drop_to(n.joy, JOY_DRAIN, OFFLINE_FLOOR);
         }
-        // Evolution is not applied offline: it waits for the player. Poop appears while awake.
-        if !self.is_egg() && !was_sleeping {
-            let add = (minutes / OFFLINE_POOP_MINUTES).min(u32::from(MAX_POOPS)) as u8;
+        // Evolution is not applied offline: it waits for the player. Poop appears in awake minutes.
+        if !self.is_egg() {
+            let add = (awake_minutes / OFFLINE_POOP_MINUTES).min(u32::from(MAX_POOPS)) as u8;
             self.poops = (self.poops + add).min(MAX_POOPS);
         }
     }
