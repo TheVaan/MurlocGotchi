@@ -66,13 +66,20 @@ pub struct TouchTest {
     gestures: GestureDetector,
     active: bool,
     last_report_us: u64,
+    /// Draw dots and swipe bars; off = gestures only (other demos own the screen).
+    paint: bool,
     pub dots: u32,
 }
 
 impl TouchTest {
     pub fn new(disp: &mut Display) -> Self {
         draw_canvas(disp);
-        Self { gestures: GestureDetector::new(), active: false, last_report_us: 0, dots: 0 }
+        Self { gestures: GestureDetector::new(), active: false, last_report_us: 0, paint: true, dots: 0 }
+    }
+
+    /// Gesture detection only, nothing is drawn.
+    pub fn gestures_only() -> Self {
+        Self { gestures: GestureDetector::new(), active: false, last_report_us: 0, paint: false, dots: 0 }
     }
 
     /// Feed one parsed report (`None` = not pressed). Returns a finished gesture, if any.
@@ -81,7 +88,9 @@ impl TouchTest {
             self.active = true;
             self.last_report_us = now_us;
             self.dots += 1;
-            dot(disp, p);
+            if self.paint {
+                dot(disp, p);
+            }
         } else {
             self.active = false;
         }
@@ -100,6 +109,9 @@ impl TouchTest {
     }
 
     fn show(&mut self, disp: &mut Display, g: Gesture) {
+        if !self.paint {
+            return;
+        }
         let white = rgb565(255, 255, 255);
         let bar = match g {
             Gesture::Tap(_) => return,
