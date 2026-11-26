@@ -47,7 +47,9 @@ use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
 use murlocgotchi_hw_drivers::es8311::Es8311;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
+use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::qmi8658::{self, Qmi8658};
+use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
 use murlocgotchi_hw_drivers::shake::{magnitude_mg, ShakeDetector};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -60,9 +62,10 @@ const SPI_MHZ: u32 = 40;
 /// are annoying in normal use.
 const AMBIENT_TICKS: bool = false;
 
-/// Longest sleep if nothing touches the display (task 12).
-const LIGHT_SLEEP_S: u64 = 20;
-const DEEP_SLEEP_S: u64 = 30;
+/// Sleep (task 12): the chip naps this long (ms) at a time, then looks at the PWR button, which
+/// cannot wake it on its own (it is only visible over I2C). A touch wakes it at once. Shorter =
+/// quicker response to the button, but more current.
+const SLEEP_POLL_MS: u64 = 100;
 
 /// Run the microSD self test once at boot (task 10).
 const SD_TEST: bool = false;
@@ -79,7 +82,8 @@ enum Demo {
     Touch,
     Clock,
     Anim,
-    /// Task 12: the clock plus light sleep (swipe down) and deep sleep (swipe up).
+    /// Task 12: the clock with the PWR button as the power control: short press = sleep, hold
+    /// 3 s = off, a press wakes or switches on.
     Sleep,
 }
 const DEMO: Demo = Demo::Sleep;
@@ -246,6 +250,7 @@ fn main() -> ! {
     // The OLED VDD hangs on BLDO1: 3.3 V before any display init.
     let rail_ok = pmu.enable_display_rail(3300).is_ok();
     let irq_ok = pmu.enable_button_irq().is_ok();
+
     let mut battery = BatteryCache::new();
     let (mut short_presses, mut long_presses) = (0u32, 0u32);
 
@@ -320,7 +325,12 @@ fn main() -> ! {
     } else {
         None
     };
-    let mut sleep_req: Option<bool> = None; // Some(true) = deep, Some(false) = light
+    // The PWR button, read from the I/O expander (it reaches no ESP32 pin). The press that
+    // switched the board on or woke it must not count, so start by ignoring a press in progress.
+    let mut expander = Tca9554::new(RefCellDevice::new(&bus));
+    let mut pwr = PowerButton::new();
+    pwr.ignore_until_release();
+    let (mut pwr_last_us, mut pending_pwr): (u64, Option<PowerEvent>) = (0, None);
     let (mut light_sleeps, mut last_light_ms, mut last_light_rtc_s, mut psram_ok) = (0u32, 0u64, -1i64, true);
     let mut last_light = alloc::string::String::from("-");
     let mut psram_probe = alloc::vec![0u32; 4096];
@@ -454,6 +464,21 @@ fn main() -> ! {
 
     // IMU service: read a new accelerometer sample about every 8 ms (125 Hz) and feed the shake
     // detector. Runs once per frame and in the idle time before the frame deadline.
+    // PWR button service: sample the expander every 10 ms (sleep demo only; the other demos use
+    // the PMU's own short/long interrupts further down).
+    macro_rules! service_pwr {
+        () => {{
+            if DEMO == Demo::Sleep && now_us().saturating_sub(pwr_last_us) >= 10_000 {
+                pwr_last_us = now_us();
+                if let Ok(input) = expander.read_input() {
+                    if let Some(ev) = pwr.update((now_us() / 1000) as u32, tca9554::pwr_pressed(input)) {
+                        pending_pwr = Some(ev);
+                    }
+                }
+            }
+        }};
+    }
+
     macro_rules! service_imu {
         () => {{
             if imu_ok && now_us().saturating_sub(imu_last_us) >= 8_000 {
@@ -490,13 +515,12 @@ fn main() -> ! {
     // light sleep, so then a sleep clearly shorter than the timer counts as a touch (green).
     // `$psram` is Some(true/false) after a light sleep: a square, green = PSRAM content intact.
     macro_rules! show_wake {
-        ($cause:expr, $secs:expr, $count:expr, $max_secs:expr, $psram:expr) => {{
+        ($cause:expr, $secs:expr, $count:expr, $psram:expr) => {{
             let code = sleep::cause_code($cause);
             let color = match code {
-                1 | 3 => rgb565(60, 220, 60),
+                1 | 3 | 6 => rgb565(60, 220, 60),
                 2 => rgb565(255, 200, 0),
-                _ if ($secs as u64) + 3 < $max_secs => rgb565(60, 220, 60),
-                _ => rgb565(255, 200, 0),
+                _ => rgb565(60, 120, 255),
             };
             disp.fill_rect(133, 40, 200, 54, rgb565(0, 0, 0));
             disp.fill_rect(133, 40, 200, 24, color);
@@ -514,7 +538,7 @@ fn main() -> ! {
         }};
     }
     if let Some((n, slept_s, cause)) = &deep_wake {
-        show_wake!(cause.as_str(), *slept_s, *n, DEEP_SLEEP_S, None::<bool>);
+        show_wake!(cause.as_str(), *slept_s, *n, None::<bool>);
     }
 
     // Status log line that keeps the audio buffer topped up: a plain log line waits 20 ms for the
@@ -608,14 +632,6 @@ fn main() -> ! {
                     a.play(sound, now_us());
                 }
             }
-            // Task 12: swipe down = light sleep, swipe up = deep sleep.
-            if DEMO == Demo::Sleep {
-                match g {
-                    Gesture::SwipeDown => sleep_req = Some(false),
-                    Gesture::SwipeUp => sleep_req = Some(true),
-                    _ => {}
-                }
-            }
             // Task 10b: a tap switches between streaming from the card and playing from RAM.
             if DEMO == Demo::Anim && matches!(g, Gesture::Tap(_)) {
                 if let Some(a) = anim.as_mut() {
@@ -632,55 +648,88 @@ fn main() -> ! {
             }
         }
 
-        // Task 12: go to sleep (light: execution continues here after the wake-up; deep: the
-        // chip reboots and never returns).
-        if let Some(deep) = sleep_req.take() {
-            log_line!(
-                delay,
-                "SLEEP going to {} sleep (touch wakes it, at most {} s)",
-                if deep { "deep" } else { "light" },
-                if deep { DEEP_SLEEP_S } else { LIGHT_SLEEP_S }
-            );
-            delay.delay_millis(80); // let the log line leave over USB
-            let before_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
-            if let Some(a) = audio.as_mut() {
-                a.shutdown_pa();
-            }
-            let _ = disp.display_on(false);
-            let _ = disp.write_cmd(0x10, &[]); // sleep in
-            let _ = pmu.disable_display_rail();
-            touch::wait_idle(&delay);
-            if deep {
-                if let Some(u) = before_unix {
-                    sleep::record_deep_sleep(u);
+        // PWR button (task 12): hold 3 s = off, short press = sleep.
+        if let Some(ev) = pending_pwr.take() {
+            match ev {
+                PowerEvent::Long => {
+                    // Off: the PMU switches every rail off; a press of PWR switches it on again,
+                    // in hardware. The RTC chip keeps running.
+                    if let Some(a) = audio.as_mut() {
+                        a.shutdown_pa();
+                    }
+                    let _ = disp.display_on(false);
+                    delay.delay_millis(100);
+                    let _ = pmu.shutdown();
+                    delay.delay_millis(1500);
+                    // Still running: the PMU did not switch off (USB power present?). Say so.
+                    let _ = disp.display_on(true);
+                    pwr.ignore_until_release();
+                    disp.fill_rect(133, 40, 200, 24, rgb565(255, 40, 40));
+                    let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
+                    banner_until_us = now_us() + 4_000_000;
                 }
-                sleep::deep_sleep(&mut lpwr, DEEP_SLEEP_S);
+                PowerEvent::Short => {
+                    let before_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
+                    if let Some(a) = audio.as_mut() {
+                        a.shutdown_pa();
+                    }
+                    let _ = disp.display_on(false);
+                    let _ = disp.write_cmd(0x10, &[]); // sleep in
+                    let _ = pmu.disable_display_rail();
+                    touch::wait_idle(&delay);
+                    // A pattern in PSRAM, to see after waking that it survived.
+                    let pat = |i: usize| (i as u32).wrapping_mul(2_654_435_761) ^ 0xA5A5_5A5A;
+                    for (i, w) in psram_probe.iter_mut().enumerate() {
+                        *w = pat(i);
+                    }
+                    // Sleep in short naps; after each one look at the PWR button (only readable
+                    // over I2C, it cannot wake the chip) and at the touch controller. A touch
+                    // wakes the nap early through the INT line, but the pulse can be over by the
+                    // time we look, so the controller is asked whether a finger is down.
+                    // `why` (6 = PWR button, 7 = touch) and the nap count are shown on the
+                    // display after waking, because the USB log is gone in light sleep.
+                    let mut naps = 0u32;
+                    let why = loop {
+                        sleep::light_sleep(&mut lpwr, SLEEP_POLL_MS);
+                        naps += 1;
+                        if expander.read_input().is_ok_and(tca9554::pwr_pressed) {
+                            break 6u32;
+                        }
+                        if touch::int_low()
+                            || touch_dev.read_raw().is_ok_and(|r| cst9217::parse(&r).is_some())
+                        {
+                            break 7;
+                        }
+                    };
+                    // Awake: display rail, panel reset and init, the whole picture again.
+                    let _ = pmu.enable_display_rail(3300);
+                    delay.delay_millis(20);
+                    let _ = disp.init(&delay);
+                    bright = 0xD0;
+                    let _ = disp.flush();
+                    // The press that woke us (and its release) must not count again.
+                    pwr.ignore_until_release();
+                    psram_ok = psram_probe.iter().enumerate().all(|(i, w)| *w == pat(i));
+                    light_sleeps += 1;
+                    last_light = alloc::string::String::from(match why {
+                        6 => "Pwr",
+                        7 => "Int",
+                        _ => "Gpio",
+                    });
+                    let after_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
+                    last_light_rtc_s = match (before_unix, after_unix) {
+                        (Some(b), Some(a)) => a.saturating_sub(b) as i64,
+                        _ => -1,
+                    };
+                    last_light_ms = last_light_rtc_s.max(0) as u64 * 1000;
+                    rtc_last_us = 0; // redraw the clock right away
+                    // Numbers: 000 (unused), why it ended (6 PWR / 7 touch), number of naps
+                    // (2 digits), square = PSRAM intact.
+                    show_wake!(last_light.as_str(), 0u64, naps, Some(psram_ok));
+                    next_deadline_us = now_us() + FRAME_US;
+                    last_start_us = 0;
+                }
             }
-            // Light sleep: fill a pattern in PSRAM first to see whether it survives.
-            let pat = |i: usize| (i as u32).wrapping_mul(2_654_435_761) ^ 0xA5A5_5A5A;
-            for (i, w) in psram_probe.iter_mut().enumerate() {
-                *w = pat(i);
-            }
-            let (cause, slept_us) = sleep::light_sleep(&mut lpwr, LIGHT_SLEEP_S);
-            // Back: display rail, panel reset and init, then the whole picture again.
-            let _ = pmu.enable_display_rail(3300);
-            delay.delay_millis(20);
-            let _ = disp.init(&delay);
-            bright = 0xD0;
-            let _ = disp.flush();
-            psram_ok = psram_probe.iter().enumerate().all(|(i, w)| *w == pat(i));
-            light_sleeps += 1;
-            last_light = alloc::format!("{:?}", cause);
-            last_light_ms = slept_us / 1000;
-            let after_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
-            last_light_rtc_s = match (before_unix, after_unix) {
-                (Some(b), Some(a)) => a.saturating_sub(b) as i64,
-                _ => -1,
-            };
-            rtc_last_us = 0; // redraw the clock right away
-            show_wake!(last_light.as_str(), last_light_rtc_s.max(0), light_sleeps, LIGHT_SLEEP_S, Some(psram_ok));
-            next_deadline_us = now_us() + FRAME_US;
-            last_start_us = 0;
         }
 
         // Task 8: read the RTC once per second; in the clock demo draw it (local time =
@@ -705,7 +754,14 @@ fn main() -> ! {
             }
         }
 
-        match pmu.poll_button() {
+        // In the sleep demo the PWR button is handled above (via the expander); the PMU's own
+        // short/long interrupts are still read so they get cleared, but not acted on.
+        let button = if DEMO == Demo::Sleep {
+            pmu.poll_button().map(|_| None)
+        } else {
+            pmu.poll_button()
+        };
+        match button {
             Ok(Some(ButtonEvent::Short)) => {
                 short_presses += 1;
                 disp_on = !disp_on;
@@ -750,12 +806,14 @@ fn main() -> ! {
         service_touch!();
         service_audio!();
         service_imu!();
+        service_pwr!();
         let n = now_us();
         if n < next_deadline_us {
             while now_us() < next_deadline_us {
                 service_touch!();
                 service_audio!();
                 service_imu!();
+                service_pwr!();
             }
             next_deadline_us += FRAME_US;
         } else {
