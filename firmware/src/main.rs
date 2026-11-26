@@ -40,6 +40,9 @@ const SPI_MHZ: u32 = 40;
 
 /// Frame period: 33.3 ms = 30 fps = exactly two refresh periods of a 60 Hz panel.
 const FRAME_US: u64 = 33_333;
+/// Brightness sweep (task 5): period and lowest level (0xFF is full brightness).
+const SWEEP_MS: u64 = 6000;
+const BRIGHT_MIN: u8 = 0x10;
 /// Status log interval; every log line stalls the render loop for a few ms.
 const LOG_EVERY_MS: u64 = 10_000;
 
@@ -193,6 +196,12 @@ fn main() -> ! {
     let mut marker_x = 0i32;
     let mut next_deadline_us = now_us() + FRAME_US;
 
+    // Task 5 state: PWR short press = display off/on, long press = brightness sweep on/off.
+    let mut disp_on = true;
+    let mut sweep = true;
+    let mut bright = 0xD0u8; // value set by the init sequence
+    let mut flushed = first_flush;
+
     loop {
         let frame_start_us = now_us();
         if last_start_us != 0 {
@@ -200,24 +209,53 @@ fn main() -> ! {
         }
         last_start_us = frame_start_us;
 
-        // Animated marker below the ramp: every frame differs.
-        disp.fill_rect(0, 330, WIDTH as i32, 40, rgb565(0, 0, 0));
-        disp.fill_rect(marker_x, 330, 40, 40, rgb565(255, 128, 0));
-        marker_x = (marker_x + 7) % (WIDTH as i32 - 40);
+        // Brightness: triangle wave 0xFF -> BRIGHT_MIN -> 0xFF, or fixed 0xFF when not sweeping.
+        let target = if sweep {
+            let phase = (frame_start_us / 1000 % SWEEP_MS) as u32;
+            let half = (SWEEP_MS / 2) as u32;
+            let tri = if phase < half { phase } else { 2 * half - phase };
+            (255 - tri * (255 - BRIGHT_MIN as u32) / half) as u8
+        } else {
+            0xFF
+        };
+        if target != bright && disp.set_brightness(target).is_ok() {
+            bright = target;
+        }
 
-        let t0 = Instant::now();
-        let flushed = disp.flush();
-        flush_us += t0.elapsed().as_micros();
+        if disp_on {
+            // Animated marker below the ramp: every frame differs.
+            disp.fill_rect(0, 330, WIDTH as i32, 40, rgb565(0, 0, 0));
+            disp.fill_rect(marker_x, 330, 40, 40, rgb565(255, 128, 0));
+            marker_x = (marker_x + 7) % (WIDTH as i32 - 40);
+
+            let t0 = Instant::now();
+            flushed = disp.flush();
+            flush_us += t0.elapsed().as_micros();
+        }
         frames += 1;
 
         match pmu.poll_button() {
             Ok(Some(ButtonEvent::Short)) => {
                 short_presses += 1;
-                log_line!(delay, "BTN short #{}", short_presses);
+                disp_on = !disp_on;
+                let r = disp.display_on(disp_on);
+                log_line!(
+                    delay,
+                    "BTN short #{} -> display {} ({:?})",
+                    short_presses,
+                    if disp_on { "ON" } else { "OFF" },
+                    r
+                );
             }
             Ok(Some(ButtonEvent::Long)) => {
                 long_presses += 1;
-                log_line!(delay, "BTN long #{}", long_presses);
+                sweep = !sweep;
+                log_line!(
+                    delay,
+                    "BTN long #{} -> sweep {}",
+                    long_presses,
+                    if sweep { "ON" } else { "OFF" }
+                );
             }
             _ => {}
         }
@@ -245,7 +283,7 @@ fn main() -> ! {
             let max_period_ms_x10 = max_period_us / 100;
             log_line!(
                 delay,
-                "DISP fps={}.{} flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} spi={}MHz init={:?} first={:?} now={:?}",
+                "DISP fps={}.{} flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} spi={}MHz on={} sweep={} bright={} init={:?} now={:?}",
                 fps_x10 / 10,
                 fps_x10 % 10,
                 flush_ms_x10 / 10,
@@ -256,8 +294,10 @@ fn main() -> ! {
                 max_period_ms_x10 % 10,
                 overruns,
                 SPI_MHZ,
+                disp_on,
+                sweep,
+                bright,
                 init,
-                first_flush,
                 flushed
             );
             let t = Instant::now().duration_since_epoch().as_millis();
