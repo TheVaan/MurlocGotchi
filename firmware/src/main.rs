@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod anim;
 mod audio;
 mod clock;
 mod display;
@@ -19,6 +20,7 @@ mod touch;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
+use anim::AnimTest;
 use audio::Audio;
 use display::{Display, PIXELS};
 use embedded_hal::i2c::I2c as _;
@@ -57,15 +59,17 @@ const SD_TEST: bool = true;
 /// Switch the whole audio path off (debugging: does it disturb anything else?).
 const AUDIO_ENABLED: bool = true;
 
-/// What the firmware shows: task 6 sprite scene, task 7 touch paint canvas or task 8 clock.
+/// What the firmware shows: task 6 sprite scene, task 7 touch paint canvas, task 8 clock or
+/// task 10b animation played from the SD card.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)] // the demo in use is picked by the DEMO constant
 enum Demo {
     Sprite,
     Touch,
     Clock,
+    Anim,
 }
-const DEMO: Demo = Demo::Clock;
+const DEMO: Demo = Demo::Anim;
 
 /// Unix time of the flash (set by `MG_BUILD_UNIX`, see `build.rs`): start time for an RTC
 /// that has lost its time.
@@ -87,8 +91,12 @@ const fn parse_u64(s: &str) -> u64 {
 /// Send the whole frame every time instead of the dirty rectangle (for comparing the two).
 const FULL_FLUSH: bool = false;
 
-/// Frame period: 33.3 ms = 30 fps = exactly two refresh periods of a 60 Hz panel.
-const FRAME_US: u64 = 33_333;
+/// Frame period. 33.3 ms = 30 fps = exactly two refresh periods of a 60 Hz panel.
+const FRAME_US: u64 = match DEMO {
+    // The creature animations of the render test run at 12 fps.
+    Demo::Anim => 83_333,
+    _ => 33_333,
+};
 /// Brightness sweep (task 5): period and lowest level (0xFF is full brightness).
 const SWEEP_MS: u64 = 6000;
 const BRIGHT_MIN: u8 = 0x10;
@@ -261,10 +269,10 @@ fn main() -> ! {
     let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
     let mut disp = Display::new(spi, rst, fb);
     let init = disp.init(&delay);
-    let mut scene = (DEMO == Demo::Sprite).then(|| Scene::new(&mut disp));
+    let mut scene = matches!(DEMO, Demo::Sprite | Demo::Anim).then(|| Scene::new(&mut disp));
     let mut touch_test = match DEMO {
         Demo::Touch => Some(TouchTest::new(&mut disp)),
-        Demo::Clock => Some(TouchTest::gestures_only()),
+        Demo::Clock | Demo::Anim => Some(TouchTest::gestures_only()),
         Demo::Sprite => None,
     };
     let first_flush = disp.flush();
@@ -308,23 +316,42 @@ fn main() -> ! {
         a.play(audio::JINGLE, Instant::now().duration_since_epoch().as_micros());
     }
 
-    // Task 10: microSD self test (blocks for a few seconds, once). File time stamps use the
-    // local time shown by the clock.
-    let sd_lines = if SD_TEST {
-        let local = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
-        let stamp = Timestamp::from_calendar(local.year, local.month, local.day, local.hour, local.minute, local.second)
-            .unwrap_or(Timestamp::from_calendar(2026, 1, 1, 0, 0, 0).unwrap());
-        sd::selftest(
+    // microSD: the task 10 self test (blocks for a few seconds, once) or, for the animation demo
+    // (task 10b), open the card and the test animation. File time stamps use the local time
+    // shown by the clock.
+    let local = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
+    let stamp = Timestamp::from_calendar(local.year, local.month, local.day, local.hour, local.minute, local.second)
+        .unwrap_or(Timestamp::from_calendar(2026, 1, 1, 0, 0, 0).unwrap());
+    let (sd_lines, anim_src) = match DEMO {
+        Demo::Anim => match sd::open_anim(
             peripherals.SPI3,
             peripherals.GPIO2,
             peripherals.GPIO1,
             peripherals.GPIO3,
             peripherals.GPIO41,
             stamp,
-        )
-    } else {
-        Vec::new()
+        ) {
+            Ok((src, lines)) => (lines, Some(src)),
+            Err(lines) => (lines, None),
+        },
+        _ if SD_TEST => (
+            sd::selftest(
+                peripherals.SPI3,
+                peripherals.GPIO2,
+                peripherals.GPIO1,
+                peripherals.GPIO3,
+                peripherals.GPIO41,
+                stamp,
+            ),
+            None,
+        ),
+        _ => (Vec::new(), None),
     };
+    let mut sd_lines = sd_lines;
+    if let Some(a) = audio.as_ref() {
+        sd_lines.push(alloc::format!("audio dma buffer @{:#x}, descriptors @{:#x}", a.buf_addr, a.desc_addr));
+    }
+    let mut anim = anim_src.map(AnimTest::new);
 
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let (mut frames, mut flush_us, mut draw_us, mut busy_us) = (0u32, 0u64, 0u64, 0u64);
@@ -381,6 +408,16 @@ fn main() -> ! {
         }};
     }
 
+    // Status log line that keeps the audio buffer topped up: a plain log line waits 20 ms for the
+    // USB FIFO, a block of them lets the 64 ms DMA buffer run dry (heard as stutter).
+    macro_rules! slog {
+        ($delay:expr, $($arg:tt)*) => {{
+            log_line!($delay, $($arg)*);
+            service_audio!();
+        }};
+    }
+    let mut first_status = true;
+
     loop {
         let frame_start_us = now_us();
         service_audio!();
@@ -403,7 +440,11 @@ fn main() -> ! {
         }
 
         if disp_on {
-            if let Some(scene) = scene.as_mut() {
+            if let (Demo::Anim, Some(a), Some(scene)) = (DEMO, anim.as_mut(), scene.as_mut()) {
+                // Task 10b: fetch the frame from the card (or from RAM), draw, flush. The audio
+                // refill runs between the pieces of a long read.
+                a.step(&mut disp, scene, now_us(), &mut || service_audio!());
+            } else if let (Demo::Sprite, Some(scene)) = (DEMO, scene.as_mut()) {
                 // Task 6: move the sprite, then send only the rectangle that changed.
                 let t0 = Instant::now();
                 let dirty = scene.step(&mut disp);
@@ -412,6 +453,14 @@ fn main() -> ! {
                 let t1 = Instant::now();
                 flushed = if FULL_FLUSH { disp.flush() } else { disp.flush_rect(dirty) };
                 flush_us += t1.elapsed().as_micros();
+            }
+        }
+        if DEMO == Demo::Anim {
+            // Steady ticks so a late audio refill is audible; restart them when they end.
+            if let Some(a) = audio.as_mut() {
+                if codec_init && !a.is_busy() {
+                    a.play(audio::AMBIENT, now_us());
+                }
             }
         }
         frames += 1;
@@ -430,6 +479,12 @@ fn main() -> ! {
                 if let Some(a) = audio.as_mut() {
                     let sound = if matches!(g, Gesture::Tap(_)) { audio::TAP } else { audio::SWIPE };
                     a.play(sound, now_us());
+                }
+            }
+            // Task 10b: a tap switches between streaming from the card and playing from RAM.
+            if DEMO == Demo::Anim && matches!(g, Gesture::Tap(_)) {
+                if let Some(a) = anim.as_mut() {
+                    a.toggle(&mut || service_audio!());
                 }
             }
             if DEMO == Demo::Clock && delta != 0 {
@@ -535,7 +590,7 @@ fn main() -> ! {
             }
             let busy_ms_x10 = busy_us / frames.max(1) as u64 / 100;
             let max_period_ms_x10 = max_period_us / 100;
-            log_line!(
+            slog!(
                 delay,
                 "DISP fps={}.{} draw={}.{}ms (restore={}.{} blit={}.{}) flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} full={} on={} sweep={} bright={} init={:?} now={:?}",
                 fps_x10 / 10,
@@ -560,79 +615,117 @@ fn main() -> ! {
                 init,
                 flushed
             );
-            log_line!(
-                delay,
-                "TCH edges={} int_low={} reads={} errors={} dots={}",
-                touch::edges(),
-                touch::int_low(),
-                touch_reads,
-                touch_errors,
-                touch_test.as_ref().map_or(0, |t| t.dots)
-            );
-            log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
-            for l in &sd_lines {
-                log_line!(delay, "SD {}", l);
+            // In the animation demo the status is kept short so the frame loop stalls as little
+            // as possible: SD lines only once, no touch/RTC/PMU lines.
+            if DEMO != Demo::Anim {
+                log_line!(
+                    delay,
+                    "TCH edges={} int_low={} reads={} errors={} dots={}",
+                    touch::edges(),
+                    touch::int_low(),
+                    touch_reads,
+                    touch_errors,
+                    touch_test.as_ref().map_or(0, |t| t.dots)
+                );
+                log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
             }
-            log_line!(
-                delay,
-                "AUDIO i2s={:?} codec_probe={} codec_init={} pa={} played={} frames={} free={} dma_errors={}",
-                audio_err.unwrap_or("ok"),
-                codec_probe,
-                codec_init,
-                audio.as_ref().is_some_and(|a| a.pa_on()),
-                audio.as_ref().map_or(0, |a| a.played),
-                audio.as_ref().map_or(0, |a| a.frames),
-                audio.as_ref().map_or(0, |a| a.last_free),
-                audio.as_ref().map_or(0, |a| a.errors)
-            );
-            log_line!(
-                delay,
-                "RTC now={} boot={} action={} sets={} errors={} (UTC)",
-                DtStr(rtc_now),
-                DtStr(boot_time),
-                boot_action,
-                rtc_sets,
-                rtc_errors
-            );
-            log_line!(
-                delay,
-                "GESTURES tap={} left={} right={} up={} down={} last={:?}",
-                gestures.tap,
-                gestures.left,
-                gestures.right,
-                gestures.up,
-                gestures.down,
-                gestures.last
-            );
-            let t = Instant::now().duration_since_epoch().as_millis();
-            let mut scan = Line::new();
-            let _ = write!(scan, "I2C found:");
-            for a in &found[..n_found] {
-                let _ = write!(scan, " {:02X}", a);
+            if DEMO != Demo::Anim || first_status {
+                for l in &sd_lines {
+                    slog!(delay, "SD {}", l);
+                }
             }
-            let _ = scan.write_str("\r\n");
-            scan.emit();
-            delay.delay_millis(20);
-            log_line!(
-                delay,
-                "PMU id={:?} (want {}) rail={} irq={} fb={} t={}",
-                chip_id,
-                axp2101::EXPECTED_CHIP_ID,
-                rail_ok,
-                irq_ok,
-                fb_ok,
-                t
-            );
-            let pct = battery.get(t, || pmu.battery_percent()).ok();
-            log_line!(
-                delay,
-                "PMU bat={:?}% usb={:?} chg={:?} short={} long={}",
-                pct,
-                pmu.usb_present().ok(),
-                pmu.is_charging().ok(),
-                short_presses,
-                long_presses
-            );
+            if let Some(a) = anim.as_mut() {
+                let w = a.window;
+                let n = w.frames.max(1) as u64;
+                let (gap_us, late, queue_min_ms) = audio.as_mut().map_or((0, 0, 0), |x| x.take_gap_stats());
+                slog!(
+                    delay,
+                    "ANIM phase={} mode={} frames={} fetch={}.{}ms (max {}.{}) draw={}.{} flush={}.{} bad={} errors={} audiogap_max={}.{}ms late={} queue_min={}ms load={}ms@{}KB/s",
+                    a.phase + 1,
+                    a.mode_name(),
+                    w.frames,
+                    w.fetch_us / n / 1000,
+                    w.fetch_us / n % 1000 / 100,
+                    w.fetch_max_us / 1000,
+                    w.fetch_max_us % 1000 / 100,
+                    w.draw_us / n / 1000,
+                    w.draw_us / n % 1000 / 100,
+                    w.flush_us / n / 1000,
+                    w.flush_us / n % 1000 / 100,
+                    w.bad,
+                    w.errors,
+                    gap_us / 1000,
+                    gap_us % 1000 / 100,
+                    late,
+                    queue_min_ms,
+                    a.load_ms,
+                    a.load_kbps
+                );
+                a.window = Default::default();
+            }
+            if DEMO != Demo::Anim {
+                log_line!(
+                    delay,
+                    "AUDIO i2s={:?} codec_probe={} codec_init={} pa={} played={} frames={} free={} dma_errors={}",
+                    audio_err.unwrap_or("ok"),
+                    codec_probe,
+                    codec_init,
+                    audio.as_ref().is_some_and(|a| a.pa_on()),
+                    audio.as_ref().map_or(0, |a| a.played),
+                    audio.as_ref().map_or(0, |a| a.frames),
+                    audio.as_ref().map_or(0, |a| a.last_free),
+                    audio.as_ref().map_or(0, |a| a.errors)
+                );
+                log_line!(
+                    delay,
+                    "RTC now={} boot={} action={} sets={} errors={} (UTC)",
+                    DtStr(rtc_now),
+                    DtStr(boot_time),
+                    boot_action,
+                    rtc_sets,
+                    rtc_errors
+                );
+                log_line!(
+                    delay,
+                    "GESTURES tap={} left={} right={} up={} down={} last={:?}",
+                    gestures.tap,
+                    gestures.left,
+                    gestures.right,
+                    gestures.up,
+                    gestures.down,
+                    gestures.last
+                );
+                let t = Instant::now().duration_since_epoch().as_millis();
+                let mut scan = Line::new();
+                let _ = write!(scan, "I2C found:");
+                for a in &found[..n_found] {
+                    let _ = write!(scan, " {:02X}", a);
+                }
+                let _ = scan.write_str("\r\n");
+                scan.emit();
+                delay.delay_millis(20);
+                log_line!(
+                    delay,
+                    "PMU id={:?} (want {}) rail={} irq={} fb={} t={}",
+                    chip_id,
+                    axp2101::EXPECTED_CHIP_ID,
+                    rail_ok,
+                    irq_ok,
+                    fb_ok,
+                    t
+                );
+                let pct = battery.get(t, || pmu.battery_percent()).ok();
+                log_line!(
+                    delay,
+                    "PMU bat={:?}% usb={:?} chg={:?} short={} long={}",
+                    pct,
+                    pmu.usb_present().ok(),
+                    pmu.is_charging().ok(),
+                    short_presses,
+                    long_presses
+                );
+            }
+            first_status = false;
             frames = 0;
             flush_us = 0;
             draw_us = 0;

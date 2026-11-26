@@ -86,6 +86,31 @@ impl Scene {
         blit_be(disp.fb(), W, H, &sprite, self.x, self.y);
     }
 
+    /// The rectangle the sprite occupies at its current position.
+    pub fn sprite_rect(&self) -> Rect {
+        Rect::new(self.x, self.y, SPRITE_SIZE as i32, SPRITE_SIZE as i32)
+    }
+
+    /// Show sprite frame `frame` at the current position without moving it (task 10b: the
+    /// animation data comes from the SD card, this stands in for decoding and blitting it).
+    /// Returns the rectangle that changed.
+    pub fn show_frame(&mut self, disp: &mut Display, frame: usize) -> Rect {
+        let rect = Rect::new(self.x, self.y, SPRITE_SIZE as i32, SPRITE_SIZE as i32);
+        let t0 = Instant::now();
+        if let Some(d) = rect.clipped() {
+            let fb = disp.fb();
+            for yy in d.y0 as usize..d.y1 as usize {
+                let (a, b) = (yy * W + d.x0 as usize, yy * W + d.x1 as usize);
+                fb[a..b].copy_from_slice(&self.bg[a..b]);
+            }
+        }
+        let t1 = Instant::now();
+        self.blit(disp, frame % FRAMES);
+        self.restore_us += (t1 - t0).as_micros();
+        self.blit_us += t1.elapsed().as_micros();
+        rect
+    }
+
     /// Advance the animation by one frame; returns the rectangle that changed.
     pub fn step(&mut self, disp: &mut Display) -> Rect {
         let max_x = (W - SPRITE_SIZE) as i32;
