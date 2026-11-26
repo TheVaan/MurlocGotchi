@@ -4,4 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The encoders (used by the asset generator and the importer); the decoders need no allocation.
+encode = []
+
 [dependencies]
+
+[dev-dependencies]
+# The tests use the encoders, so they build with the feature on.
+murlocgotchi-assets-format = { path = ".", features = ["encode"] }
