@@ -5,6 +5,7 @@
 //! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
 //!                            title creature food0..food3 menu-clock menu-settings menu-close
 //!                            row0..row6 rowleft0..rowleft6 rowright0..rowright6
+//!                            clock-ok zone-minus zone-plus up0..up4 down0..down4 (clock dialog)
 //! tap X Y                    tap a pixel
 //! swipe left|right|up|down
 //! wait SECONDS               let time pass (fractions allowed), animations move on
@@ -14,7 +15,7 @@
 //! screen on|off              the screen goes on or off (night sleep needs it off)
 //! lang de|en
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
-//! expect scene area|egg|hatch|main|feed|menu|settings
+//! expect scene area|clock|egg|hatch|main|feed|menu|settings
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
 //! ```
@@ -84,8 +85,15 @@ fn target(name: &str) -> Option<Rect> {
         "menu-clock" => menu_row(0),
         "menu-settings" => menu_row(1),
         "menu-close" => menu_row(2),
+        "clock-ok" => CLOCK_OK,
+        "zone-minus" => CLOCK_TZ_MINUS,
+        "zone-plus" => CLOCK_TZ_PLUS,
         _ => {
-            if let Some(i) = index("food", 4) {
+            if let Some(i) = index("up", CLOCK_FIELDS) {
+                clock_up(i)
+            } else if let Some(i) = index("down", CLOCK_FIELDS) {
+                clock_down(i)
+            } else if let Some(i) = index("food", 4) {
                 food_icon(i)
             } else if let Some(i) = index("rowleft", 7) {
                 row_left(settings_row(i))
@@ -107,6 +115,7 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::Feed => "feed",
         Scene::Menu => "menu",
         Scene::Settings => "settings",
+        Scene::SetClock { .. } => "clock",
     }
 }
 

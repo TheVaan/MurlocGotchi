@@ -19,7 +19,7 @@ pub mod layout;
 pub mod render;
 pub mod text;
 
-pub use app::{App, Event, Pose, Scene};
+pub use app::{App, ClockEdit, Event, Pose, Scene};
 pub use assets::{Assets, MemAssets};
 pub use fb::Framebuffer;
 pub use render::Renderer;

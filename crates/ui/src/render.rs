@@ -55,6 +55,13 @@ impl Renderer {
                     }
                 }
             }
+            Scene::SetClock { .. } => {
+                if let Some(g) = &app.game {
+                    self.background(fb, assets, g, now_unix);
+                    fb.dim(1, 3);
+                    self.clock_dialog(app, fb, lang);
+                }
+            }
             Scene::Main | Scene::Feed | Scene::Menu | Scene::Settings => {
                 if let Some(g) = &app.game {
                     self.main_screen(app, g, fb, assets, now_unix, now_ms);
@@ -222,6 +229,25 @@ impl Renderer {
         for (i, key) in [Key::MenuSetClock, Key::MenuSettings, Key::MenuClose].iter().enumerate() {
             button(fb, menu_row(i), tr(lang, *key), 3);
         }
+    }
+
+    fn clock_dialog(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
+        draw_label(fb, CENTER_X, 36, tr(lang, Key::MenuSetClock), 3, WHITE);
+        button(fb, CLOCK_TZ_MINUS, "<", 3);
+        button(fb, CLOCK_TZ_PLUS, ">", 3);
+        let zone = format!("UTC{}", format_offset(app.clock.tz_min));
+        draw_text_centered(fb, CENTER_X, 88, &zone, 2, WHITE);
+        let names = [Key::ClockYear, Key::ClockMonth, Key::ClockDay, Key::ClockHour, Key::ClockMinute];
+        for (i, key) in names.iter().enumerate() {
+            let value = clock_value(i);
+            draw_text_centered(fb, value.center_x(), 118, tr(lang, *key), 2, rgb565(190, 200, 230));
+            button(fb, clock_up(i), "+", 3);
+            button(fb, clock_down(i), "-", 3);
+            let v = app.clock.value(i);
+            let (text, scale) = if i == 0 { (format!("{v}"), 2) } else { (format!("{v:02}"), 3) };
+            draw_label(fb, value.center_x(), value.y + (value.h - 9 * scale) / 2, &text, scale, WHITE);
+        }
+        button(fb, CLOCK_OK, tr(lang, Key::Ok), 3);
     }
 
     fn settings(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {

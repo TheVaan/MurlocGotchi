@@ -18,7 +18,8 @@ Aufgabe 7 aus `docs/auftraege/phase-1-mvp.md`. Code: `crates/ui` (Bildschirme, L
 | Schlüpfen | Ei bricht auf | Animation (1,5 s), Eingaben werden ignoriert |
 | Hauptansicht | danach | oben vier Bedürfnisse (Symbol und Balken, Symbol blinkt unter 30), Stufe, Murloc mit Animation (Leerlauf, Essen, Spielen, Schlafen, traurig unter 30), Kot am Boden, unten vier Aktionen: Füttern, Spielen, Baden, Licht; Antippen des Murlocs streichelt; „Entwickeln“-Pfeil rechts, wenn angeboten; Titelzeile oder Wisch nach oben öffnen das Menü |
 | Futterwahl | Füttern | 3 Futtersorten und Leckerei als Symbole; daneben tippen oder wischen schließt |
-| Menü | Titelzeile, Wisch hoch | Uhr stellen (meldet `SetClockRequested`; der Dialog selbst kommt mit Aufgabe 8), Einstellungen, Schließen |
+| Uhr stellen | erster Start (nach der Gebietswahl), Menü | Zeitzone (± 1 h) und fünf Felder (Jahr, Monat, Tag, Stunde, Minute) mit Pfeilen; eingegeben wird die **Ortszeit**, das Ergebnis meldet `ClockSet(UTC)` an die Firmware (RTC schreiben); das Spiel altert dabei nicht (neuer Zeitbezug); Wisch nach unten bricht ab |
+| Menü | Titelzeile, Wisch hoch | Uhr stellen, Einstellungen, Schließen |
 | Einstellungen | Menü | Sprache, Helligkeit (16 bis 255 in Stufen von 16), Lautstärke, Ton, Zeitzone (± 1 h, −12 h bis +14 h), Gebiet, Zurück; Pfeile an den Rändern der Zeile, Mitte zählt hoch; Wisch nach unten geht zurück |
 
 Hintergrund Tag oder Nacht nach der Ortszeit (Tag 6 bis 20 Uhr); schlafend erzwingt Nacht. Namen der Gebiete sind neutral (Wald, Schnee, Mondwald, Wüste, Prärie, Gruft); ein Test stellt sicher, dass keine Spielnamen in der Oberfläche stehen. **Die Schrift kennt nur Großbuchstaben** (ß wird SS), die Texte stehen dafür normal geschrieben in `i18n.rs`.

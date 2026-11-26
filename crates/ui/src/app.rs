@@ -4,6 +4,7 @@ use crate::layout::*;
 use alloc::vec::Vec;
 use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings};
 use murlocgotchi_hw_drivers::gesture::Gesture;
+use murlocgotchi_hw_drivers::pcf85063::DateTime;
 
 /// How long the hatching animation shows (eight frames and a moment of calm).
 pub const HATCH_MS: u64 = 1500;
@@ -26,6 +27,8 @@ pub enum Scene {
     Feed,
     Menu,
     Settings,
+    /// The clock dialog. `first` = the first start, after it the egg shows.
+    SetClock { first: bool },
 }
 
 /// What the host should do after an input or an update.
@@ -35,8 +38,8 @@ pub enum Event {
     Sound(&'static str),
     /// The state changed in a way that should be saved.
     Save,
-    /// The player wants to set the clock (the host shows the clock dialog).
-    SetClockRequested,
+    /// The player set the clock: this is the new time (UTC seconds). The host writes it to the RTC.
+    ClockSet(u64),
     BrightnessChanged(u8),
     VolumeChanged(u8),
 }
@@ -57,9 +60,81 @@ pub enum Pose {
     Sad,
 }
 
+/// What the clock dialog shows: local time (as on the player's watch) and the time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockEdit {
+    pub tz_min: i16,
+    pub local: DateTime,
+}
+
+impl ClockEdit {
+    pub fn new(now_unix: u64, tz_min: i16) -> Self {
+        Self { tz_min, local: DateTime::from_unix(now_unix).shifted(i64::from(tz_min) * 60) }
+    }
+
+    /// The time as UTC seconds.
+    pub fn utc_unix(&self) -> u64 {
+        (self.local.to_unix() as i64 - i64::from(self.tz_min) * 60).max(0) as u64
+    }
+
+    /// The value of field `i`: year, month, day, hour, minute.
+    pub fn value(&self, i: usize) -> u16 {
+        let l = &self.local;
+        match i {
+            0 => l.year,
+            1 => u16::from(l.month),
+            2 => u16::from(l.day),
+            3 => u16::from(l.hour),
+            _ => u16::from(l.minute),
+        }
+    }
+
+    fn days_in_month(year: u16, month: u8) -> u8 {
+        match month {
+            2 => {
+                if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                    29
+                } else {
+                    28
+                }
+            }
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        }
+    }
+
+    /// One step up (`dir` = 1) or down (-1) in field `i`; fields wrap around, the day stays valid.
+    pub fn step(&mut self, i: usize, dir: i32) {
+        let l = &mut self.local;
+        let wrap = |v: i32, lo: i32, hi: i32| if v > hi { lo } else if v < lo { hi } else { v };
+        match i {
+            0 => l.year = (i32::from(l.year) + dir).clamp(2025, 2099) as u16,
+            1 => l.month = wrap(i32::from(l.month) + dir, 1, 12) as u8,
+            2 => l.day = wrap(i32::from(l.day) + dir, 1, i32::from(Self::days_in_month(l.year, l.month))) as u8,
+            3 => l.hour = wrap(i32::from(l.hour) + dir, 0, 23) as u8,
+            _ => l.minute = wrap(i32::from(l.minute) + dir, 0, 59) as u8,
+        }
+        l.day = l.day.min(Self::days_in_month(l.year, l.month));
+        l.second = 0;
+        // recompute the weekday
+        self.local = DateTime::from_unix(self.local.to_unix());
+    }
+
+    /// One hour more or less of time zone; the local time on the dialog stays as typed.
+    pub fn step_zone(&mut self, dir: i32) {
+        let next = i32::from(self.tz_min) + dir * 60;
+        if let Ok(next) = i16::try_from(next) {
+            if (-720..=840).contains(&next) {
+                self.tz_min = next;
+            }
+        }
+    }
+}
+
 pub struct App {
     pub game: Option<Game>,
     pub settings: Settings,
+    pub clock: ClockEdit,
     scene: Scene,
     transient: Option<(Transient, u64)>,
     heart_until: u64,
@@ -73,13 +148,14 @@ pub const SETTINGS_ROWS: usize = 7;
 impl App {
     /// A fresh start: nothing saved, the area choice comes first.
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0 }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0 }
     }
 
     /// Continue a saved game.
     pub fn with_game(game: Game, settings: Settings) -> Self {
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
-        Self { game: Some(game), settings, scene, transient: None, heart_until: 0, bubbles_until: 0 }
+        let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0 }
     }
 
     pub fn scene(&self) -> Scene {
@@ -171,8 +247,9 @@ impl App {
             Scene::Hatch { .. } => {}
             Scene::Main => self.main_screen(gesture, now_ms, &mut ev),
             Scene::Feed => self.feed_picker(gesture, now_ms, &mut ev),
-            Scene::Menu => self.menu(gesture, &mut ev),
+            Scene::Menu => self.menu(gesture, now_unix, &mut ev),
             Scene::Settings => self.settings_screen(gesture, &mut ev),
+            Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
         }
         ev
     }
@@ -192,7 +269,8 @@ impl App {
                 } else if AREA_OK.inflate(6).contains(x, y) {
                     let area = Area::from_index(choice).unwrap_or(Area::ALL[0]);
                     self.game = Some(Game::new(now_unix, area));
-                    self.scene = Scene::Egg;
+                    self.clock = ClockEdit::new(now_unix, 0);
+                    self.scene = Scene::SetClock { first: true };
                     ev.push(Event::Sound("menu"));
                     ev.push(Event::Save);
                 }
@@ -296,7 +374,7 @@ impl App {
         }
     }
 
-    fn menu(&mut self, g: Gesture, ev: &mut Vec<Event>) {
+    fn menu(&mut self, g: Gesture, now_unix: u64, ev: &mut Vec<Event>) {
         let p = match g {
             Gesture::Tap(p) => p,
             _ => {
@@ -310,7 +388,11 @@ impl App {
             if menu_row(i).contains(x, y) {
                 ev.push(Event::Sound("menu"));
                 match i {
-                    0 => ev.push(Event::SetClockRequested),
+                    0 => {
+                        let tz = self.game.as_ref().map_or(0, |g| g.tz_offset_min);
+                        self.clock = ClockEdit::new(now_unix, tz);
+                        self.scene = Scene::SetClock { first: false };
+                    }
                     1 => self.scene = Scene::Settings,
                     _ => {}
                 }
@@ -379,6 +461,121 @@ impl App {
         }
         ev.push(Event::Sound("tap"));
         ev.push(Event::Save);
+    }
+}
+
+impl App {
+    fn clock_screen(&mut self, g: Gesture, first: bool, ev: &mut Vec<Event>) {
+        let next = if first { Scene::Egg } else { Scene::Main };
+        let p = match g {
+            Gesture::Tap(p) => p,
+            Gesture::SwipeDown => {
+                // leave without setting anything
+                self.scene = next;
+                return;
+            }
+            _ => return,
+        };
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        if CLOCK_TZ_MINUS.contains(x, y) {
+            self.clock.step_zone(-1);
+            ev.push(Event::Sound("tap"));
+            return;
+        }
+        if CLOCK_TZ_PLUS.contains(x, y) {
+            self.clock.step_zone(1);
+            ev.push(Event::Sound("tap"));
+            return;
+        }
+        for i in 0..CLOCK_FIELDS {
+            if clock_up(i).contains(x, y) || clock_down(i).contains(x, y) {
+                let dir = if clock_up(i).contains(x, y) { 1 } else { -1 };
+                self.clock.step(i, dir);
+                ev.push(Event::Sound("tap"));
+                return;
+            }
+        }
+        if CLOCK_OK.inflate(6).contains(x, y) {
+            let unix = self.clock.utc_unix();
+            if let Some(g) = self.game.as_mut() {
+                let _ = g.set_timezone(self.clock.tz_min);
+                // setting the clock is not time that passed in the game
+                g.set_time_reference(unix);
+            }
+            self.scene = next;
+            ev.push(Event::ClockSet(unix));
+            ev.push(Event::Sound("menu"));
+            ev.push(Event::Save);
+        }
+    }
+
+    /// The part of the screen that moves by itself (animations, blinking, effects), as a
+    /// rectangle (x, y, w, h), or `None` when the screen stands still. While
+    /// [`visual_signature`](Self::visual_signature) stays the same, only this area changes.
+    pub fn animated_area(&self, now_ms: u64) -> Option<Rect> {
+        let g = self.game.as_ref()?;
+        let creature = Rect::new(CREATURE.x - 20, CREATURE.y - 30, CREATURE.w + 40, CREATURE.h + 30);
+        let bounds = |a: Rect, b: Rect| {
+            let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+            let (x1, y1) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
+            Rect::new(x0, y0, x1 - x0, y1 - y0)
+        };
+        let _ = now_ms;
+        match self.scene {
+            Scene::Egg | Scene::Hatch { .. } => Some(creature),
+            Scene::Main => {
+                let mut r = creature;
+                if g.needs.lowest() < SAD_BELOW {
+                    // a low need blinks its icon at the top
+                    r = bounds(r, Rect::new(need_icon(0).x, need_icon(0).y, need_icon(3).x + ICON - need_icon(0).x, ICON));
+                }
+                if g.evolution_offered() {
+                    r = bounds(r, EVOLVE_BUTTON.inflate(10));
+                }
+                Some(r)
+            }
+            _ => None,
+        }
+    }
+
+    /// A number that changes whenever something changes that is not covered by
+    /// [`animated_area`](Self::animated_area): another screen, other needs, a new level, a
+    /// different background, other settings. When it changes, redraw the whole screen.
+    pub fn visual_signature(&self, now_unix: u64) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |v: u64| {
+            h = (h ^ v).wrapping_mul(0x0000_0100_0000_01b3);
+            h ^= h >> 29;
+        };
+        match self.scene {
+            Scene::AreaSelect { choice } => {
+                mix(1);
+                mix(u64::from(choice));
+            }
+            Scene::Egg => mix(2),
+            Scene::Hatch { .. } => mix(3),
+            Scene::Main => mix(4),
+            Scene::Feed => mix(5),
+            Scene::Menu => mix(6),
+            Scene::Settings => mix(7),
+            Scene::SetClock { first } => {
+                mix(8);
+                mix(u64::from(first));
+            }
+        }
+        let s = &self.settings;
+        mix(u64::from(s.language.index()));
+        mix(u64::from(s.brightness) << 16 | u64::from(s.volume) << 8 | u64::from(s.sound_on));
+        mix(self.clock.utc_unix());
+        mix(self.clock.tz_min as u64);
+        if let Some(g) = &self.game {
+            mix(u64::from(g.needs.food) | u64::from(g.needs.joy) << 8 | u64::from(g.needs.energy) << 16 | u64::from(g.needs.hygiene) << 24);
+            mix(u64::from(g.poops) | u64::from(g.egg_taps) << 8 | u64::from(g.sleeping) << 16 | u64::from(g.skin) << 24);
+            mix(u64::from(g.level()) | u64::from(g.area.index()) << 16 | (g.stage as u64) << 24);
+            mix(u64::from(g.evolution_offered()) | u64::from(g.background_is_night(now_unix)) << 8);
+            mix(g.tz_offset_min as u64);
+        }
+        h
     }
 }
 

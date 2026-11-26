@@ -87,6 +87,26 @@ pub fn row_right(r: Rect) -> Rect {
     Rect::new(r.x + r.w - 62, r.y, 62, r.h)
 }
 
+/// The clock dialog: five fields (year, month, day, hour, minute), each with an arrow above and
+/// below, a time zone line on top and the OK button.
+pub const CLOCK_FIELDS: usize = 5;
+
+pub fn clock_up(i: usize) -> Rect {
+    Rect::new(58 + i as i32 * 70, 138, 64, 40)
+}
+
+pub fn clock_value(i: usize) -> Rect {
+    Rect::new(58 + i as i32 * 70, 184, 64, 34)
+}
+
+pub fn clock_down(i: usize) -> Rect {
+    Rect::new(58 + i as i32 * 70, 224, 64, 40)
+}
+
+pub const CLOCK_TZ_MINUS: Rect = Rect::new(116, 78, 64, 38);
+pub const CLOCK_TZ_PLUS: Rect = Rect::new(286, 78, 64, 38);
+pub const CLOCK_OK: Rect = Rect::new(173, 316, 120, 44);
+
 /// Area selection.
 pub const AREA_OK: Rect = Rect::new(173, 394, 120, 44);
 pub const AREA_PREV: Rect = Rect::new(8, 170, 80, 120);
@@ -111,7 +131,10 @@ mod tests {
 
     #[test]
     fn everything_stays_inside_the_round_panel() {
-        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK];
+        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK];
+        for i in 0..CLOCK_FIELDS {
+            rects.extend([clock_up(i), clock_value(i), clock_down(i)]);
+        }
         for i in 0..4 {
             rects.extend([need_icon(i), need_bar(i), action_icon(i), food_icon(i)]);
         }

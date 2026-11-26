@@ -9,6 +9,12 @@ shot 02_area_snow
 swipe left
 shot 03_area_moonwood
 press ok
+expect scene clock
+shot 03b_clock_first_start
+press zone-plus
+press up3
+press up3
+press clock-ok
 expect scene egg
 shot 04_egg
 
