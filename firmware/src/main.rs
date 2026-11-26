@@ -15,6 +15,7 @@ mod clock;
 mod display;
 mod sd;
 mod scene;
+mod sleep;
 mod touch;
 
 use alloc::vec::Vec;
@@ -59,8 +60,12 @@ const SPI_MHZ: u32 = 40;
 /// are annoying in normal use.
 const AMBIENT_TICKS: bool = false;
 
+/// Longest sleep if nothing touches the display (task 12).
+const LIGHT_SLEEP_S: u64 = 20;
+const DEEP_SLEEP_S: u64 = 30;
+
 /// Run the microSD self test once at boot (task 10).
-const SD_TEST: bool = true;
+const SD_TEST: bool = false;
 
 /// Switch the whole audio path off (debugging: does it disturb anything else?).
 const AUDIO_ENABLED: bool = true;
@@ -74,8 +79,12 @@ enum Demo {
     Touch,
     Clock,
     Anim,
+    /// Task 12: the clock plus light sleep (swipe down) and deep sleep (swipe up).
+    Sleep,
 }
-const DEMO: Demo = Demo::Clock;
+const DEMO: Demo = Demo::Sleep;
+/// The demos that show the RTC clock.
+const SHOW_CLOCK: bool = matches!(DEMO, Demo::Clock | Demo::Sleep);
 
 /// Unix time of the flash (set by `MG_BUILD_UNIX`, see `build.rs`): start time for an RTC
 /// that has lost its time.
@@ -278,7 +287,7 @@ fn main() -> ! {
     let mut scene = matches!(DEMO, Demo::Sprite | Demo::Anim).then(|| Scene::new(&mut disp));
     let mut touch_test = match DEMO {
         Demo::Touch => Some(TouchTest::new(&mut disp)),
-        Demo::Clock | Demo::Anim => Some(TouchTest::gestures_only()),
+        Demo::Clock | Demo::Anim | Demo::Sleep => Some(TouchTest::gestures_only()),
         Demo::Sprite => None,
     };
     let first_flush = disp.flush();
@@ -297,6 +306,24 @@ fn main() -> ! {
     };
     let (mut rtc_now, mut rtc_last_us, mut rtc_sets, mut rtc_errors) = (boot_time, 0u64, 0u32, 0u32);
     let mut pending_gesture: Option<Gesture> = None;
+
+    // Task 12: the chip's own RTC/sleep controller, and what a deep sleep left behind. After a
+    // deep sleep the chip reboots; the sleep count and start time survive in RTC memory.
+    let mut lpwr = esp_hal::rtc_cntl::Rtc::new(peripherals.LPWR);
+    let woke_deep = esp_hal::rtc_cntl::reset_reason(esp_hal::system::Cpu::ProCpu)
+        == Some(esp_hal::rtc_cntl::SocResetReason::CoreDeepSleep);
+    let deep_wake: Option<(u32, u64, alloc::string::String)> = if woke_deep {
+        sleep::deep_sleep_record().map(|(n, start)| {
+            let now_unix = rtc_now.map_or(0, |d| d.to_unix());
+            (n, now_unix.saturating_sub(start), alloc::format!("{:?}", esp_hal::rtc_cntl::wakeup_cause()))
+        })
+    } else {
+        None
+    };
+    let mut sleep_req: Option<bool> = None; // Some(true) = deep, Some(false) = light
+    let (mut light_sleeps, mut last_light_ms, mut last_light_rtc_s, mut psram_ok) = (0u32, 0u64, -1i64, true);
+    let mut last_light = alloc::string::String::from("-");
+    let mut psram_probe = alloc::vec![0u32; 4096];
 
     // Task 9: ES8311 playback. I2S has to run first (the codec takes its clock from BCLK), then
     // the codec is initialised over I2C; a jingle confirms that sound works.
@@ -447,6 +474,49 @@ fn main() -> ! {
         }};
     }
 
+    // A coloured bar at the top of the display for `ms` milliseconds (feedback without text).
+    macro_rules! show_banner {
+        ($color:expr, $ms:expr) => {{
+            disp.fill_rect(133, 40, 200, 24, $color);
+            let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
+            banner_until_us = now_us() + $ms * 1000;
+        }};
+    }
+    // The result of a sleep on the display, since the USB log does not survive it: a coloured
+    // bar (green = touch, yellow = timer, blue = other) with three numbers below: seconds slept
+    // (3 digits), wake cause code (1 = touch/GPIO, 2 = timer, 3 = ext0, 0 = unknown, 9 = other)
+    // and how many sleeps so far (2 digits). Shown for 6 s.
+    // `$max_secs` is the timer of that sleep: esp-hal reports "unknown" (code 0) as the cause of a
+    // light sleep, so then a sleep clearly shorter than the timer counts as a touch (green).
+    // `$psram` is Some(true/false) after a light sleep: a square, green = PSRAM content intact.
+    macro_rules! show_wake {
+        ($cause:expr, $secs:expr, $count:expr, $max_secs:expr, $psram:expr) => {{
+            let code = sleep::cause_code($cause);
+            let color = match code {
+                1 | 3 => rgb565(60, 220, 60),
+                2 => rgb565(255, 200, 0),
+                _ if ($secs as u64) + 3 < $max_secs => rgb565(60, 220, 60),
+                _ => rgb565(255, 200, 0),
+            };
+            disp.fill_rect(133, 40, 200, 54, rgb565(0, 0, 0));
+            disp.fill_rect(133, 40, 200, 24, color);
+            clock::draw_number(&mut disp, 133, 68, ($secs).min(999) as u32, 3, rgb565(255, 255, 255));
+            clock::draw_number(&mut disp, 203, 68, code, 1, rgb565(90, 200, 255));
+            clock::draw_number(&mut disp, 243, 68, ($count).min(99) as u32, 2, rgb565(160, 160, 160));
+            let sq = match $psram {
+                Some(true) => rgb565(60, 220, 60),
+                Some(false) => rgb565(255, 40, 40),
+                None => rgb565(60, 60, 60),
+            };
+            disp.fill_rect(303, 68, 24, 24, sq);
+            let _ = disp.flush_rect(Rect::new(133, 40, 200, 54));
+            banner_until_us = now_us() + 6_000_000;
+        }};
+    }
+    if let Some((n, slept_s, cause)) = &deep_wake {
+        show_wake!(cause.as_str(), *slept_s, *n, DEEP_SLEEP_S, None::<bool>);
+    }
+
     // Status log line that keeps the audio buffer topped up: a plain log line waits 20 ms for the
     // USB FIFO, a block of them lets the 64 ms DMA buffer run dry (heard as stutter).
     macro_rules! slog {
@@ -512,16 +582,14 @@ fn main() -> ! {
                     a.play(audio::SHAKE, now_us());
                 }
             }
-            if disp_on && DEMO == Demo::Clock {
-                disp.fill_rect(133, 40, 200, 24, rgb565(255, 200, 0));
-                let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
-                banner_until_us = now_us() + 600_000;
+            if disp_on && SHOW_CLOCK {
+                show_banner!(rgb565(255, 200, 0), 600);
             }
         }
         if banner_until_us != 0 && now_us() >= banner_until_us {
             banner_until_us = 0;
-            disp.fill_rect(133, 40, 200, 24, rgb565(0, 0, 0));
-            let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
+            disp.fill_rect(133, 40, 200, 54, rgb565(0, 0, 0));
+            let _ = disp.flush_rect(Rect::new(133, 40, 200, 54));
         }
 
         // Task 8: swipes set the RTC (left/right -/+ 1 minute, down/up -/+ 1 hour).
@@ -540,6 +608,14 @@ fn main() -> ! {
                     a.play(sound, now_us());
                 }
             }
+            // Task 12: swipe down = light sleep, swipe up = deep sleep.
+            if DEMO == Demo::Sleep {
+                match g {
+                    Gesture::SwipeDown => sleep_req = Some(false),
+                    Gesture::SwipeUp => sleep_req = Some(true),
+                    _ => {}
+                }
+            }
             // Task 10b: a tap switches between streaming from the card and playing from RAM.
             if DEMO == Demo::Anim && matches!(g, Gesture::Tap(_)) {
                 if let Some(a) = anim.as_mut() {
@@ -556,6 +632,57 @@ fn main() -> ! {
             }
         }
 
+        // Task 12: go to sleep (light: execution continues here after the wake-up; deep: the
+        // chip reboots and never returns).
+        if let Some(deep) = sleep_req.take() {
+            log_line!(
+                delay,
+                "SLEEP going to {} sleep (touch wakes it, at most {} s)",
+                if deep { "deep" } else { "light" },
+                if deep { DEEP_SLEEP_S } else { LIGHT_SLEEP_S }
+            );
+            delay.delay_millis(80); // let the log line leave over USB
+            let before_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
+            if let Some(a) = audio.as_mut() {
+                a.shutdown_pa();
+            }
+            let _ = disp.display_on(false);
+            let _ = disp.write_cmd(0x10, &[]); // sleep in
+            let _ = pmu.disable_display_rail();
+            touch::wait_idle(&delay);
+            if deep {
+                if let Some(u) = before_unix {
+                    sleep::record_deep_sleep(u);
+                }
+                sleep::deep_sleep(&mut lpwr, DEEP_SLEEP_S);
+            }
+            // Light sleep: fill a pattern in PSRAM first to see whether it survives.
+            let pat = |i: usize| (i as u32).wrapping_mul(2_654_435_761) ^ 0xA5A5_5A5A;
+            for (i, w) in psram_probe.iter_mut().enumerate() {
+                *w = pat(i);
+            }
+            let (cause, slept_us) = sleep::light_sleep(&mut lpwr, LIGHT_SLEEP_S);
+            // Back: display rail, panel reset and init, then the whole picture again.
+            let _ = pmu.enable_display_rail(3300);
+            delay.delay_millis(20);
+            let _ = disp.init(&delay);
+            bright = 0xD0;
+            let _ = disp.flush();
+            psram_ok = psram_probe.iter().enumerate().all(|(i, w)| *w == pat(i));
+            light_sleeps += 1;
+            last_light = alloc::format!("{:?}", cause);
+            last_light_ms = slept_us / 1000;
+            let after_unix = rtc.read().ok().flatten().map(|d| d.to_unix());
+            last_light_rtc_s = match (before_unix, after_unix) {
+                (Some(b), Some(a)) => a.saturating_sub(b) as i64,
+                _ => -1,
+            };
+            rtc_last_us = 0; // redraw the clock right away
+            show_wake!(last_light.as_str(), last_light_rtc_s.max(0), light_sleeps, LIGHT_SLEEP_S, Some(psram_ok));
+            next_deadline_us = now_us() + FRAME_US;
+            last_start_us = 0;
+        }
+
         // Task 8: read the RTC once per second; in the clock demo draw it (local time =
         // UTC + DISPLAY_OFFSET_S) and send only the clock area.
         if now_us().saturating_sub(rtc_last_us) >= 1_000_000 {
@@ -567,7 +694,7 @@ fn main() -> ! {
                     None
                 }
             };
-            if DEMO == Demo::Clock && disp_on {
+            if SHOW_CLOCK && disp_on {
                 let shown = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
                 let t0 = Instant::now();
                 let area = clock::draw(&mut disp, &shown, rtc_now.is_some());
@@ -591,7 +718,7 @@ fn main() -> ! {
                     r
                 );
             }
-            Ok(Some(ButtonEvent::Long)) if DEMO == Demo::Clock => {
+            Ok(Some(ButtonEvent::Long)) if SHOW_CLOCK => {
                 // Back to a known time: flash moment + time since boot.
                 long_presses += 1;
                 let uptime_s = (now_us() / 1_000_000) as i64;
@@ -725,6 +852,20 @@ fn main() -> ! {
                 a.window = Default::default();
             }
             if DEMO != Demo::Anim {
+                log_line!(
+                    delay,
+                    "SLEEP light={} last_cause={} last_slept={}ms (rtc chip {}s) psram_intact={} | deep: woke={} {}",
+                    light_sleeps,
+                    last_light,
+                    last_light_ms,
+                    last_light_rtc_s,
+                    psram_ok,
+                    woke_deep,
+                    match &deep_wake {
+                        Some((n, s, c)) => alloc::format!("#{n} cause={c} slept={s}s"),
+                        None => alloc::string::String::from("-"),
+                    }
+                );
                 log_line!(
                     delay,
                     "IMU {} accel=[{},{},{}]mg |a|={}mg rate={}Hz peak={}mg shakes={} errors={}",

@@ -148,6 +148,14 @@ impl Audio {
         self.pa_on
     }
 
+    /// Switch the amplifier off at once and drop a sound that was waiting (before sleeping).
+    pub fn shutdown_pa(&mut self) {
+        self.pa.set_low();
+        self.pa_on = false;
+        self.pending = None;
+        self.idle_since_us = 0;
+    }
+
     /// True while a sound is playing or waiting for the amplifier.
     pub fn is_busy(&self) -> bool {
         self.synth.busy() || self.pending.is_some()
