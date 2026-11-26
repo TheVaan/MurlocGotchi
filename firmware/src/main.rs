@@ -53,6 +53,10 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
 
+/// Steady ticks during the animation demo, used to hear audio problems (task 10b). Off: they
+/// are annoying in normal use.
+const AMBIENT_TICKS: bool = false;
+
 /// Run the microSD self test once at boot (task 10).
 const SD_TEST: bool = true;
 
@@ -455,7 +459,7 @@ fn main() -> ! {
                 flush_us += t1.elapsed().as_micros();
             }
         }
-        if DEMO == Demo::Anim {
+        if DEMO == Demo::Anim && AMBIENT_TICKS {
             // Steady ticks so a late audio refill is audible; restart them when they end.
             if let Some(a) = audio.as_mut() {
                 if codec_init && !a.is_busy() {
