@@ -1,0 +1,28 @@
+//! Screens, layout and touch handling of the game. It draws into an RGB565 frame buffer and
+//! takes assets from a store, so the very same code runs in the firmware and in the simulator.
+//!
+//! - [`app`]: which screen is shown and what a touch does (the glue to `murlocgotchi_core`)
+//! - [`render`]: drawing the screens
+//! - [`layout`]: where everything sits on the round panel
+//! - [`fb`], [`text`], [`assets`], [`i18n`]: the small parts underneath
+#![cfg_attr(not(test), no_std)]
+// Newer std helpers may be missing from the ESP toolchain.
+#![allow(unknown_lints, clippy::manual_is_multiple_of, clippy::manual_repeat_n)]
+
+extern crate alloc;
+
+pub mod app;
+pub mod assets;
+pub mod fb;
+pub mod i18n;
+pub mod layout;
+pub mod render;
+pub mod text;
+
+pub use app::{App, Event, Pose, Scene};
+pub use assets::{Assets, MemAssets};
+pub use fb::Framebuffer;
+pub use render::Renderer;
+
+#[cfg(test)]
+mod tests;

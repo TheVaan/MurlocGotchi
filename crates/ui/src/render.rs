@@ -1,0 +1,268 @@
+//! Drawing the scenes into a frame buffer.
+use crate::app::{App, Pose, Scene, SETTINGS_ROWS};
+use crate::assets::{anim_info, Assets, ImageDrawer};
+use crate::fb::{fill_circle, rgb565, Framebuffer};
+use crate::i18n::{area_name, tr, Key};
+use crate::layout::*;
+use crate::text::{draw_label, draw_text_centered};
+use alloc::format;
+use alloc::string::String;
+use murlocgotchi_core::{time, Game, Language, Stage};
+
+const WHITE: u16 = rgb565(250, 250, 250);
+const BUTTON: u16 = rgb565(38, 46, 82);
+const BUTTON_EDGE: u16 = rgb565(120, 140, 205);
+
+/// Colors of the stand-ins drawn when an asset file is missing.
+const AREA_FALLBACK: [(u8, u8, u8); 6] = [(80, 150, 90), (200, 215, 235), (120, 90, 170), (200, 110, 70), (180, 190, 100), (80, 90, 80)];
+
+pub struct Renderer {
+    drawer: ImageDrawer,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Self {
+        Self { drawer: ImageDrawer::default() }
+    }
+
+    /// Draw the whole screen for the current state. `now_unix` is the clock (for day and night),
+    /// `now_ms` a steadily running millisecond counter (for animations).
+    pub fn render(&mut self, app: &App, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {
+        let lang = app.language();
+        match app.scene() {
+            Scene::AreaSelect { choice } => self.area_select(fb, assets, lang, choice),
+            Scene::Egg => {
+                if let Some(g) = &app.game {
+                    self.background(fb, assets, g, now_unix);
+                    self.egg(fb, assets, g, now_ms);
+                    draw_label(fb, CENTER_X, 64, tr(lang, Key::TapEgg), 3, WHITE);
+                }
+            }
+            Scene::Hatch { start_ms } => {
+                if let Some(g) = &app.game {
+                    self.background(fb, assets, g, now_unix);
+                    let path = format!("spr/b{}hatch.mgi", g.skin);
+                    let frames = anim_info(assets, &path).map_or(8, |a| a.0);
+                    let frame = ((now_ms.saturating_sub(start_ms) * 8 / 1000) as u16).min(frames.saturating_sub(1));
+                    if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
+                        fill_circle(fb, CENTER_X, 290, 50, rgb565(120, 190, 85));
+                    }
+                }
+            }
+            Scene::Main | Scene::Feed | Scene::Menu | Scene::Settings => {
+                if let Some(g) = &app.game {
+                    self.main_screen(app, g, fb, assets, now_unix, now_ms);
+                }
+                match app.scene() {
+                    Scene::Feed => self.feed_picker(fb, assets, lang),
+                    Scene::Menu => self.menu(fb, lang),
+                    Scene::Settings => self.settings(app, fb, lang),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn background(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, game: &Game, now_unix: u64) {
+        let night = game.background_is_night(now_unix);
+        self.background_for(fb, assets, game.area.index(), night);
+    }
+
+    fn background_for(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, area: u8, night: bool) {
+        let path = format!("bg/a{}{}.mgi", area, if night { 'n' } else { 'd' });
+        if !self.drawer.draw(fb, assets, &path, 0, 0, 0) {
+            let (r, g, b) = AREA_FALLBACK[usize::from(area.min(5))];
+            let k = if night { 3 } else { 1 };
+            fb.clear(rgb565(r / k, g / k, b / k));
+        }
+    }
+
+    fn icon(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, name: &str, r: Rect) {
+        let path = format!("icons/{name}.mgi");
+        if !self.drawer.draw(fb, assets, &path, 0, r.x, r.y) {
+            fb.fill_rect(r.x + 8, r.y + 8, r.w - 16, r.h - 16, rgb565(200, 200, 90));
+        }
+    }
+
+    fn area_select(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, choice: u8) {
+        self.background_for(fb, assets, choice, false);
+        draw_label(fb, CENTER_X, 58, tr(lang, Key::ChooseArea), 3, WHITE);
+        draw_label(fb, CENTER_X, 330, area_name(lang, choice), 5, WHITE);
+        draw_label(fb, AREA_PREV.center_x(), 205, "<", 7, WHITE);
+        draw_label(fb, AREA_NEXT.center_x(), 205, ">", 7, WHITE);
+        button(fb, AREA_OK, tr(lang, Key::Ok), 3);
+        // dots for the position
+        for i in 0..6 {
+            let c = if i == choice { WHITE } else { rgb565(120, 130, 150) };
+            fill_circle(fb, CENTER_X - 50 + i32::from(i) * 20, 382, 4, c);
+        }
+    }
+
+    fn egg(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, g: &Game, now_ms: u64) {
+        let (path, frame) = match g.egg_taps {
+            0 => {
+                let frames = anim_info(assets, "spr/egg.mgi").map_or(4, |a| a.0).max(1);
+                ("spr/egg.mgi", ((now_ms * 6 / 1000) % u64::from(frames)) as u16)
+            }
+            1 => ("spr/egg1.mgi", 0),
+            _ => ("spr/egg2.mgi", 0),
+        };
+        if !self.drawer.draw(fb, assets, path, frame, CREATURE.x, CREATURE.y) {
+            fill_circle(fb, CENTER_X, 280, 60, rgb565(246, 238, 210));
+        }
+    }
+
+    fn creature(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_ms: u64) {
+        let (pose, start) = app.pose(now_ms);
+        let name = match pose {
+            Pose::Idle => "idle",
+            Pose::Eat => "eat",
+            Pose::Play => "play",
+            Pose::Sleep => "sleep",
+            Pose::Sad => "sad",
+        };
+        let stage = if g.stage == Stage::Baby { 'b' } else { 'a' };
+        let path = format!("spr/{stage}{}{name}.mgi", g.skin);
+        let (frames, fps) = anim_info(assets, &path).unwrap_or((1, 6));
+        let frame = (now_ms.saturating_sub(start) * u64::from(fps) / 1000 % u64::from(frames.max(1))) as u16;
+        if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
+            let c = if g.skin == 0 { rgb565(70, 160, 215) } else { rgb565(120, 190, 85) };
+            fill_circle(fb, CENTER_X, 280, 55, c);
+        }
+    }
+
+    fn main_screen(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {
+        let lang = app.language();
+        self.background(fb, assets, g, now_unix);
+
+        for (i, (x, y)) in POOPS.iter().enumerate().take(usize::from(g.poops)) {
+            let _ = i;
+            if !self.drawer.draw(fb, assets, "spr/poop.mgi", 0, *x, *y) {
+                fill_circle(fb, x + 32, y + 40, 20, rgb565(125, 80, 45));
+            }
+        }
+        self.creature(app, g, fb, assets, now_ms);
+
+        // needs: icon and bar; a low need blinks
+        let values = [g.needs.food, g.needs.joy, g.needs.energy, g.needs.hygiene];
+        let names = ["nfood", "njoy", "nenergy", "nhygiene"];
+        for i in 0..4 {
+            let low = values[i] < 30;
+            if !low || (now_ms / 350) % 2 == 0 {
+                self.icon(fb, assets, names[i], need_icon(i));
+            }
+            let bar = need_bar(i);
+            fb.fill_rect(bar.x, bar.y, bar.w, bar.h, rgb565(30, 34, 50));
+            let fill = bar.w * i32::from(values[i]) / 100;
+            let color = match values[i] {
+                60..=100 => rgb565(90, 200, 100),
+                30..=59 => rgb565(240, 200, 60),
+                _ => rgb565(230, 70, 60),
+            };
+            fb.fill_rect(bar.x, bar.y, fill, bar.h, color);
+            fb.rect_outline(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, 1, rgb565(10, 12, 24));
+        }
+
+        // stage and level
+        let stage = match g.stage {
+            Stage::Egg => "",
+            Stage::Baby => tr(lang, Key::Baby),
+            Stage::Murloc => tr(lang, Key::Murloc),
+        };
+        let line = format!("{stage} {} {}", tr(lang, Key::Level), g.level());
+        draw_label(fb, CENTER_X, 102, &line, 2, WHITE);
+
+        if g.evolution_offered() {
+            let pulse = if (now_ms / 400) % 2 == 0 { 4 } else { 0 };
+            let r = EVOLVE_BUTTON.inflate(pulse);
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(30, 90, 50));
+            self.icon(fb, assets, "evolve", EVOLVE_BUTTON);
+        }
+
+        // effects
+        if let Some(left) = app.heart_active(now_ms) {
+            let rise = ((1500 - left.min(1500)) / 30) as i32;
+            self.icon(fb, assets, "heart", Rect::new(CREATURE.x + 160, CREATURE.y + 40 - rise, ICON, ICON));
+        }
+        if app.bubbles_active(now_ms) {
+            for (dx, dy) in [(40, 120), (150, 90), (95, 40)] {
+                self.icon(fb, assets, "abath", Rect::new(CREATURE.x + dx, CREATURE.y + dy - ((now_ms / 20) % 30) as i32, ICON, ICON));
+            }
+        }
+
+        // the four actions; the light shows when the murloc sleeps
+        let actions = ["afeed", "aplay", "abath", "alight"];
+        for (i, name) in actions.iter().enumerate() {
+            let r = action_icon(i);
+            if i == 3 && g.sleeping {
+                fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 5, rgb565(90, 90, 160));
+            }
+            self.icon(fb, assets, name, r);
+        }
+    }
+
+    fn feed_picker(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language) {
+        fb.dim(2, 5);
+        draw_label(fb, CENTER_X, 130, tr(lang, Key::Feed), 4, WHITE);
+        for (i, name) in ["food0", "food1", "food2", "candy"].iter().enumerate() {
+            let r = food_icon(i);
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 8, rgb565(50, 60, 100));
+            self.icon(fb, assets, name, r);
+        }
+    }
+
+    fn menu(&mut self, fb: &mut Framebuffer, lang: Language) {
+        fb.dim(2, 5);
+        for (i, key) in [Key::MenuSetClock, Key::MenuSettings, Key::MenuClose].iter().enumerate() {
+            button(fb, menu_row(i), tr(lang, *key), 3);
+        }
+    }
+
+    fn settings(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
+        fb.dim(1, 4);
+        let s = &app.settings;
+        let g = app.game.as_ref();
+        let tz = g.map_or(0, |g| g.tz_offset_min);
+        let rows: [String; SETTINGS_ROWS] = [
+            format!("{} {}", tr(lang, Key::SetLanguage), tr(s.language, Key::LanguageName)),
+            format!("{} {}", tr(lang, Key::SetBrightness), s.brightness),
+            format!("{} {}", tr(lang, Key::SetVolume), s.volume),
+            format!("{} {}", tr(lang, Key::SetSound), tr(lang, if s.sound_on { Key::On } else { Key::Off })),
+            format!("{} {}", tr(lang, Key::SetTimeZone), format_offset(tz)),
+            format!("{} {}", tr(lang, Key::SetArea), area_name(lang, g.map_or(0, |g| g.area.index()))),
+            String::from(tr(lang, Key::Back)),
+        ];
+        for (i, text) in rows.iter().enumerate() {
+            let r = settings_row(i);
+            button(fb, r, text, 2);
+            if i < SETTINGS_ROWS - 1 {
+                draw_text_centered(fb, r.x + 15, r.y + r.h / 2 - 9, "<", 2, WHITE);
+                draw_text_centered(fb, r.x + r.w - 15, r.y + r.h / 2 - 9, ">", 2, WHITE);
+            }
+        }
+    }
+}
+
+/// `+5:30` for a time zone offset in minutes.
+pub fn format_offset(minutes: i16) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let m = minutes.unsigned_abs();
+    format!("{sign}{}:{:02}", m / 60, m % 60)
+}
+
+fn button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
+    fb.fill_rect(r.x, r.y, r.w, r.h, BUTTON);
+    fb.rect_outline(r.x, r.y, r.w, r.h, 2, BUTTON_EDGE);
+    draw_text_centered(fb, r.x + r.w / 2, r.y + (r.h - 9 * scale) / 2, text, scale, WHITE);
+}
+
+/// For the tests and the simulator: the local hour on screen.
+pub fn local_hour(app: &App, now_unix: u64) -> u8 {
+    app.game.as_ref().map_or(0, |g| time::local_hour(now_unix, g.tz_offset_min))
+}
