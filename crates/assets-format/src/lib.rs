@@ -11,7 +11,7 @@
 //! and offsets before it reads, so damaged or hostile files give an error and never a panic.
 #![cfg_attr(not(test), no_std)]
 // Newer std helpers (`is_multiple_of`, `as_chunks`) may be missing from the ESP toolchain.
-#![allow(unknown_lints, clippy::manual_is_multiple_of, clippy::chunks_exact_with_const_size)]
+#![allow(unknown_lints, clippy::manual_is_multiple_of, clippy::chunks_exact_with_const_size, clippy::chunks_exact_to_as_chunks)]
 
 #[cfg(feature = "encode")]
 extern crate alloc;

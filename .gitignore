@@ -21,6 +21,9 @@ tools/**/input/
 tools/**/out/
 sdcard/
 
+# Generated placeholder assets (made by crates/gen-assets, not committed)
+assets/build/
+
 # OS / editor
 .DS_Store
 Thumbs.db
