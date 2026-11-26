@@ -23,7 +23,7 @@ sdcard/
 
 # Generated placeholder assets (made by crates/gen-assets, not committed)
 assets/build/
-assets/shots/
+assets/shots*/
 
 # OS / editor
 .DS_Store
