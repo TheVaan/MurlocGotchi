@@ -37,6 +37,17 @@ const PA_STARTUP_US: u64 = 150_000;
 // between notes so they can be told apart.
 pub const TAP: &[Note] = &[note(880, 60)];
 pub const SWIPE: &[Note] = &[note(784, 60), note(0, 20), note(988, 80)];
+/// Steady soft ticks (task 10b): a refill that comes too late is audible as a stutter in it.
+pub const AMBIENT: &[Note] = &[
+    note(659, 100),
+    note(0, 400),
+    note(659, 100),
+    note(0, 400),
+    note(659, 100),
+    note(0, 400),
+    note(659, 100),
+    note(0, 400),
+];
 pub const JINGLE: &[Note] = &[
     note(659, 100),
     note(0, 30),
@@ -64,7 +75,22 @@ pub struct Audio {
     /// Free bytes reported by the last refill, and how often the DMA query failed.
     pub last_free: usize,
     pub errors: u32,
+    /// Longest time between two refills and how many were later than the DMA buffer lasts
+    /// (the circular buffer then replays old data: audible as a stutter while sound plays).
+    last_service_us: u64,
+    max_gap_us: u64,
+    late: u32,
+    /// Largest free space seen at a refill since the last report: the buffer held the least
+    /// audio then (`BUF_BYTES - max_free`). Near zero = the DMA was about to run dry.
+    max_free: usize,
+    /// Where the DMA buffer and its descriptors live (internal RAM is 0x3FC8_0000..0x3FD0_0000,
+    /// PSRAM is 0x3C00_0000..0x3E00_0000).
+    pub buf_addr: usize,
+    pub desc_addr: usize,
 }
+
+/// A refill later than this (µs) lets the 64 ms buffer run dry.
+const LATE_GAP_US: u64 = 48_000;
 
 impl Audio {
     /// Start I2S0 (BCLK, WS, DOUT, MCLK) with DMA channel 1 and prepare the amplifier pin.
@@ -85,6 +111,8 @@ impl Audio {
             .with_data_format(DataFormat::Data16Channel16)
             .with_channels(Channels::STEREO);
         let i2s = I2s::new(i2s0, dma, config).map_err(|_| "i2s config")?.with_mclk(mclk);
+        let buf_addr = tx_buffer.as_ptr() as usize;
+        let desc_addr = tx_descriptors.as_ptr() as usize;
         let tx = i2s.i2s_tx.with_bclk(bclk).with_ws(ws).with_dout(dout).build(tx_descriptors);
 
         // The transfer borrows the I2S channel and the buffer for as long as it runs: leak both
@@ -105,11 +133,33 @@ impl Audio {
             frames: 0,
             last_free: 0,
             errors: 0,
+            last_service_us: 0,
+            max_gap_us: 0,
+            late: 0,
+            max_free: 0,
+            buf_addr,
+            desc_addr,
         })
     }
 
     pub fn pa_on(&self) -> bool {
         self.pa_on
+    }
+
+    /// True while a sound is playing or waiting for the amplifier.
+    pub fn is_busy(&self) -> bool {
+        self.synth.busy() || self.pending.is_some()
+    }
+
+    /// Longest gap between refills (µs), the number of refills that came too late and the least
+    /// audio the buffer held at a refill (ms) since the last call; resets all three.
+    pub fn take_gap_stats(&mut self) -> (u64, u32, u64) {
+        let queue_min_ms = (BUF_BYTES - self.max_free.min(BUF_BYTES)) as u64 / 4 * 1000 / SAMPLE_RATE as u64;
+        let r = (self.max_gap_us, self.late, queue_min_ms);
+        self.max_gap_us = 0;
+        self.late = 0;
+        self.max_free = 0;
+        r
     }
 
     /// Start a sound (replaces the current one). If the amplifier is off it is switched on and
@@ -132,6 +182,14 @@ impl Audio {
     /// Keep the DMA buffer topped up; call at least every ~30 ms. Also switches the amplifier
     /// off when nothing has played for a while.
     pub fn service(&mut self, now_us: u64) {
+        if self.last_service_us != 0 {
+            let gap = now_us.saturating_sub(self.last_service_us);
+            self.max_gap_us = self.max_gap_us.max(gap);
+            if gap > LATE_GAP_US {
+                self.late += 1;
+            }
+        }
+        self.last_service_us = now_us;
         if let Some(notes) = self.pending {
             if now_us >= self.pending_at_us {
                 self.synth.start(notes);
@@ -146,6 +204,7 @@ impl Audio {
             }
         };
         self.last_free = free;
+        self.max_free = self.max_free.max(free);
         if free >= 4 {
             let mut want = free & !3;
             let synth = &mut self.synth;

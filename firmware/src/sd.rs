@@ -1,16 +1,20 @@
-//! Task 10: microSD card over SPI3 with a FAT file system (`embedded-sdmmc`).
+//! microSD card over SPI3 with a FAT file system (`embedded-sdmmc`).
 //!
 //! The socket is wired like an SDMMC slot (CLK 2, CMD 1, DAT0 3, DAT3/CS 41); esp-hal has no
 //! SDMMC host, so the card is used in SPI mode: CLK = SCK, CMD = MOSI, DAT0 = MISO, DAT3 = CS.
 //!
-//! [`selftest`] runs once at boot: it identifies the card, writes, reads back and verifies a
-//! small file, lists the root directory and measures sequential read speed (what sprite
-//! streaming needs) at several SPI clocks.
+//! - [`selftest`] (task 10) identifies the card, writes, reads back and verifies a small file,
+//!   lists the root directory and measures sequential read speed at several SPI clocks.
+//! - [`open_anim`] / [`AnimSource`] (task 10b) keep the card open and serve a test animation
+//!   file frame by frame, the way creature animations will be streamed.
 use alloc::{format, string::String, vec, vec::Vec};
 use core::ops::ControlFlow;
 use embedded_hal::spi::SpiBus;
 use embedded_hal_bus::spi::ExclusiveDevice;
-use embedded_sdmmc::{sdcard::spi::AcquireOpts, Mode, SdCard, TimeSource, Timestamp, VolumeIdx, VolumeManager};
+use embedded_sdmmc::{
+    sdcard::spi::AcquireOpts, Mode, RawDirectory, RawFile, RawVolume, SdCard, TimeSource, Timestamp,
+    VolumeIdx, VolumeManager,
+};
 use esp_hal::{
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
@@ -20,13 +24,14 @@ use esp_hal::{
         Mode as SpiMode,
     },
     time::{Instant, Rate},
+    Blocking,
 };
 
-/// Check a CRC16 on every block (protects the data, costs CPU time).
+/// Check a CRC16 on every block (protects the data, costs about 8 % read speed).
 const SD_USE_CRC: bool = true;
 /// SPI clock for the card initialisation (the specification demands at most 400 kHz).
 const INIT_KHZ: u32 = 400;
-/// Clock for the file system test and the benchmark file.
+/// Clock for normal operation (the card is spec'd for 25 MHz in default speed mode).
 const WORK_MHZ: u32 = 20;
 /// Read benchmark is repeated at these clocks to find the fastest one that still reads correctly.
 const BENCH_MHZ: [u32; 4] = [10, 20, 26, 40];
@@ -36,8 +41,12 @@ const CHUNK: usize = 16 * 1024;
 const TEST_NAME: &str = "MG_TEST.TXT";
 const BENCH_NAME: &str = "MG_BENCH.BIN";
 
+type Device = ExclusiveDevice<Spi<'static, Blocking>, Output<'static>, Delay>;
+type Card = SdCard<Device, Delay>;
+type Manager = VolumeManager<Card, FixedTime>;
+
 /// File time stamps come from a fixed value (the RTC time at boot).
-struct FixedTime(Timestamp);
+pub struct FixedTime(Timestamp);
 
 impl TimeSource for FixedTime {
     fn get_timestamp(&self) -> Timestamp {
@@ -60,7 +69,43 @@ fn pattern(buf: &mut [u8]) {
     }
 }
 
-/// Run the whole test. Returns report lines for the status log; never panics on card problems.
+/// Start the SPI bus, wake the card up and initialise it; leaves the bus at [`WORK_MHZ`].
+fn open_card(
+    out: &mut Vec<String>,
+    spi3: SPI3<'static>,
+    sck: GPIO2<'static>,
+    mosi: GPIO1<'static>,
+    miso: GPIO3<'static>,
+    cs: GPIO41<'static>,
+) -> Result<Card, String> {
+    let mut spi = Spi::new(spi3, spi_config(INIT_KHZ))
+        .map_err(dbg)?
+        .with_sck(sck)
+        .with_mosi(mosi)
+        .with_miso(miso);
+    let cs = Output::new(cs, Level::High, OutputConfig::default());
+    // 74+ clock cycles with chip select high wake the card up for SPI mode.
+    SpiBus::write(&mut spi, &[0xFF; 10]).map_err(dbg)?;
+    SpiBus::flush(&mut spi).map_err(dbg)?;
+
+    let device = ExclusiveDevice::new(spi, cs, Delay::new()).map_err(|_| "chip select")?;
+    let options = AcquireOpts { use_crc: SD_USE_CRC, ..AcquireOpts::default() };
+    let card = SdCard::new_with_options(device, Delay::new(), options);
+
+    let t0 = Instant::now();
+    let bytes = card.num_bytes().map_err(|e| format!("card init: {e:?} (card inserted?)"))?;
+    out.push(format!(
+        "card {:?}, {} MB, init {} ms",
+        card.get_card_type(),
+        bytes / 1_000_000,
+        t0.elapsed().as_millis()
+    ));
+    card.spi(|d| d.bus_mut().apply_config(&spi_config(WORK_MHZ * 1000))).map_err(dbg)?;
+    Ok(card)
+}
+
+/// Run the whole task 10 test. Returns report lines for the status log; never panics on card
+/// problems.
 pub fn selftest(
     spi3: SPI3<'static>,
     sck: GPIO2<'static>,
@@ -85,31 +130,7 @@ fn run(
     cs: GPIO41<'static>,
     time: Timestamp,
 ) -> Result<(), String> {
-    let mut spi = Spi::new(spi3, spi_config(INIT_KHZ))
-        .map_err(dbg)?
-        .with_sck(sck)
-        .with_mosi(mosi)
-        .with_miso(miso);
-    let cs = Output::new(cs, Level::High, OutputConfig::default());
-    // 74+ clock cycles with chip select high wake the card up for SPI mode.
-    SpiBus::write(&mut spi, &[0xFF; 10]).map_err(dbg)?;
-    SpiBus::flush(&mut spi).map_err(dbg)?;
-
-    let device = ExclusiveDevice::new(spi, cs, Delay::new()).map_err(|_| "chip select")?;
-    let options = AcquireOpts { use_crc: SD_USE_CRC, ..AcquireOpts::default() };
-    let card = SdCard::new_with_options(device, Delay::new(), options);
-
-    let t0 = Instant::now();
-    let bytes = card.num_bytes().map_err(|e| format!("card init: {e:?} (card inserted?)"))?;
-    out.push(format!(
-        "card {:?}, {} MB, init {} ms",
-        card.get_card_type(),
-        bytes / 1_000_000,
-        t0.elapsed().as_millis()
-    ));
-
-    card.spi(|d| d.bus_mut().apply_config(&spi_config(WORK_MHZ * 1000))).map_err(dbg)?;
-
+    let card = open_card(out, spi3, sck, mosi, miso, cs)?;
     let manager = VolumeManager::new(card, FixedTime(time));
     // Re-clock the SPI bus through the volume manager, which owns the card from here on.
     let set_clock = |khz: u32| manager.device(|c| c.spi(|d| d.bus_mut().apply_config(&spi_config(khz))));
@@ -192,4 +213,155 @@ fn run(
     root.delete_entry_in_dir(BENCH_NAME).map_err(dbg)?;
     out.push(format!("{BENCH_NAME} deleted, {TEST_NAME} kept"));
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task 10b: test animation served from the card
+
+/// Name of the test animation file.
+pub const ANIM_NAME: &str = "MG_ANIM.BIN";
+/// Frames in the test animation file and bytes per frame (31 KB = 62 sectors, the size the
+/// render test gave for one RLE-compressed 240x240 frame).
+pub const ANIM_FRAMES: u32 = 24;
+pub const FRAME_BYTES: usize = 31 * 1024;
+pub const ANIM_BYTES: usize = ANIM_FRAMES as usize * FRAME_BYTES;
+
+/// Expected content of byte `i` of frame `frame` (a cheap deterministic pattern).
+pub fn expected_byte(frame: u32, i: usize) -> u8 {
+    (i as u32).wrapping_mul(31).wrapping_add(frame.wrapping_mul(17)).wrapping_add(7) as u8
+}
+
+/// True if `data` is exactly the pattern of frame `frame`.
+pub fn frame_ok(frame: u32, data: &[u8]) -> bool {
+    data.iter().enumerate().all(|(i, &b)| b == expected_byte(frame, i))
+}
+
+/// The card kept open, with the test animation file open for reading.
+pub struct AnimSource {
+    manager: Manager,
+    volume: RawVolume,
+    root: RawDirectory,
+    file: Option<RawFile>,
+}
+
+/// Open the card and the test animation (creating the file on the card if it is missing).
+/// On failure the report lines say why.
+pub fn open_anim(
+    spi3: SPI3<'static>,
+    sck: GPIO2<'static>,
+    mosi: GPIO1<'static>,
+    miso: GPIO3<'static>,
+    cs: GPIO41<'static>,
+    time: Timestamp,
+) -> Result<(AnimSource, Vec<String>), Vec<String>> {
+    let mut out = Vec::new();
+    match open_anim_inner(&mut out, spi3, sck, mosi, miso, cs, time) {
+        Ok(src) => Ok((src, out)),
+        Err(e) => {
+            out.push(format!("FAILED: {e}"));
+            Err(out)
+        }
+    }
+}
+
+fn open_anim_inner(
+    out: &mut Vec<String>,
+    spi3: SPI3<'static>,
+    sck: GPIO2<'static>,
+    mosi: GPIO1<'static>,
+    miso: GPIO3<'static>,
+    cs: GPIO41<'static>,
+    time: Timestamp,
+) -> Result<AnimSource, String> {
+    let card = open_card(out, spi3, sck, mosi, miso, cs)?;
+    let manager = VolumeManager::new(card, FixedTime(time));
+    let volume = manager.open_raw_volume(VolumeIdx(0)).map_err(dbg)?;
+    let root = manager.open_root_dir(volume).map_err(dbg)?;
+    let mut src = AnimSource { manager, volume, root, file: None };
+    src.ensure_file(out)?;
+    src.file = Some(src.manager.open_file_in_dir(src.root, ANIM_NAME, Mode::ReadOnly).map_err(dbg)?);
+    Ok(src)
+}
+
+impl AnimSource {
+    /// Create the animation file if it is missing or has the wrong size.
+    fn ensure_file(&mut self, out: &mut Vec<String>) -> Result<(), String> {
+        if let Ok(entry) = self.manager.find_directory_entry(self.root, ANIM_NAME) {
+            if entry.size as usize == ANIM_BYTES {
+                out.push(format!("{ANIM_NAME}: {} frames x {} B present", ANIM_FRAMES, FRAME_BYTES));
+                return Ok(());
+            }
+        }
+        let t = Instant::now();
+        let file = self
+            .manager
+            .open_file_in_dir(self.root, ANIM_NAME, Mode::ReadWriteCreateOrTruncate)
+            .map_err(dbg)?;
+        let mut buf = vec![0u8; FRAME_BYTES];
+        for f in 0..ANIM_FRAMES {
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = expected_byte(f, i);
+            }
+            self.manager.write(file, &buf).map_err(dbg)?;
+        }
+        self.manager.close_file(file).map_err(dbg)?;
+        out.push(format!(
+            "{ANIM_NAME}: created, {} KB in {} ms",
+            ANIM_BYTES / 1000,
+            t.elapsed().as_millis()
+        ));
+        Ok(())
+    }
+
+    /// Read frame `idx` into `buf` (exactly [`FRAME_BYTES`] long) in pieces of `chunk` bytes and
+    /// call `between` after each piece, so the caller can keep other work (audio) going during
+    /// the long read.
+    pub fn read_frame(
+        &self,
+        idx: u32,
+        buf: &mut [u8],
+        chunk: usize,
+        between: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        let file = self.file.ok_or("no file")?;
+        self.manager.file_seek_from_start(file, idx * FRAME_BYTES as u32).map_err(dbg)?;
+        let mut done = 0;
+        while done < buf.len() {
+            let end = (done + chunk).min(buf.len());
+            let n = self.manager.read(file, &mut buf[done..end]).map_err(dbg)?;
+            if n == 0 {
+                return Err("unexpected end of file".into());
+            }
+            done += n;
+            between();
+        }
+        Ok(())
+    }
+
+    /// Read the whole animation into `dst` (preloading it into RAM).
+    pub fn read_all(&self, dst: &mut [u8], chunk: usize, between: &mut dyn FnMut()) -> Result<(), String> {
+        let file = self.file.ok_or("no file")?;
+        self.manager.file_seek_from_start(file, 0).map_err(dbg)?;
+        let mut done = 0;
+        while done < dst.len() {
+            let end = (done + chunk).min(dst.len());
+            let n = self.manager.read(file, &mut dst[done..end]).map_err(dbg)?;
+            if n == 0 {
+                return Err("unexpected end of file".into());
+            }
+            done += n;
+            between();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for AnimSource {
+    fn drop(&mut self) {
+        if let Some(f) = self.file.take() {
+            let _ = self.manager.close_file(f);
+        }
+        let _ = self.manager.close_dir(self.root);
+        let _ = self.manager.close_volume(self.volume);
+    }
 }
