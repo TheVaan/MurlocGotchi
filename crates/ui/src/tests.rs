@@ -1,0 +1,584 @@
+use super::*;
+use crate::app::{HATCH_MS, SETTINGS_ROWS};
+use crate::fb::{rgb565, H, W};
+use crate::i18n::{area_name, tr, Key};
+use crate::layout::*;
+use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Stage, XorShift32};
+use murlocgotchi_gen_assets::generate_all;
+use murlocgotchi_hw_drivers::cst9217::Point;
+use murlocgotchi_hw_drivers::gesture::Gesture;
+use std::sync::OnceLock;
+
+/// 2027-01-15 12:00 UTC, a day with room on both sides.
+const T0: u64 = 1_800_000_000;
+
+fn assets() -> &'static MemAssets {
+    static A: OnceLock<MemAssets> = OnceLock::new();
+    A.get_or_init(|| {
+        let mut m = MemAssets::new();
+        for a in generate_all() {
+            m.insert(&a.path, a.bytes);
+        }
+        m
+    })
+}
+
+fn tap_at(x: i32, y: i32) -> Gesture {
+    Gesture::Tap(Point { x: x as u16, y: y as u16 })
+}
+
+fn tap_rect(r: Rect) -> Gesture {
+    tap_at(r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// An app with a game that has been played in the first minutes, so the scene is `Main`.
+struct Rig {
+    app: App,
+    rng: XorShift32,
+    now_unix: u64,
+    now_ms: u64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Rig { app: App::new(Settings::default()), rng: XorShift32::new(5), now_unix: T0, now_ms: 0 }
+    }
+
+    fn tap(&mut self, r: Rect) -> Vec<Event> {
+        self.gesture(tap_rect(r))
+    }
+
+    fn gesture(&mut self, g: Gesture) -> Vec<Event> {
+        self.app.handle(g, self.now_unix, self.now_ms, &mut self.rng)
+    }
+
+    /// Let `secs` of the clock and of the millisecond counter pass in one step.
+    fn pass(&mut self, secs: u64) -> Vec<Event> {
+        self.now_unix += secs;
+        self.now_ms += secs * 1000;
+        self.app.update(self.now_unix, self.now_ms, &mut self.rng)
+    }
+
+    fn game(&self) -> &Game {
+        self.app.game.as_ref().unwrap()
+    }
+
+    fn game_mut(&mut self) -> &mut Game {
+        self.app.game.as_mut().unwrap()
+    }
+
+    /// Choose the area `choice` and hatch the egg by tapping, then wait for the animation.
+    fn start_hatched(choice: u8) -> Rig {
+        let mut r = Rig::new();
+        for _ in 0..choice {
+            r.gesture(Gesture::SwipeLeft);
+        }
+        r.tap(AREA_OK);
+        for _ in 0..3 {
+            r.tap(SCREEN);
+        }
+        r.pass(2);
+        assert_eq!(r.app.scene(), Scene::Main);
+        r
+    }
+
+    fn render(&self, swap: bool) -> Framebuffer {
+        let mut fb = Framebuffer::new(swap);
+        Renderer::new().render(&self.app, &mut fb, assets(), self.now_unix, self.now_ms);
+        fb
+    }
+}
+
+fn has_sound(ev: &[Event], name: &str) -> bool {
+    ev.iter().any(|e| matches!(e, Event::Sound(s) if *s == name))
+}
+
+// ---- the first start ----
+
+#[test]
+fn the_first_start_asks_for_the_area_and_swipes_move_through_the_six() {
+    let mut r = Rig::new();
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+    assert!(r.app.game.is_none());
+    r.gesture(Gesture::SwipeLeft);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 1 });
+    r.gesture(Gesture::SwipeRight);
+    r.gesture(Gesture::SwipeRight);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 5 }, "wraps around");
+    r.tap(AREA_NEXT);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+    r.tap(AREA_PREV);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 5 });
+}
+
+#[test]
+fn confirming_the_area_starts_the_game_with_an_egg_in_that_area() {
+    let mut r = Rig::new();
+    r.gesture(Gesture::SwipeLeft);
+    r.gesture(Gesture::SwipeLeft);
+    r.gesture(Gesture::SwipeLeft);
+    r.tap_at(10, 10); // outside the button: nothing happens
+    assert!(r.app.game.is_none());
+    let ev = r.tap(AREA_OK);
+    assert_eq!(r.app.scene(), Scene::Egg);
+    assert_eq!(r.game().area, Area::Durotar);
+    assert_eq!(r.game().last_unix, T0);
+    assert!(ev.contains(&Event::Save));
+}
+
+impl Rig {
+    fn tap_at(&mut self, x: i32, y: i32) -> Vec<Event> {
+        self.gesture(tap_at(x, y))
+    }
+}
+
+#[test]
+fn three_taps_hatch_the_egg_and_the_animation_ends_in_the_main_screen() {
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    assert!(has_sound(&r.tap(SCREEN), "tap"));
+    assert!(has_sound(&r.tap(SCREEN), "tap"));
+    assert_eq!(r.game().egg_taps, 2);
+    let ev = r.tap(SCREEN);
+    assert!(has_sound(&ev, "hatch") && ev.contains(&Event::Save));
+    assert!(matches!(r.app.scene(), Scene::Hatch { .. }));
+    assert_eq!(r.game().stage, Stage::Baby);
+    // Touches are ignored while it hatches.
+    r.tap(SCREEN);
+    assert!(matches!(r.app.scene(), Scene::Hatch { .. }));
+    r.now_ms += HATCH_MS + 1;
+    r.app.update(r.now_unix, r.now_ms, &mut r.rng);
+    assert_eq!(r.app.scene(), Scene::Main);
+}
+
+#[test]
+fn an_egg_left_alone_hatches_by_itself_after_three_minutes() {
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    r.pass(120);
+    assert_eq!(r.app.scene(), Scene::Egg);
+    let ev = r.pass(60);
+    assert!(matches!(r.app.scene(), Scene::Hatch { .. }));
+    assert!(has_sound(&ev, "hatch"));
+}
+
+// ---- the main screen ----
+
+#[test]
+fn a_day_without_care_leaves_a_hungry_dirty_sad_murloc() {
+    let mut r = Rig::start_hatched(0);
+    for _ in 0..24 * 12 {
+        r.pass(300);
+    }
+    let g = r.game();
+    assert!(g.needs.lowest() < 30, "{:?}", g.needs);
+    assert!(g.poops > 0);
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sad);
+}
+
+#[test]
+fn feeding_through_the_picker_raises_food_and_shows_the_eating_animation() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.food = 30;
+    r.game_mut().favorite_food = 1;
+    r.tap(action_icon(0));
+    assert_eq!(r.app.scene(), Scene::Feed);
+    let ev = r.tap(food_icon(0)); // not the favourite
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().needs.food, 55);
+    assert!(has_sound(&ev, "feed"));
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Eat);
+    assert_eq!(r.app.pose(r.now_ms + 5000).0, Pose::Idle);
+
+    r.game_mut().needs.food = 30;
+    r.tap(action_icon(0));
+    let ev = r.tap(food_icon(1)); // the favourite
+    assert_eq!(r.game().needs.food, 65);
+    assert!(has_sound(&ev, "favorite"));
+    assert!(r.app.heart_active(r.now_ms).is_some());
+
+    r.game_mut().needs.food = 30;
+    r.tap(action_icon(0));
+    let ev = r.tap(food_icon(3)); // the treat
+    assert!(has_sound(&ev, "candy"));
+    assert_eq!(r.game().weight, 12);
+}
+
+#[test]
+fn a_full_murloc_refuses_food_and_the_picker_closes() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.food = 100;
+    r.tap(action_icon(0));
+    let ev = r.tap(food_icon(0));
+    assert!(has_sound(&ev, "error"));
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().needs.food, 100);
+}
+
+#[test]
+fn tapping_beside_the_foods_or_swiping_closes_the_picker_without_feeding() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.food = 30;
+    r.tap(action_icon(0));
+    r.tap_at(30, 300);
+    assert_eq!(r.app.scene(), Scene::Main);
+    r.tap(action_icon(0));
+    r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().needs.food, 30);
+}
+
+#[test]
+fn the_bath_clears_the_poops_and_shows_bubbles() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().poops = 3;
+    r.game_mut().needs.hygiene = 20;
+    let ev = r.tap(action_icon(2));
+    assert!(has_sound(&ev, "clean"));
+    assert_eq!((r.game().poops, r.game().needs.hygiene), (0, 100));
+    assert!(r.app.bubbles_active(r.now_ms));
+}
+
+#[test]
+fn playing_costs_energy_and_shows_the_play_animation() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
+    let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "play"));
+    assert_eq!(r.game().needs.joy, 65);
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
+}
+
+#[test]
+fn the_light_puts_the_murloc_to_bed_and_wakes_it_and_a_sleeper_refuses_play() {
+    let mut r = Rig::start_hatched(0);
+    let ev = r.tap(action_icon(3));
+    assert!(r.game().sleeping && has_sound(&ev, "sleep"));
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sleep);
+    let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "error"));
+    let ev = r.tap(action_icon(3));
+    assert!(!r.game().sleeping && has_sound(&ev, "wake"));
+}
+
+#[test]
+fn stroking_the_creature_gives_joy_and_a_heart_but_not_while_it_sleeps() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.joy = 50;
+    let ev = r.tap(CREATURE_BODY);
+    assert!(has_sound(&ev, "caress"));
+    assert_eq!(r.game().needs.joy, 55);
+    assert!(r.app.heart_active(r.now_ms).is_some());
+    r.game_mut().sleeping = true;
+    let ev = r.tap(CREATURE_BODY);
+    assert!(has_sound(&ev, "error"));
+    assert_eq!(r.game().needs.joy, 55);
+}
+
+#[test]
+fn the_evolve_button_works_only_when_it_is_offered() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(EVOLVE_BUTTON); // not offered: this is no button
+    assert_eq!(r.game().stage, Stage::Baby);
+    r.game_mut().age_min = 16 * 60;
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    assert!(r.game().evolution_offered());
+    let ev = r.tap(EVOLVE_BUTTON);
+    assert_eq!(r.game().stage, Stage::Murloc);
+    assert!(has_sound(&ev, "evolve") && ev.contains(&Event::Save));
+}
+
+// ---- menu and settings ----
+
+#[test]
+fn the_title_and_a_swipe_up_open_the_menu_and_its_rows_work() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(TITLE);
+    assert_eq!(r.app.scene(), Scene::Menu);
+    r.tap(menu_row(2)); // close
+    assert_eq!(r.app.scene(), Scene::Main);
+
+    r.gesture(Gesture::SwipeUp);
+    assert_eq!(r.app.scene(), Scene::Menu);
+    let ev = r.tap(menu_row(0));
+    assert!(ev.contains(&Event::SetClockRequested));
+    assert_eq!(r.app.scene(), Scene::Main);
+
+    r.tap(TITLE);
+    r.tap(menu_row(1));
+    assert_eq!(r.app.scene(), Scene::Settings);
+    r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+
+    r.tap(TITLE);
+    r.tap_at(20, 300); // outside the rows closes the menu
+    assert_eq!(r.app.scene(), Scene::Main);
+}
+
+fn open_settings(r: &mut Rig) {
+    r.tap(TITLE);
+    r.tap(menu_row(1));
+    assert_eq!(r.app.scene(), Scene::Settings);
+}
+
+#[test]
+fn settings_change_the_language_and_the_texts_follow() {
+    let mut r = Rig::start_hatched(0);
+    open_settings(&mut r);
+    assert_eq!(r.app.language(), Language::De);
+    let ev = r.tap(settings_row(0));
+    assert_eq!(r.app.language(), Language::En);
+    assert!(ev.contains(&Event::Save));
+    assert_eq!(tr(r.app.language(), Key::Back), "Back");
+    r.tap(row_left(settings_row(0)));
+    assert_eq!(r.app.language(), Language::De);
+}
+
+#[test]
+fn brightness_and_volume_step_stay_in_range_and_report_the_new_value() {
+    let mut r = Rig::start_hatched(0);
+    open_settings(&mut r);
+    let ev = r.tap(row_right(settings_row(1)));
+    assert!(ev.contains(&Event::BrightnessChanged(0xE0)));
+    for _ in 0..40 {
+        r.tap(row_right(settings_row(1)));
+    }
+    assert_eq!(r.app.settings.brightness, 255);
+    for _ in 0..40 {
+        r.tap(row_left(settings_row(1)));
+    }
+    assert_eq!(r.app.settings.brightness, 16, "never fully dark");
+
+    let ev = r.tap(row_left(settings_row(2)));
+    assert!(ev.contains(&Event::VolumeChanged(60)));
+    for _ in 0..20 {
+        r.tap(row_left(settings_row(2)));
+    }
+    assert_eq!(r.app.settings.volume, 0);
+    for _ in 0..20 {
+        r.tap(row_right(settings_row(2)));
+    }
+    assert_eq!(r.app.settings.volume, 100);
+}
+
+#[test]
+fn sound_time_zone_and_area_can_be_changed() {
+    let mut r = Rig::start_hatched(0);
+    open_settings(&mut r);
+    r.tap(settings_row(3));
+    assert!(!r.app.settings.sound_on);
+    r.tap(settings_row(3));
+    assert!(r.app.settings.sound_on);
+
+    r.tap(row_right(settings_row(4)));
+    r.tap(row_right(settings_row(4)));
+    assert_eq!(r.game().tz_offset_min, 120);
+    for _ in 0..30 {
+        r.tap(row_right(settings_row(4)));
+    }
+    assert_eq!(r.game().tz_offset_min, 840, "stops at +14 h");
+    for _ in 0..40 {
+        r.tap(row_left(settings_row(4)));
+    }
+    assert_eq!(r.game().tz_offset_min, -720, "stops at -12 h");
+
+    r.tap(row_right(settings_row(5)));
+    assert_eq!(r.game().area, Area::DunMorogh);
+    r.tap(row_left(settings_row(5)));
+    r.tap(row_left(settings_row(5)));
+    assert_eq!(r.game().area, Area::Tirisfal, "wraps around");
+}
+
+#[test]
+fn the_back_row_returns_to_the_game() {
+    let mut r = Rig::start_hatched(0);
+    open_settings(&mut r);
+    let ev = r.tap(settings_row(SETTINGS_ROWS - 1));
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(ev.is_empty());
+}
+
+// ---- drawing ----
+
+fn first_pixel_differs(a: &Framebuffer, b: &Framebuffer) -> bool {
+    a.to_rgb() != b.to_rgb()
+}
+
+#[test]
+fn every_screen_draws_something_with_the_real_assets_and_with_none() {
+    let none = MemAssets::new();
+    let mut rig = Rig::new();
+    let mut scenes: Vec<(&str, Framebuffer, Framebuffer)> = Vec::new();
+    let mut shoot = |name: &'static str, rig: &Rig| {
+        let with = rig.render(false);
+        let mut without = Framebuffer::new(false);
+        Renderer::new().render(&rig.app, &mut without, &none, rig.now_unix, rig.now_ms);
+        scenes.push((name, with, without));
+    };
+    shoot("area", &rig);
+    rig.tap(AREA_OK);
+    shoot("egg", &rig);
+    for _ in 0..3 {
+        rig.tap(SCREEN);
+    }
+    shoot("hatch", &rig);
+    rig.pass(2);
+    rig.game_mut().poops = 2;
+    shoot("main", &rig);
+    rig.tap(action_icon(0));
+    shoot("feed", &rig);
+    rig.tap(SCREEN);
+    rig.tap(TITLE);
+    shoot("menu", &rig);
+    rig.tap(menu_row(1));
+    shoot("settings", &rig);
+    for (name, with, without) in &scenes {
+        for (what, fb) in [("with assets", with), ("without assets", without)] {
+            let lit = fb.pixels().iter().filter(|&&p| p != 0).count();
+            assert!(lit > W * H / 3, "{name} {what}: only {lit} pixels drawn");
+        }
+        assert!(first_pixel_differs(with, without), "{name}: the assets change nothing");
+    }
+    // every screen looks different from the others
+    for i in 0..scenes.len() {
+        for j in i + 1..scenes.len() {
+            assert!(first_pixel_differs(&scenes[i].1, &scenes[j].1), "{} and {}", scenes[i].0, scenes[j].0);
+        }
+    }
+}
+
+#[test]
+fn the_picture_is_the_same_in_both_byte_orders() {
+    let rig = Rig::start_hatched(2);
+    assert_eq!(rig.render(false).to_rgb(), rig.render(true).to_rgb());
+}
+
+#[test]
+fn need_bars_show_the_value_in_green_yellow_or_red() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 45, energy: 10, hygiene: 100 };
+    let fb = r.render(false);
+    let color = |i: usize| {
+        let b = need_bar(i);
+        fb.get(b.x + 2, b.y + 3)
+    };
+    assert_eq!(color(0), rgb565(90, 200, 100));
+    assert_eq!(color(1), rgb565(240, 200, 60));
+    assert_eq!(color(2), rgb565(230, 70, 60));
+    // the end of a half-full bar is empty
+    let b = need_bar(1);
+    assert_eq!(fb.get(b.x + b.w - 3, b.y + 3), rgb565(30, 34, 50));
+}
+
+#[test]
+fn a_low_need_blinks_its_icon() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.food = 10;
+    r.now_ms = 0;
+    let on = r.render(false);
+    r.now_ms = 350;
+    let off = r.render(false);
+    let icon = need_icon(0);
+    let region = |fb: &Framebuffer| (0..ICON).map(|dx| fb.get(icon.x + dx, icon.y + 24)).collect::<Vec<_>>();
+    assert_ne!(region(&on), region(&off));
+}
+
+#[test]
+fn night_and_sleep_darken_the_background() {
+    let day = Rig::start_hatched(0);
+    let mut night = Rig::start_hatched(0);
+    night.game_mut().sleeping = true;
+    let pixel = |r: &Rig| r.render(false).get(20, 120);
+    assert_ne!(pixel(&day), pixel(&night));
+}
+
+#[test]
+fn the_language_changes_the_picture() {
+    let mut r = Rig::start_hatched(0);
+    let de = r.render(false);
+    r.app.settings.language = Language::En;
+    let en = r.render(false);
+    assert!(first_pixel_differs(&de, &en));
+}
+
+#[test]
+fn area_names_exist_in_both_languages_and_contain_no_game_names() {
+    for lang in [Language::De, Language::En] {
+        for i in 0..6 {
+            let n = area_name(lang, i);
+            assert!(!n.is_empty());
+            let l = n.to_lowercase();
+            assert!(!l.contains("elwynn") && !l.contains("durotar") && !l.contains("teldrassil") && !l.contains("tirisfal") && !l.contains("mulgore") && !l.contains("morogh"));
+        }
+    }
+}
+
+#[test]
+fn the_time_zone_is_written_as_hours_and_minutes() {
+    assert_eq!(render::format_offset(0), "+0:00");
+    assert_eq!(render::format_offset(330), "+5:30");
+    assert_eq!(render::format_offset(-720), "-12:00");
+    assert_eq!(render::format_offset(-15), "-0:15");
+}
+
+// ---- a whole playthrough ----
+
+/// Plays the game through the touch screen for a day, caring the way a player would, and checks
+/// that it stays healthy and evolves.
+#[test]
+fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves_it() {
+    let mut r = Rig::new();
+    r.gesture(Gesture::SwipeLeft);
+    r.gesture(Gesture::SwipeLeft);
+    r.tap(AREA_OK);
+    for _ in 0..3 {
+        r.tap(SCREEN);
+    }
+    r.pass(2);
+    assert_eq!(r.app.scene(), Scene::Main);
+
+    let mut evolved_at = None;
+    for step in 0..20 * 12 {
+        let before = (r.game().needs, r.game().sleeping, r.game().poops, r.game().weight);
+        r.pass(300); // five minutes
+        assert_eq!(r.game().care_mistakes, 0, "step {step}: before {before:?}, after {:?}", r.game().needs);
+        if r.app.scene() != Scene::Main {
+            continue;
+        }
+        // A player looks after the murloc first, then puts it to bed when it is tired, and looks
+        // after it again right after waking it.
+        if r.game().sleeping {
+            if r.game().needs.energy < 95 {
+                continue;
+            }
+            r.tap(action_icon(3)); // wake up
+        }
+        if r.game().poops > 0 || r.game().needs.hygiene < 60 {
+            r.tap(action_icon(2));
+        }
+        for k in 0..3 {
+            if r.game().needs.food <= 70 {
+                r.tap(action_icon(0));
+                r.tap(food_icon((step + k) % 3));
+            }
+        }
+        if r.game().needs.energy < 35 {
+            r.tap(action_icon(3)); // to bed
+            continue;
+        }
+        if r.game().needs.joy < 70 {
+            r.tap(action_icon(1));
+        }
+        if r.game().evolution_offered() {
+            r.tap(EVOLVE_BUTTON);
+            evolved_at = Some(step);
+        }
+    }
+    let g = r.game();
+    assert_eq!(g.care_mistakes, 0, "needs: {:?}", g.needs);
+    assert_eq!(g.stage, Stage::Murloc, "level {}", g.level());
+    assert!(evolved_at.is_some());
+    assert!(g.streak >= 1 && g.bond > 0);
+    // and the screen still draws
+    assert!(r.render(false).pixels().iter().any(|&p| p != 0));
+}

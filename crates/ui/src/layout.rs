@@ -1,0 +1,167 @@
+//! Where everything sits on the round 466 x 466 panel. Everything must stay inside the circle
+//! (radius 233): the rows near the top and bottom are narrow, so they carry little.
+use crate::fb::{H, W};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Rect { x, y, w, h }
+    }
+
+    pub fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+
+    /// Grown by `d` pixels on every side (for touch targets that are bigger than the picture).
+    pub fn inflate(&self, d: i32) -> Rect {
+        Rect::new(self.x - d, self.y - d, self.w + 2 * d, self.h + 2 * d)
+    }
+
+    pub fn center_x(&self) -> i32 {
+        self.x + self.w / 2
+    }
+}
+
+pub const CENTER_X: i32 = W as i32 / 2;
+pub const ICON: i32 = 48;
+
+/// The four need icons at the top: food, joy, energy, hygiene.
+pub fn need_icon(i: usize) -> Rect {
+    Rect::new(122 + i as i32 * 58, 34, ICON, ICON)
+}
+
+/// The bar under a need icon.
+pub fn need_bar(i: usize) -> Rect {
+    let r = need_icon(i);
+    Rect::new(r.x, r.y + ICON + 4, ICON, 8)
+}
+
+/// Stage and level line; touching it opens the menu.
+pub const TITLE: Rect = Rect::new(130, 96, 206, 30);
+
+/// The creature's frame (240 x 240); the frame is placed so its feet sit near y = 348.
+pub const CREATURE: Rect = Rect::new(113, 128, 240, 240);
+
+/// Touch target for stroking: the body, not the whole frame.
+pub const CREATURE_BODY: Rect = Rect::new(150, 170, 166, 170);
+
+/// Poops lie on the ground, up to three.
+pub const POOPS: [(i32, i32); 3] = [(58, 300), (344, 304), (204, 326)];
+pub const POOP_SIZE: i32 = 64;
+
+pub const EVOLVE_BUTTON: Rect = Rect::new(372, 186, ICON, ICON);
+
+/// The four actions at the bottom: feed, play, bath, light.
+pub fn action_icon(i: usize) -> Rect {
+    Rect::new(116 + i as i32 * 62, 386, ICON, ICON)
+}
+
+/// The food picker: three foods and the treat.
+pub fn food_icon(i: usize) -> Rect {
+    Rect::new(107 + i as i32 * 68, 200, ICON, ICON)
+}
+
+/// Rows of the menu.
+pub fn menu_row(i: usize) -> Rect {
+    Rect::new(108, 140 + i as i32 * 66, 250, 54)
+}
+
+/// Rows of the settings.
+pub fn settings_row(i: usize) -> Rect {
+    Rect::new(108, 58 + i as i32 * 50, 250, 46)
+}
+
+/// The left and right ends of a settings row (decrease and increase).
+pub fn row_left(r: Rect) -> Rect {
+    Rect::new(r.x, r.y, 62, r.h)
+}
+
+pub fn row_right(r: Rect) -> Rect {
+    Rect::new(r.x + r.w - 62, r.y, 62, r.h)
+}
+
+/// Area selection.
+pub const AREA_OK: Rect = Rect::new(173, 394, 120, 44);
+pub const AREA_PREV: Rect = Rect::new(8, 170, 80, 120);
+pub const AREA_NEXT: Rect = Rect::new(378, 170, 80, 120);
+
+/// The whole panel.
+pub const SCREEN: Rect = Rect::new(0, 0, W as i32, H as i32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the point lies inside the circular panel.
+    fn on_panel(x: i32, y: i32) -> bool {
+        let (dx, dy) = (x - 233, y - 233);
+        dx * dx + dy * dy <= 233 * 233
+    }
+
+    fn corners(r: Rect) -> [(i32, i32); 4] {
+        [(r.x, r.y), (r.x + r.w - 1, r.y), (r.x, r.y + r.h - 1), (r.x + r.w - 1, r.y + r.h - 1)]
+    }
+
+    #[test]
+    fn everything_stays_inside_the_round_panel() {
+        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK];
+        for i in 0..4 {
+            rects.extend([need_icon(i), need_bar(i), action_icon(i), food_icon(i)]);
+        }
+        for i in 0..3 {
+            rects.push(menu_row(i));
+        }
+        for i in 0..7 {
+            rects.push(settings_row(i));
+        }
+        for r in rects {
+            for (x, y) in corners(r) {
+                assert!(on_panel(x, y), "{r:?} sticks out at ({x}, {y})");
+            }
+        }
+        for (x, y) in POOPS {
+            for (cx, cy) in [(x, y + POOP_SIZE), (x + POOP_SIZE, y + POOP_SIZE)] {
+                assert!(on_panel(cx, cy), "poop at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn touch_targets_of_one_kind_do_not_overlap() {
+        for i in 0..4 {
+            for j in i + 1..4 {
+                // (the need icons are only shown, not touched)
+                for set in [action_icon, food_icon] {
+                    let (a, b) = (set(i).inflate(6), set(j).inflate(6));
+                    assert!(!a.contains(b.x, b.y) && !b.contains(a.x, a.y), "{i} and {j}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rows_do_not_overlap_and_have_end_zones() {
+        for i in 0..6 {
+            assert!(settings_row(i).y + settings_row(i).h <= settings_row(i + 1).y);
+        }
+        let r = settings_row(2);
+        assert!(row_left(r).contains(r.x + 5, r.y + 5));
+        assert!(row_right(r).contains(r.x + r.w - 5, r.y + 5));
+        assert!(!row_left(r).contains(r.center_x(), r.y + 5));
+    }
+
+    #[test]
+    fn rect_contains_and_inflate() {
+        let r = Rect::new(10, 10, 20, 20);
+        assert!(r.contains(10, 10) && r.contains(29, 29));
+        assert!(!r.contains(30, 10) && !r.contains(9, 10));
+        assert!(r.inflate(5).contains(5, 5));
+    }
+}
