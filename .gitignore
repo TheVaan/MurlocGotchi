@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/target/
+Cargo.lock.bak
+
+# Node
+node_modules/
+dist/
+
+# Game assets must never be committed (Blizzard copyright)
+*.gltf
+*.glb
+*.blp
+*.m2
+*.skin
+*.anim
+input/
+exports/
+out/
+tools/**/input/
+tools/**/out/
+sdcard/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
