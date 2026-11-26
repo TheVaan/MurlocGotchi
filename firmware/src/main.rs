@@ -38,6 +38,11 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
 
+/// Frame period: 33.3 ms = 30 fps = exactly two refresh periods of a 60 Hz panel.
+const FRAME_US: u64 = 33_333;
+/// Status log interval; every log line stalls the render loop for a few ms.
+const LOG_EVERY_MS: u64 = 10_000;
+
 /// Fixed-size line buffer so a status line goes out in a single write.
 ///
 /// Over USB/IP the USB-Serial-JTAG FIFO is drained slowly and fragmented
@@ -181,12 +186,20 @@ fn main() -> ! {
     draw_test_image(&mut disp);
     let first_flush = disp.flush();
 
-    let (mut frames, mut flush_us) = (0u32, 0u64);
+    let now_us = || Instant::now().duration_since_epoch().as_micros();
+    let (mut frames, mut flush_us, mut busy_us) = (0u32, 0u64, 0u64);
+    let (mut max_period_us, mut last_start_us, mut overruns) = (0u64, 0u64, 0u32);
     let mut window_start = Instant::now();
     let mut marker_x = 0i32;
-    let mut seconds = 0u32;
+    let mut next_deadline_us = now_us() + FRAME_US;
 
     loop {
+        let frame_start_us = now_us();
+        if last_start_us != 0 {
+            max_period_us = max_period_us.max(frame_start_us - last_start_us);
+        }
+        last_start_us = frame_start_us;
+
         // Animated marker below the ramp: every frame differs.
         disp.fill_rect(0, 330, WIDTH as i32, 40, rgb565(0, 0, 0));
         disp.fill_rect(marker_x, 330, 40, 40, rgb565(255, 128, 0));
@@ -209,57 +222,82 @@ fn main() -> ! {
             _ => {}
         }
 
+        // Work of this frame (draw + flush + button poll), before pacing.
+        busy_us += now_us() - frame_start_us;
+
+        // Fixed frame rate: wait for the deadline; if the frame overran (e.g. a log line
+        // blocked on the USB FIFO) resynchronise instead of racing to catch up.
+        let n = now_us();
+        if n < next_deadline_us {
+            while now_us() < next_deadline_us {}
+            next_deadline_us += FRAME_US;
+        } else {
+            overruns += 1;
+            next_deadline_us = n + FRAME_US;
+        }
+
+        // Logging blocks on the USB FIFO and stalls the animation, so keep it rare.
         let elapsed_ms = window_start.elapsed().as_millis();
-        if elapsed_ms >= 1000 {
-            seconds += 1;
+        if elapsed_ms >= LOG_EVERY_MS {
             let fps_x10 = frames as u64 * 10_000 / elapsed_ms.max(1);
             let flush_ms_x10 = flush_us / frames.max(1) as u64 / 100;
+            let busy_ms_x10 = busy_us / frames.max(1) as u64 / 100;
+            let max_period_ms_x10 = max_period_us / 100;
             log_line!(
                 delay,
-                "DISP fps={}.{} flush={}.{}ms spi={}MHz init={:?} first={:?} now={:?}",
+                "DISP fps={}.{} flush={}.{}ms busy={}.{}ms maxgap={}.{}ms overruns={} spi={}MHz init={:?} first={:?} now={:?}",
                 fps_x10 / 10,
                 fps_x10 % 10,
                 flush_ms_x10 / 10,
                 flush_ms_x10 % 10,
+                busy_ms_x10 / 10,
+                busy_ms_x10 % 10,
+                max_period_ms_x10 / 10,
+                max_period_ms_x10 % 10,
+                overruns,
                 SPI_MHZ,
                 init,
                 first_flush,
                 flushed
             );
-            if seconds % 3 == 1 {
-                let t =Instant::now().duration_since_epoch().as_millis();
-                let mut scan = Line::new();
-                let _ = write!(scan, "I2C found:");
-                for a in &found[..n_found] {
-                    let _ = write!(scan, " {:02X}", a);
-                }
-                let _ = scan.write_str("\r\n");
-                scan.emit();
-                delay.delay_millis(20);
-                log_line!(
-                    delay,
-                    "PMU id={:?} (want {}) rail={} irq={} fb={} t={}",
-                    chip_id,
-                    axp2101::EXPECTED_CHIP_ID,
-                    rail_ok,
-                    irq_ok,
-                    fb_ok,
-                    t
-                );
-                let pct = battery.get(t, || pmu.battery_percent()).ok();
-                log_line!(
-                    delay,
-                    "PMU bat={:?}% usb={:?} chg={:?} short={} long={}",
-                    pct,
-                    pmu.usb_present().ok(),
-                    pmu.is_charging().ok(),
-                    short_presses,
-                    long_presses
-                );
+            let t = Instant::now().duration_since_epoch().as_millis();
+            let mut scan = Line::new();
+            let _ = write!(scan, "I2C found:");
+            for a in &found[..n_found] {
+                let _ = write!(scan, " {:02X}", a);
             }
+            let _ = scan.write_str("\r\n");
+            scan.emit();
+            delay.delay_millis(20);
+            log_line!(
+                delay,
+                "PMU id={:?} (want {}) rail={} irq={} fb={} t={}",
+                chip_id,
+                axp2101::EXPECTED_CHIP_ID,
+                rail_ok,
+                irq_ok,
+                fb_ok,
+                t
+            );
+            let pct = battery.get(t, || pmu.battery_percent()).ok();
+            log_line!(
+                delay,
+                "PMU bat={:?}% usb={:?} chg={:?} short={} long={}",
+                pct,
+                pmu.usb_present().ok(),
+                pmu.is_charging().ok(),
+                short_presses,
+                long_presses
+            );
             frames = 0;
             flush_us = 0;
+            busy_us = 0;
+            max_period_us = 0;
+            overruns = 0;
             window_start = Instant::now();
+            // The log above took a while; do not count it as an overrun of the next frame.
+            next_deadline_us = now_us() + FRAME_US;
+            last_start_us = 0;
         }
     }
 }
