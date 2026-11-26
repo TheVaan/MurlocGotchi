@@ -11,10 +11,11 @@
 //! | n | payload (the game and the settings, see `write_payload`) |
 //! | 4 | CRC-32 (IEEE) of everything before it |
 //!
-//! The device owns two slots (flash sectors). A save goes to the slot that does NOT hold the latest
-//! good record, with the next sequence number, so a power loss in the middle of a write can only
-//! damage the slot being written: the other one is intact and [`load_best`] picks it. Reading
-//! takes the valid record with the highest sequence number.
+//! The device owns a ring of slots (flash sectors; at least two). A save goes to the slot after the
+//! one that holds the latest good record, with the next sequence number, so a power loss in the
+//! middle of a write can only damage the slot being written: the others are intact and
+//! [`load_best`] picks the newest of them. Reading takes the valid record with the highest
+//! sequence number. A ring of many slots spreads the wear of frequent saving.
 //!
 //! Versions: [`FORMAT_VERSION`] is the current one. To change the payload, bump the version, keep
 //! the old reader as `read_payload_vN` and convert in [`decode`] (migration); a record with a
@@ -31,8 +32,6 @@ const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
 pub const MAX_RECORD_LEN: usize = 128;
-/// The device has this many slots.
-pub const SLOTS: usize = 2;
 
 /// Everything that is saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -382,27 +381,27 @@ fn is_newer(a: u32, b: u32) -> bool {
     a.wrapping_sub(b) as i32 > 0
 }
 
-/// Pick the state to continue with from the two slots.
+/// Pick the state to continue with from the slots (any number, two or more; the device uses a
+/// ring of sectors).
 ///
-/// The valid record with the higher sequence number wins; a damaged slot is ignored. If a slot
+/// The valid record with the highest sequence number wins; a damaged slot is ignored. If a slot
 /// holds an intact record of a NEWER format, nothing is loaded ([`LoadError::NewerVersion`]), so
 /// the caller can refuse to start and must not write over it.
-pub fn load_best(slots: [&[u8]; SLOTS]) -> Result<Loaded, LoadError> {
-    let results = [decode(slots[0]), decode(slots[1])];
-    for r in &results {
-        if let Err(DecodeError::NewerVersion(v)) = r {
-            return Err(LoadError::NewerVersion(*v));
+pub fn load_best(slots: &[&[u8]]) -> Result<Loaded, LoadError> {
+    for s in slots {
+        if let Err(DecodeError::NewerVersion(v)) = decode(s) {
+            return Err(LoadError::NewerVersion(v));
         }
     }
     let mut best: Option<Loaded> = None;
-    for (slot, r) in results.iter().enumerate() {
-        if let Ok((data, seq)) = r {
+    for (slot, bytes) in slots.iter().enumerate() {
+        if let Ok((data, seq)) = decode(bytes) {
             let better = match &best {
                 None => true,
-                Some(b) => is_newer(*seq, b.seq),
+                Some(b) => is_newer(seq, b.seq),
             };
             if better {
-                best = Some(Loaded { data: data.clone(), seq: *seq, slot });
+                best = Some(Loaded { data, seq, slot });
             }
         }
     }
@@ -412,20 +411,21 @@ pub fn load_best(slots: [&[u8]; SLOTS]) -> Result<Loaded, LoadError> {
     if slots.iter().all(|s| s.iter().all(|&b| b == 0xFF)) {
         return Err(LoadError::Empty);
     }
-    for r in &results {
-        if let Err(DecodeError::OlderVersion(v)) = r {
-            return Err(LoadError::OlderVersion(*v));
+    for s in slots {
+        if let Err(DecodeError::OlderVersion(v)) = decode(s) {
+            return Err(LoadError::OlderVersion(v));
         }
     }
     Err(LoadError::Corrupt)
 }
 
-/// Where the next save goes: the slot that does not hold the latest good record, with the next
-/// sequence number. With nothing loaded (a new game) it is slot 0 with sequence 1.
-pub fn next_write(latest: Option<&Loaded>) -> (usize, u32) {
+/// Where the next save goes in a ring of `slot_count` slots: the slot after the one that holds
+/// the latest good record, with the next sequence number. With nothing loaded (a new game, or no
+/// good record at all) it is slot 0 with sequence 1.
+pub fn next_write(latest: Option<&Loaded>, slot_count: usize) -> (usize, u32) {
     match latest {
         None => (0, 1),
-        Some(l) => ((l.slot + 1) % SLOTS, l.seq.wrapping_add(1)),
+        Some(l) => ((l.slot + 1) % slot_count.max(1), l.seq.wrapping_add(1)),
     }
 }
 

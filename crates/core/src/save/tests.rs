@@ -224,8 +224,8 @@ fn a_newer_record_in_either_slot_stops_loading_so_it_is_never_overwritten() {
     let mut newer = encoded(&sample(), 9);
     newer[4..6].copy_from_slice(&7u16.to_le_bytes());
     let newer = reseal(newer);
-    assert_eq!(load_best([&good, &newer]), Err(LoadError::NewerVersion(7)));
-    assert_eq!(load_best([&newer, &good]), Err(LoadError::NewerVersion(7)));
+    assert_eq!(load_best(&[&good, &newer]), Err(LoadError::NewerVersion(7)));
+    assert_eq!(load_best(&[&newer, &good]), Err(LoadError::NewerVersion(7)));
 }
 
 #[test]
@@ -234,8 +234,8 @@ fn an_old_unreadable_version_next_to_a_good_record_does_not_matter() {
     let mut old = encoded(&sample(), 4);
     old[4..6].copy_from_slice(&0u16.to_le_bytes());
     let old = reseal(old);
-    assert_eq!(load_best([&old, &good]).unwrap().slot, 1);
-    assert_eq!(load_best([&old, &old]), Err(LoadError::OlderVersion(0)));
+    assert_eq!(load_best(&[&old, &good]).unwrap().slot, 1);
+    assert_eq!(load_best(&[&old, &old]), Err(LoadError::OlderVersion(0)));
 }
 
 // ---- choosing a slot ----
@@ -243,17 +243,17 @@ fn an_old_unreadable_version_next_to_a_good_record_does_not_matter() {
 #[test]
 fn two_erased_slots_mean_a_new_game() {
     let erased = vec![0xFFu8; 4096];
-    assert_eq!(load_best([&erased, &erased]), Err(LoadError::Empty));
+    assert_eq!(load_best(&[&erased, &erased]), Err(LoadError::Empty));
 }
 
 #[test]
 fn slots_without_any_good_record_are_corrupt_not_empty() {
     let erased = vec![0xFFu8; 4096];
     let zeros = vec![0u8; 4096];
-    assert_eq!(load_best([&zeros, &erased]), Err(LoadError::Corrupt));
+    assert_eq!(load_best(&[&zeros, &erased]), Err(LoadError::Corrupt));
     let mut rec = encoded(&sample(), 1);
     rec[20] ^= 0x10;
-    assert_eq!(load_best([&rec, &erased]), Err(LoadError::Corrupt));
+    assert_eq!(load_best(&[&rec, &erased]), Err(LoadError::Corrupt));
 }
 
 #[test]
@@ -263,9 +263,9 @@ fn the_record_with_the_higher_sequence_number_wins_in_either_slot() {
     a.game.age_min = 100;
     b.game.age_min = 200;
     let (ra, rb) = (encoded(&a, 10), encoded(&b, 11));
-    let l = load_best([&ra, &rb]).unwrap();
+    let l = load_best(&[&ra, &rb]).unwrap();
     assert_eq!((l.slot, l.seq, l.data.game.age_min), (1, 11, 200));
-    let l = load_best([&rb, &ra]).unwrap();
+    let l = load_best(&[&rb, &ra]).unwrap();
     assert_eq!((l.slot, l.seq, l.data.game.age_min), (0, 11, 200));
 }
 
@@ -277,7 +277,7 @@ fn a_damaged_newer_slot_falls_back_to_the_older_one() {
     let mut rb = encoded(&sample(), 11);
     let last = rb.len() - 1;
     rb[last] ^= 1;
-    let l = load_best([&ra, &rb]).unwrap();
+    let l = load_best(&[&ra, &rb]).unwrap();
     assert_eq!((l.slot, l.data.game.age_min), (0, 100));
 }
 
@@ -288,20 +288,20 @@ fn the_sequence_number_may_wrap_around() {
     let mut new = sample();
     new.game.age_min = 2;
     let (r_old, r_new) = (encoded(&old, u32::MAX), encoded(&new, 0));
-    assert_eq!(load_best([&r_old, &r_new]).unwrap().data.game.age_min, 2);
-    assert_eq!(load_best([&r_new, &r_old]).unwrap().data.game.age_min, 2);
+    assert_eq!(load_best(&[&r_old, &r_new]).unwrap().data.game.age_min, 2);
+    assert_eq!(load_best(&[&r_new, &r_old]).unwrap().data.game.age_min, 2);
 }
 
 #[test]
 fn the_next_save_goes_to_the_other_slot_with_the_next_number() {
-    assert_eq!(next_write(None), (0, 1));
+    assert_eq!(next_write(None, 2), (0, 1));
     let d = sample();
     let l0 = Loaded { data: d.clone(), seq: 5, slot: 0 };
     let l1 = Loaded { data: d.clone(), seq: 6, slot: 1 };
-    assert_eq!(next_write(Some(&l0)), (1, 6));
-    assert_eq!(next_write(Some(&l1)), (0, 7));
+    assert_eq!(next_write(Some(&l0), 2), (1, 6));
+    assert_eq!(next_write(Some(&l1), 2), (0, 7));
     let wrap = Loaded { data: d, seq: u32::MAX, slot: 1 };
-    assert_eq!(next_write(Some(&wrap)), (0, 0));
+    assert_eq!(next_write(Some(&wrap), 2), (0, 0));
 }
 
 // ---- a power loss in the middle of a write never destroys the game ----
@@ -309,19 +309,24 @@ fn the_next_save_goes_to_the_other_slot_with_the_next_number() {
 /// Two flash sectors; writing erases the target first, then programs the record, so an
 /// interrupted write leaves the first `done` bytes of the new record and 0xFF after them.
 struct Flash {
-    slots: [Vec<u8>; SLOTS],
+    slots: Vec<Vec<u8>>,
 }
 
 impl Flash {
     fn new() -> Self {
-        Self { slots: [vec![0xFF; 256], vec![0xFF; 256]] }
+        Self::ring(2)
+    }
+
+    fn ring(n: usize) -> Self {
+        Self { slots: vec![vec![0xFF; 256]; n] }
     }
     fn write_partial(&mut self, slot: usize, rec: &[u8], done: usize) {
         self.slots[slot] = vec![0xFF; 256];
         self.slots[slot][..done].copy_from_slice(&rec[..done]);
     }
     fn load(&self) -> Result<Loaded, LoadError> {
-        load_best([&self.slots[0], &self.slots[1]])
+        let refs: Vec<&[u8]> = self.slots.iter().map(|s| s.as_slice()).collect();
+        load_best(&refs)
     }
 }
 
@@ -332,7 +337,7 @@ fn a_write_interrupted_at_any_byte_keeps_the_previous_state() {
     for step in 1..=6u32 {
         let mut d = sample();
         d.game.age_min = step * 100;
-        let (slot, seq) = next_write(latest.as_ref());
+        let (slot, seq) = next_write(latest.as_ref(), flash.slots.len());
         let rec = encoded(&d, seq);
 
         // Cut the write at every possible point; the load afterwards is the previous state or,
@@ -360,8 +365,58 @@ fn a_new_game_can_be_saved_into_empty_flash_and_loaded_back() {
     let mut flash = Flash::new();
     assert_eq!(flash.load(), Err(LoadError::Empty));
     let d = sample();
-    let (slot, seq) = next_write(None);
+    let (slot, seq) = next_write(None, 2);
     let rec = encoded(&d, seq);
     flash.write_partial(slot, &rec, rec.len());
     assert_eq!(flash.load().unwrap().data, d);
+}
+
+#[test]
+fn a_ring_of_sixteen_slots_wears_evenly_and_survives_a_cut_write_at_any_point() {
+    let mut flash = Flash::ring(16);
+    let mut latest: Option<Loaded> = None;
+    let mut writes = [0u32; 16];
+    for step in 1..=100u32 {
+        let mut d = sample();
+        d.game.age_min = step;
+        let (slot, seq) = next_write(latest.as_ref(), 16);
+        writes[slot] += 1;
+        let rec = encoded(&d, seq);
+        // cut at a few points, including the very start and one byte short of the end
+        for done in [0, 1, rec.len() / 2, rec.len() - 1] {
+            let mut torn = Flash { slots: flash.slots.clone() };
+            torn.write_partial(slot, &rec, done);
+            match (&latest, torn.load()) {
+                (Some(prev), Ok(l)) => assert_eq!(l.data, prev.data, "step {step} cut at {done}"),
+                (None, Err(LoadError::Empty | LoadError::Corrupt)) => {}
+                (prev, got) => panic!("step {step} cut at {done}: {prev:?} vs {got:?}"),
+            }
+        }
+        flash.write_partial(slot, &rec, rec.len());
+        let l = flash.load().unwrap();
+        assert_eq!((l.data.game.age_min, l.seq, l.slot), (step, step, slot));
+        latest = Some(l);
+    }
+    // 100 saves over 16 slots: every slot was written 6 or 7 times
+    assert!(writes.iter().all(|&w| w == 6 || w == 7), "{writes:?}");
+}
+
+#[test]
+fn after_a_damaged_slot_the_ring_goes_on_with_the_slot_after_the_good_one() {
+    let mut flash = Flash::ring(4);
+    let mut latest: Option<Loaded> = None;
+    for step in 1..=3u32 {
+        let mut d = sample();
+        d.game.age_min = step;
+        let (slot, seq) = next_write(latest.as_ref(), 4);
+        let rec = encoded(&d, seq);
+        flash.write_partial(slot, &rec, rec.len());
+        latest = flash.load().ok();
+    }
+    // the newest slot (2) is destroyed: the state of slot 1 is loaded and the next save goes to
+    // slot 2 again, with the number after the surviving record
+    flash.slots[2][10] ^= 0xFF;
+    let l = flash.load().unwrap();
+    assert_eq!((l.slot, l.data.game.age_min, l.seq), (1, 2, 2));
+    assert_eq!(next_write(Some(&l), 4), (2, 3));
 }
