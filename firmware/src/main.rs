@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod audio;
 mod clock;
 mod display;
 mod scene;
@@ -17,6 +18,7 @@ mod touch;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
+use audio::Audio;
 use display::{Display, PIXELS};
 use embedded_hal::i2c::I2c as _;
 use scene::Scene;
@@ -37,6 +39,7 @@ use esp_hal::{
 };
 use murlocgotchi_hw_drivers::axp2101::{self, Axp2101, BatteryCache, ButtonEvent};
 use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
+use murlocgotchi_hw_drivers::es8311::Es8311;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 
@@ -45,6 +48,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// QSPI clock for the panel. 80 MHz (as in the reference firmware) corrupts the picture on
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
+
+/// Switch the whole audio path off (debugging: does it disturb anything else?).
+const AUDIO_ENABLED: bool = true;
 
 /// What the firmware shows: task 6 sprite scene, task 7 touch paint canvas or task 8 clock.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -273,6 +279,30 @@ fn main() -> ! {
     let (mut rtc_now, mut rtc_last_us, mut rtc_sets, mut rtc_errors) = (boot_time, 0u64, 0u32, 0u32);
     let mut pending_gesture: Option<Gesture> = None;
 
+    // Task 9: ES8311 playback. I2S has to run first (the codec takes its clock from BCLK), then
+    // the codec is initialised over I2C; a jingle confirms that sound works.
+    let audio_start = if AUDIO_ENABLED {
+        Audio::start(
+            peripherals.I2S0,
+            peripherals.DMA_CH1,
+            peripherals.GPIO42,
+            peripherals.GPIO9,
+            peripherals.GPIO45,
+            peripherals.GPIO8,
+            peripherals.GPIO46,
+        )
+    } else {
+        Err("disabled")
+    };
+    let audio_err = audio_start.as_ref().err().copied();
+    let mut audio = audio_start.ok();
+    let mut codec = Es8311::new(RefCellDevice::new(&bus));
+    let codec_probe = codec.probe();
+    let codec_init = if codec_probe { codec.init().is_ok() } else { false };
+    if let (Some(a), true) = (audio.as_mut(), codec_init) {
+        a.play(audio::JINGLE, Instant::now().duration_since_epoch().as_micros());
+    }
+
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let (mut frames, mut flush_us, mut draw_us, mut busy_us) = (0u32, 0u64, 0u64, 0u64);
     let (mut max_period_us, mut last_start_us, mut overruns) = (0u64, 0u64, 0u32);
@@ -319,8 +349,18 @@ fn main() -> ! {
         }};
     }
 
+    // Keeps the I2S DMA buffer topped up (call often) and switches the amplifier off when idle.
+    macro_rules! service_audio {
+        () => {{
+            if let Some(a) = audio.as_mut() {
+                a.service(now_us());
+            }
+        }};
+    }
+
     loop {
         let frame_start_us = now_us();
+        service_audio!();
         if last_start_us != 0 {
             max_period_us = max_period_us.max(frame_start_us - last_start_us);
         }
@@ -362,6 +402,13 @@ fn main() -> ! {
                 Gesture::SwipeDown => -3600,
                 Gesture::Tap(_) => 0,
             };
+            // Task 9: a beep for every tap, a two-tone chirp for every swipe.
+            if codec_init {
+                if let Some(a) = audio.as_mut() {
+                    let sound = if matches!(g, Gesture::Tap(_)) { audio::TAP } else { audio::SWIPE };
+                    a.play(sound, now_us());
+                }
+            }
             if DEMO == Demo::Clock && delta != 0 {
                 if let Some(dt) = rtc_now {
                     if rtc.set(&dt.shifted(delta)).is_ok() {
@@ -437,10 +484,12 @@ fn main() -> ! {
         // Fixed frame rate: wait for the deadline; if the frame overran (e.g. a log line
         // blocked on the USB FIFO) resynchronise instead of racing to catch up.
         service_touch!();
+        service_audio!();
         let n = now_us();
         if n < next_deadline_us {
             while now_us() < next_deadline_us {
                 service_touch!();
+                service_audio!();
             }
             next_deadline_us += FRAME_US;
         } else {
@@ -498,6 +547,18 @@ fn main() -> ! {
                 touch_test.as_ref().map_or(0, |t| t.dots)
             );
             log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
+            log_line!(
+                delay,
+                "AUDIO i2s={:?} codec_probe={} codec_init={} pa={} played={} frames={} free={} dma_errors={}",
+                audio_err.unwrap_or("ok"),
+                codec_probe,
+                codec_init,
+                audio.as_ref().is_some_and(|a| a.pa_on()),
+                audio.as_ref().map_or(0, |a| a.played),
+                audio.as_ref().map_or(0, |a| a.frames),
+                audio.as_ref().map_or(0, |a| a.last_free),
+                audio.as_ref().map_or(0, |a| a.errors)
+            );
             log_line!(
                 delay,
                 "RTC now={} boot={} action={} sets={} errors={} (UTC)",
