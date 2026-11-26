@@ -1,0 +1,21 @@
+[package]
+name = "murlocgotchi-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop simulator: runs the game logic and the screens on the PC, with a headless screenshot mode and an optional SDL window."
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+
+[features]
+# The SDL2 window (needs the SDL2 development files, e.g. `sudo apt install libsdl2-dev`).
+window = ["dep:sdl2"]
+
+[dependencies]
+murlocgotchi-core = { path = "../core" }
+murlocgotchi-ui = { path = "../ui" }
+murlocgotchi-hw-drivers = { path = "../hw-drivers" }
+murlocgotchi-gen-assets = { path = "../gen-assets" }
+sdl2 = { version = "0.37", optional = true }

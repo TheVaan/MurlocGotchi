@@ -1,0 +1,223 @@
+//! Scripts for the headless mode: one command per line, `#` starts a comment.
+//!
+//! ```text
+//! shot NAME                  write NAME.png (the screen as it is now)
+//! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
+//!                            title creature food0..food3 menu-clock menu-settings menu-close
+//!                            row0..row6 rowleft0..rowleft6 rowright0..rowright6
+//! tap X Y                    tap a pixel
+//! swipe left|right|up|down
+//! wait SECONDS               let time pass (fractions allowed), animations move on
+//! advance DURATION           let time pass while the device runs: 90s 30m 24h 2d
+//! offline DURATION           the same for a device that was off or asleep
+//! time HH:MM                 set the clock (UTC) to the next such time
+//! screen on|off              the screen goes on or off (night sleep needs it off)
+//! lang de|en
+//! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
+//! expect scene area|egg|hatch|main|feed|menu|settings
+//! expect stage egg|baby|murloc
+//! expect sleeping yes|no
+//! ```
+use crate::Sim;
+use murlocgotchi_core::{Language, Stage};
+use murlocgotchi_hw_drivers::gesture::Gesture;
+use murlocgotchi_ui::layout::*;
+use murlocgotchi_ui::Scene;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// The tour through all screens, used when no script is given.
+pub const TOUR: &str = include_str!("../scenarios/tour.txt");
+
+#[derive(Debug)]
+pub struct ScriptError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for ScriptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ScriptError {}
+
+/// What a script made.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub screenshots: Vec<PathBuf>,
+}
+
+fn err<T>(line: usize, message: impl Into<String>) -> Result<T, ScriptError> {
+    Err(ScriptError { line, message: message.into() })
+}
+
+/// `90s`, `30m`, `24h`, `2d` in seconds.
+pub fn parse_duration(text: &str) -> Option<u64> {
+    let (num, unit) = text.split_at(text.len().checked_sub(1)?);
+    let n: u64 = num.parse().ok()?;
+    let mult = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    n.checked_mul(mult)
+}
+
+fn target(name: &str) -> Option<Rect> {
+    let index = |prefix: &str, max: usize| name.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < max);
+    Some(match name {
+        "ok" => AREA_OK,
+        "next" => AREA_NEXT,
+        "prev" => AREA_PREV,
+        "egg" => SCREEN,
+        "feed" => action_icon(0),
+        "play" => action_icon(1),
+        "bath" => action_icon(2),
+        "light" => action_icon(3),
+        "evolve" => EVOLVE_BUTTON,
+        "title" => TITLE,
+        "creature" => CREATURE_BODY,
+        "menu-clock" => menu_row(0),
+        "menu-settings" => menu_row(1),
+        "menu-close" => menu_row(2),
+        _ => {
+            if let Some(i) = index("food", 4) {
+                food_icon(i)
+            } else if let Some(i) = index("rowleft", 7) {
+                row_left(settings_row(i))
+            } else if let Some(i) = index("rowright", 7) {
+                row_right(settings_row(i))
+            } else {
+                settings_row(index("row", 7)?)
+            }
+        }
+    })
+}
+
+fn scene_name(s: Scene) -> &'static str {
+    match s {
+        Scene::AreaSelect { .. } => "area",
+        Scene::Egg => "egg",
+        Scene::Hatch { .. } => "hatch",
+        Scene::Main => "main",
+        Scene::Feed => "feed",
+        Scene::Menu => "menu",
+        Scene::Settings => "settings",
+    }
+}
+
+/// Run a script on `sim`; screenshots go to `out_dir`.
+pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptError> {
+    let mut report = Report::default();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let content = raw.split('#').next().unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = content.split_whitespace().collect();
+        match words.as_slice() {
+            ["shot", name] => {
+                let path = out_dir.join(format!("{name}.png"));
+                if let Err(e) = sim.screenshot(&path) {
+                    return err(line, format!("cannot write {}: {e}", path.display()));
+                }
+                report.screenshots.push(path);
+            }
+            ["press", name] => match target(name) {
+                Some(r) => sim.tap((r.x + r.w / 2) as u16, (r.y + r.h / 2) as u16),
+                None => return err(line, format!("unknown target {name}")),
+            },
+            ["tap", x, y] => match (x.parse(), y.parse()) {
+                (Ok(x), Ok(y)) => sim.tap(x, y),
+                _ => return err(line, "tap needs two numbers"),
+            },
+            ["swipe", dir] => sim.gesture(match *dir {
+                "left" => Gesture::SwipeLeft,
+                "right" => Gesture::SwipeRight,
+                "up" => Gesture::SwipeUp,
+                "down" => Gesture::SwipeDown,
+                _ => return err(line, format!("unknown direction {dir}")),
+            }),
+            ["wait", secs] => match secs.parse::<f64>() {
+                Ok(s) if s >= 0.0 => sim.wait_ms((s * 1000.0) as u64),
+                _ => return err(line, "wait needs a number of seconds"),
+            },
+            [cmd @ ("advance" | "offline"), d] => match parse_duration(d) {
+                Some(secs) => sim.skip_secs(secs, *cmd == "offline"),
+                None => return err(line, format!("bad duration {d} (use 90s, 30m, 24h, 2d)")),
+            },
+            ["time", hhmm] => {
+                let Some((h, m)) = hhmm.split_once(':').and_then(|(h, m)| Some((h.parse::<u64>().ok()?, m.parse::<u64>().ok()?))) else {
+                    return err(line, "time needs HH:MM");
+                };
+                if h > 23 || m > 59 {
+                    return err(line, "time out of range");
+                }
+                let now = sim.now_unix();
+                let mut target = now / 86_400 * 86_400 + h * 3600 + m * 60;
+                if target <= now {
+                    target += 86_400;
+                }
+                sim.set_unix(target);
+            }
+            ["screen", state @ ("on" | "off")] => sim.set_screen_off(*state == "off"),
+            ["lang", l @ ("de" | "en")] => sim.app.settings.language = if *l == "de" { Language::De } else { Language::En },
+            ["set", rest @ ..] if !rest.is_empty() && rest.len() % 2 == 0 => {
+                for pair in rest.chunks(2) {
+                    let Ok(n) = pair[1].parse::<u32>() else { return err(line, format!("bad number {}", pair[1])) };
+                    let Some(g) = sim.app.game.as_mut() else { return err(line, "there is no game yet") };
+                    let b = n.min(255) as u8;
+                    match pair[0] {
+                        "food" => g.needs.food = b.min(100),
+                        "joy" => g.needs.joy = b.min(100),
+                        "energy" => g.needs.energy = b.min(100),
+                        "hygiene" => g.needs.hygiene = b.min(100),
+                        "poops" => g.poops = b.min(3),
+                        "weight" => g.weight = b.min(100),
+                        "age" => g.age_min = n,
+                        "favorite" => g.favorite_food = b.min(2),
+                        "skin" => g.skin = b.min(1),
+                        other => return err(line, format!("cannot set {other}")),
+                    }
+                }
+            }
+            ["expect", what, value] => {
+                let (actual, ok) = match *what {
+                    "scene" => {
+                        let a = scene_name(sim.app.scene());
+                        (a.to_string(), a == *value)
+                    }
+                    "stage" => match sim.app.game.as_ref() {
+                        Some(g) => {
+                            let a = match g.stage {
+                                Stage::Egg => "egg",
+                                Stage::Baby => "baby",
+                                Stage::Murloc => "murloc",
+                            };
+                            (a.to_string(), a == *value)
+                        }
+                        None => ("no game".to_string(), false),
+                    },
+                    "sleeping" => match sim.app.game.as_ref() {
+                        Some(g) => {
+                            let a = if g.sleeping { "yes" } else { "no" };
+                            (a.to_string(), a == *value)
+                        }
+                        None => ("no game".to_string(), false),
+                    },
+                    other => return err(line, format!("cannot expect {other}")),
+                };
+                if !ok {
+                    return err(line, format!("expected {what} {value}, but it is {actual}"));
+                }
+            }
+            _ => return err(line, format!("cannot understand \"{content}\"")),
+        }
+    }
+    Ok(report)
+}

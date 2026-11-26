@@ -1,0 +1,90 @@
+# A tour through all screens: first start, egg, hatching, a day without care, the actions,
+# evolving, menu and settings, and the night. Run: sim --out assets/shots
+
+# --- first start: choose the area ---
+expect scene area
+shot 01_area_forest
+swipe left
+shot 02_area_snow
+swipe left
+shot 03_area_moonwood
+press ok
+expect scene egg
+shot 04_egg
+
+# --- the egg ---
+press egg
+shot 05_egg_one_crack
+press egg
+shot 06_egg_two_cracks
+press egg
+expect scene hatch
+wait 0.55
+shot 07_hatching
+wait 1.5
+expect scene main
+expect stage baby
+shot 08_baby
+
+# --- a day without care ---
+advance 30m
+shot 09_after_30_minutes
+advance 24h
+shot 10_neglected
+
+# --- the actions ---
+press feed
+expect scene feed
+shot 11_food_picker
+press food0
+wait 0.4
+shot 12_eating
+press bath
+wait 0.3
+shot 13_bath
+press play
+wait 0.4
+shot 14_play
+press creature
+shot 15_caress
+press light
+expect sleeping yes
+shot 16_asleep
+press light
+expect sleeping no
+
+# --- growing up ---
+wait 2
+# (a day of neglect left many care mistakes, each one delays the evolution by a level)
+set age 3600 food 90 joy 90 energy 90 hygiene 90 poops 0
+shot 17_ready_to_evolve
+press evolve
+expect stage murloc
+wait 0.2
+shot 18_adult
+
+# --- menu and settings ---
+press title
+expect scene menu
+shot 19_menu
+press menu-settings
+expect scene settings
+shot 20_settings
+lang en
+press rowright4
+press rowright4
+shot 21_settings_english
+swipe down
+expect scene main
+shot 22_main_english
+
+# --- the night: screen off after midnight puts the murloc to bed ---
+lang de
+time 23:30
+screen off
+advance 1h
+expect sleeping yes
+shot 23_night_asleep
+screen on
+expect sleeping no
+shot 24_night_awake

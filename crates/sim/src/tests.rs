@@ -1,0 +1,171 @@
+use super::*;
+use crate::script::{parse_duration, run, TOUR};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+fn assets() -> &'static MemAssets {
+    static A: OnceLock<MemAssets> = OnceLock::new();
+    A.get_or_init(generated_assets)
+}
+
+/// A new device that shares the generated assets (they are made once for all tests).
+fn sim() -> Sim {
+    struct Shared;
+    impl Assets for Shared {
+        fn get(&self, path: &str) -> Option<&[u8]> {
+            assets().get(path)
+        }
+    }
+    Sim::new(Box::new(Shared))
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("mg-sim-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn run_ok(sim: &mut Sim, text: &str) {
+    let out = temp_dir("scratch");
+    if let Err(e) = run(sim, text, &out) {
+        panic!("{e}");
+    }
+}
+
+fn run_err(sim: &mut Sim, text: &str) -> script::ScriptError {
+    run(sim, text, &temp_dir("err")).expect_err("the script should fail")
+}
+
+// ---- the tour ----
+
+#[test]
+fn the_tour_through_all_screens_runs_and_writes_all_screenshots() {
+    let out = temp_dir("tour");
+    let mut s = sim();
+    let report = run(&mut s, TOUR, &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 24);
+    for path in &report.screenshots {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], "{}", path.display());
+        assert!(bytes.len() > 400_000, "{} is only {} bytes", path.display(), bytes.len());
+    }
+    // the log shows what the game did: it hatched, was fed, evolved, saved ...
+    let log = s.log.join("\n");
+    for needle in ["Sound(\"hatch\")", "Sound(\"feed\")", "Sound(\"clean\")", "Sound(\"evolve\")", "Sound(\"sleep\")", "Save"] {
+        assert!(log.contains(needle), "no {needle} in the log:\n{log}");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn the_tour_makes_identical_pictures_every_time() {
+    let (a, b) = (temp_dir("det-a"), temp_dir("det-b"));
+    let (ra, rb) = (run(&mut sim(), TOUR, &a).unwrap(), run(&mut sim(), TOUR, &b).unwrap());
+    for (x, y) in ra.screenshots.iter().zip(&rb.screenshots) {
+        assert!(std::fs::read(x).unwrap() == std::fs::read(y).unwrap(), "{} differs", x.display());
+    }
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+// ---- time ----
+
+#[test]
+fn durations_are_parsed_in_seconds_minutes_hours_and_days() {
+    assert_eq!(parse_duration("90s"), Some(90));
+    assert_eq!(parse_duration("30m"), Some(1800));
+    assert_eq!(parse_duration("24h"), Some(86_400));
+    assert_eq!(parse_duration("2d"), Some(172_800));
+    for bad in ["", "m", "10", "1.5h", "10x", "-5m"] {
+        assert_eq!(parse_duration(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_device_that_runs_for_a_day_runs_down_but_one_that_was_off_keeps_a_floor() {
+    let setup = "press ok\npress egg\npress egg\npress egg\nwait 2\n";
+    let mut live = sim();
+    run_ok(&mut live, setup);
+    run_ok(&mut live, "advance 24h\n");
+    let g = live.app.game.as_ref().unwrap();
+    assert!(g.needs.all_zero() && g.care_mistakes > 20, "{:?}", g.needs);
+
+    let mut off = sim();
+    run_ok(&mut off, setup);
+    run_ok(&mut off, "offline 24h\n");
+    let g = off.app.game.as_ref().unwrap();
+    assert_eq!(g.needs.lowest(), 15);
+    assert_eq!(g.care_mistakes, 0);
+}
+
+#[test]
+fn the_clock_can_be_set_to_a_time_of_day() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\n");
+    run_ok(&mut s, "time 06:30\n");
+    assert_eq!(s.now_unix() % 86_400, 6 * 3600 + 30 * 60);
+    let before = s.now_unix();
+    run_ok(&mut s, "time 06:30\n");
+    assert_eq!(s.now_unix(), before + 86_400, "the same time again means tomorrow");
+}
+
+#[test]
+fn the_night_rule_works_through_the_simulator() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress egg\npress egg\npress egg\nwait 2\n");
+    run_ok(&mut s, "time 23:00\nscreen off\nadvance 30m\nexpect sleeping no\nadvance 40m\nexpect sleeping yes\nscreen on\nexpect sleeping no\n");
+}
+
+// ---- errors in scripts ----
+
+#[test]
+fn a_bad_script_line_is_reported_with_its_number() {
+    let e = run_err(&mut sim(), "# a comment\nshot a\n\nfrobnicate now\n");
+    assert_eq!(e.line, 4);
+    assert!(e.message.contains("frobnicate"), "{}", e.message);
+    assert_eq!(run_err(&mut sim(), "press nothing\n").line, 1);
+    assert_eq!(run_err(&mut sim(), "swipe sideways\n").line, 1);
+    assert_eq!(run_err(&mut sim(), "advance 10x\n").line, 1);
+    assert_eq!(run_err(&mut sim(), "wait soon\n").line, 1);
+    assert_eq!(run_err(&mut sim(), "time 25:00\n").line, 1);
+    assert_eq!(run_err(&mut sim(), "set food 5\n").line, 1, "no game yet");
+}
+
+#[test]
+fn an_unmet_expectation_stops_the_script() {
+    let e = run_err(&mut sim(), "expect scene area\nexpect scene main\nshot never\n");
+    assert_eq!(e.line, 2);
+    assert!(e.message.contains("area"), "{}", e.message);
+    let e = run_err(&mut sim(), "press ok\nexpect stage murloc\n");
+    assert_eq!(e.line, 2);
+}
+
+#[test]
+fn every_named_target_exists() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress egg\npress egg\npress egg\nwait 2\n");
+    for name in ["ok", "next", "prev", "egg", "feed", "play", "bath", "light", "evolve", "title", "creature", "menu-clock", "menu-settings", "menu-close", "food0", "food3", "row0", "row6", "rowleft3", "rowright3"] {
+        // `press` only finds out whether the name is known; the effect does not matter here
+        let out = temp_dir("names");
+        let mut fresh = sim();
+        assert!(run(&mut fresh, &format!("press {name}\n"), &out).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn set_changes_the_game_directly() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress egg\npress egg\npress egg\nwait 2\nset food 12 joy 34 energy 56 hygiene 78 poops 2 weight 9 age 100 favorite 1 skin 1\n");
+    let g = s.app.game.as_ref().unwrap();
+    assert_eq!((g.needs.food, g.needs.joy, g.needs.energy, g.needs.hygiene), (12, 34, 56, 78));
+    assert_eq!((g.poops, g.weight, g.age_min, g.favorite_food, g.skin), (2, 9, 100, 1, 1));
+}
+
+#[test]
+fn screenshots_of_different_screens_differ() {
+    let out = temp_dir("diff");
+    let mut s = sim();
+    run(&mut s, "shot a\npress ok\nshot b\n", &out).unwrap();
+    assert_ne!(std::fs::read(out.join("a.png")).unwrap(), std::fs::read(out.join("b.png")).unwrap());
+    let _ = std::fs::remove_dir_all(&out);
+}
