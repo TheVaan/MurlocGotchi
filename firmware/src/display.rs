@@ -38,6 +38,46 @@ pub const fn rgb565(r: u8, g: u8, b: u8) -> u16 {
     v.swap_bytes()
 }
 
+/// Half-open pixel rectangle `x0..x1`, `y0..y1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x0: x, y0: y, x1: x + w, y1: y + h }
+    }
+
+    pub fn union(self, o: Rect) -> Rect {
+        Rect {
+            x0: self.x0.min(o.x0),
+            y0: self.y0.min(o.y0),
+            x1: self.x1.max(o.x1),
+            y1: self.y1.max(o.y1),
+        }
+    }
+
+    /// Part of the rectangle on the screen, `None` if nothing is left.
+    pub fn clipped(self) -> Option<Rect> {
+        let r = Rect {
+            x0: self.x0.max(0),
+            y0: self.y0.max(0),
+            x1: self.x1.min(WIDTH as i32),
+            y1: self.y1.min(HEIGHT as i32),
+        };
+        (r.x0 < r.x1 && r.y0 < r.y1).then_some(r)
+    }
+
+    /// Widen to an even start and an even (exclusive) end, i.e. an odd inclusive end.
+    fn aligned(self) -> Rect {
+        Rect { x0: self.x0 & !1, y0: self.y0 & !1, x1: (self.x1 + 1) & !1, y1: (self.y1 + 1) & !1 }
+    }
+}
+
 pub struct Display {
     spi: Option<SpiDma<'static, Blocking>>,
     cmd_buf: Option<DmaTxBuf>,
@@ -122,20 +162,22 @@ impl Display {
         self.write_cmd(CMD_RASET, &window_params(y0, y1, ROW_OFFSET))
     }
 
-    /// Push the whole framebuffer to the panel (blocking, DMA straight from PSRAM).
-    pub fn flush(&mut self) -> Result<(), &'static str> {
-        self.set_window(0, WIDTH - 1, 0, HEIGHT - 1)?;
-        let total = PIXELS * 2;
+    /// Send `len` bytes of the framebuffer starting at byte offset `off` as pixel data
+    /// (blocking, DMA straight from PSRAM, split into esp-hal-sized transfers). `first`
+    /// selects RAMWR (0x2C) for the very first transfer after a window change and the
+    /// continue command (0x3C) afterwards.
+    fn send_pixels(&mut self, off: usize, len: usize, first: &mut bool) -> Result<(), &'static str> {
         let base = self.fb.as_mut_ptr() as *mut u8;
-        let mut off = 0;
-        while off < total {
-            let n = (total - off).min(MAX_CHUNK);
+        let mut done = 0;
+        while done < len {
+            let n = (len - done).min(MAX_CHUNK);
             // SAFETY: the framebuffer is leaked ('static) and not touched by the CPU until
-            // `wait()` below returns; the DMA only reads from it.
-            let chunk = unsafe { core::slice::from_raw_parts_mut(base.add(off), n) };
+            // `wait()` below returns; the DMA only reads from it. Callers keep
+            // `off + len` within the framebuffer.
+            let chunk = unsafe { core::slice::from_raw_parts_mut(base.add(off + done), n) };
             let desc = self.pix_desc.take().ok_or("pix desc missing")?;
             let buf = DmaTxBuf::new(desc, chunk).map_err(|_| "pixel dma buffer")?;
-            let ram_cmd = if off == 0 { CMD_RAMWR } else { 0x3C };
+            let ram_cmd = if *first { CMD_RAMWR } else { 0x3C };
             let spi = self.spi.take().ok_or("spi missing")?;
             let transfer = match spi.half_duplex_write(
                 DataMode::Quad,
@@ -155,7 +197,35 @@ impl Display {
             let (spi, buf) = transfer.wait();
             self.spi = Some(spi);
             self.pix_desc = Some(buf.split().0);
-            off += n;
+            *first = false;
+            done += n;
+        }
+        Ok(())
+    }
+
+    /// Push the whole framebuffer to the panel.
+    pub fn flush(&mut self) -> Result<(), &'static str> {
+        self.set_window(0, WIDTH - 1, 0, HEIGHT - 1)?;
+        self.send_pixels(0, PIXELS * 2, &mut true)
+    }
+
+    /// Push only `rect` (clipped to the screen). The panel wants an even start and an odd
+    /// end coordinate, so the rectangle is widened accordingly. Full-width rectangles are one
+    /// contiguous block of the framebuffer; narrower ones go out row by row.
+    pub fn flush_rect(&mut self, rect: Rect) -> Result<(), &'static str> {
+        let Some(r) = rect.clipped().map(Rect::aligned) else {
+            return Ok(());
+        };
+        self.set_window(r.x0 as u16, r.x1 as u16 - 1, r.y0 as u16, r.y1 as u16 - 1)?;
+        let stride = WIDTH as usize * 2;
+        let row_bytes = (r.x1 - r.x0) as usize * 2;
+        let mut first = true;
+        if row_bytes == stride {
+            let off = r.y0 as usize * stride;
+            return self.send_pixels(off, (r.y1 - r.y0) as usize * stride, &mut first);
+        }
+        for y in r.y0..r.y1 {
+            self.send_pixels(y as usize * stride + r.x0 as usize * 2, row_bytes, &mut first)?;
         }
         Ok(())
     }
