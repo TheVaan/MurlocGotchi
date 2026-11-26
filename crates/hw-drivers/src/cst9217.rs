@@ -46,12 +46,17 @@ impl<I2C: I2c> Cst9217<I2C> {
         Self { i2c }
     }
 
-    /// Call when INT is low. Returns the current touch point, if any.
-    pub fn read_point(&mut self) -> Result<Option<Point>, I2C::Error> {
+    /// Call when INT fired. Reads the raw 10-byte report and acknowledges it.
+    pub fn read_raw(&mut self) -> Result<[u8; 10], I2C::Error> {
         let mut buf = [0u8; 10];
         self.i2c.write_read(ADDR, &REG_DATA, &mut buf)?;
         self.i2c.write(ADDR, &[REG_DATA[0], REG_DATA[1], ACK_MARK])?;
-        Ok(parse(&buf))
+        Ok(buf)
+    }
+
+    /// Call when INT fired. Returns the current touch point, if any.
+    pub fn read_point(&mut self) -> Result<Option<Point>, I2C::Error> {
+        Ok(parse(&self.read_raw()?))
     }
 }
 
@@ -61,6 +66,20 @@ mod tests {
 
     fn report(x: u16, y: u16) -> [u8; 10] {
         [0x06, (x >> 4) as u8, (y >> 4) as u8, ((x & 0xF) << 4 | (y & 0xF)) as u8, 0, 1, ACK_MARK, 0, 0, 0]
+    }
+
+    #[test]
+    fn read_raw_acknowledges_the_report() {
+        use embedded_hal_mock::eh1::i2c::{Mock, Transaction as T};
+        let r = report(100, 200);
+        let exp = [
+            T::write_read(ADDR, vec![0xD0, 0x00], r.to_vec()),
+            T::write(ADDR, vec![0xD0, 0x00, ACK_MARK]),
+        ];
+        let mut i2c = Mock::new(&exp);
+        let mut t = Cst9217::new(i2c.clone());
+        assert_eq!(t.read_raw().unwrap(), r);
+        i2c.done();
     }
 
     #[test]
