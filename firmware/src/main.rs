@@ -11,34 +11,41 @@ extern crate alloc;
 
 mod display;
 mod scene;
+mod touch;
 
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
 use display::{Display, PIXELS};
-use scene::Scene;
 use embedded_hal::i2c::I2c as _;
+use scene::Scene;
+use touch::TouchTest;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_backtrace as _;
 use esp_hal::{
     clock::CpuClock,
     delay::Delay,
-    gpio::{Level, Output, OutputConfig},
-    i2c::master::{Config as I2cConfig, I2c},
+    gpio::{Input, InputConfig, Io, Level, Output, OutputConfig, Pull},
+    i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout},
     main,
     spi::{
         master::{Config as SpiConfig, Spi},
         Mode,
     },
-    time::{Instant, Rate},
+    time::{Duration, Instant, Rate},
 };
 use murlocgotchi_hw_drivers::axp2101::{self, Axp2101, BatteryCache, ButtonEvent};
+use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
+use murlocgotchi_hw_drivers::gesture::Gesture;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// QSPI clock for the panel. 80 MHz (as in the reference firmware) corrupts the picture on
 /// this board (bits flipped, wrong colours, GPIO-matrix routing); 40 MHz is clean.
 const SPI_MHZ: u32 = 40;
+
+/// Task 7 touch test (paint canvas) instead of the task 6 sprite scene.
+const TOUCH_TEST: bool = true;
 
 /// Send the whole frame every time instead of the dirty rectangle (for comparing the two).
 const FULL_FLUSH: bool = false;
@@ -81,6 +88,30 @@ impl Write for Line {
     }
 }
 
+/// Counts of the gestures seen so far (shown in the status line).
+#[derive(Default)]
+struct GestureLog {
+    tap: u32,
+    left: u32,
+    right: u32,
+    up: u32,
+    down: u32,
+    last: Option<Gesture>,
+}
+
+impl GestureLog {
+    fn record(&mut self, g: Gesture) {
+        match g {
+            Gesture::Tap(_) => self.tap += 1,
+            Gesture::SwipeLeft => self.left += 1,
+            Gesture::SwipeRight => self.right += 1,
+            Gesture::SwipeUp => self.up += 1,
+            Gesture::SwipeDown => self.down += 1,
+        }
+        self.last = Some(g);
+    }
+}
+
 /// Format one line, send it in one write and leave the FIFO time to drain.
 macro_rules! log_line {
     ($delay:expr, $($arg:tt)*) => {{
@@ -112,7 +143,10 @@ fn main() -> ! {
     // Task 3: one I2C bus (SDA 15, SCL 14) shared by PMU, RTC, touch, codec, IMU, IO expander.
     let i2c = I2c::new(
         peripherals.I2C0,
-        I2cConfig::default().with_frequency(Rate::from_khz(400)),
+        // A stuck chip must not freeze the firmware: fail a transaction after 50 ms.
+        I2cConfig::default()
+            .with_frequency(Rate::from_khz(400))
+            .with_software_timeout(SoftwareTimeout::Transaction(Duration::from_millis(50))),
     )
     .unwrap()
     .with_sda(peripherals.GPIO15)
@@ -139,6 +173,23 @@ fn main() -> ! {
     let mut battery = BatteryCache::new();
     let (mut short_presses, mut long_presses) = (0u32, 0u32);
 
+    // Task 7: CST9217 touch (I2C 0x5A, INT = GPIO 11 active low, RST = GPIO 40).
+    let mut io = Io::new(peripherals.IO_MUX);
+    touch::install(
+        &mut io,
+        Input::new(peripherals.GPIO11, InputConfig::default().with_pull(Pull::Up)),
+    );
+    let mut tp_rst = Output::new(peripherals.GPIO40, Level::High, OutputConfig::default());
+    tp_rst.set_low();
+    delay.delay_millis(10);
+    tp_rst.set_high();
+    delay.delay_millis(100);
+    let mut touch_dev = Cst9217::new(RefCellDevice::new(&bus));
+    let (mut seen_edges, mut touch_reads, mut touch_errors) = (0u32, 0u32, 0u32);
+    // Raw reports kept for the status line (a log line printed during a touch can be lost).
+    let (mut last_raw, mut first_press_raw, mut got_first_press) = ([0u8; 10], [0u8; 10], false);
+    let mut gestures = GestureLog::default();
+
     // Task 4: CO5300 on SPI2 (SCLK 38, CS 12, SIO0-3 = GPIO 4-7), reset on GPIO 39.
     let spi = Spi::new(
         peripherals.SPI2,
@@ -157,7 +208,8 @@ fn main() -> ! {
     let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
     let mut disp = Display::new(spi, rst, fb);
     let init = disp.init(&delay);
-    let mut scene = Scene::new(&mut disp);
+    let mut scene = (!TOUCH_TEST).then(|| Scene::new(&mut disp));
+    let mut touch_test = TOUCH_TEST.then(|| TouchTest::new(&mut disp));
     let first_flush = disp.flush();
 
     let now_us = || Instant::now().duration_since_epoch().as_micros();
@@ -171,6 +223,38 @@ fn main() -> ! {
     let mut sweep = false; // off for the sprite test: full brightness
     let mut bright = 0xD0u8; // value set by the init sequence
     let mut flushed = first_flush;
+
+    // Touch service: read the report only after INT fired, feed the paint test, log the first
+    // raw reports and every gesture. Runs once per frame and in the idle time before the
+    // frame deadline.
+    macro_rules! service_touch {
+        () => {{
+            if touch::pending(&mut seen_edges) {
+                match touch_dev.read_raw() {
+                    Ok(raw) => {
+                        touch_reads += 1;
+                        last_raw = raw;
+                        let p = cst9217::parse(&raw);
+                        if p.is_some() && !got_first_press {
+                            got_first_press = true;
+                            first_press_raw = raw;
+                        }
+                        if let Some(t) = touch_test.as_mut() {
+                            if let Some(g) = t.handle(&mut disp, p, now_us()) {
+                                gestures.record(g);
+                            }
+                        }
+                    }
+                    Err(_) => touch_errors += 1,
+                }
+            }
+            if let Some(t) = touch_test.as_mut() {
+                if let Some(g) = t.tick(&mut disp, now_us()) {
+                    gestures.record(g);
+                }
+            }
+        }};
+    }
 
     loop {
         let frame_start_us = now_us();
@@ -193,14 +277,16 @@ fn main() -> ! {
         }
 
         if disp_on {
-            // Task 6: move the sprite, then send only the rectangle that changed.
-            let t0 = Instant::now();
-            let dirty = scene.step(&mut disp);
-            draw_us += t0.elapsed().as_micros();
+            if let Some(scene) = scene.as_mut() {
+                // Task 6: move the sprite, then send only the rectangle that changed.
+                let t0 = Instant::now();
+                let dirty = scene.step(&mut disp);
+                draw_us += t0.elapsed().as_micros();
 
-            let t1 = Instant::now();
-            flushed = if FULL_FLUSH { disp.flush() } else { disp.flush_rect(dirty) };
-            flush_us += t1.elapsed().as_micros();
+                let t1 = Instant::now();
+                flushed = if FULL_FLUSH { disp.flush() } else { disp.flush_rect(dirty) };
+                flush_us += t1.elapsed().as_micros();
+            }
         }
         frames += 1;
 
@@ -235,9 +321,12 @@ fn main() -> ! {
 
         // Fixed frame rate: wait for the deadline; if the frame overran (e.g. a log line
         // blocked on the USB FIFO) resynchronise instead of racing to catch up.
+        service_touch!();
         let n = now_us();
         if n < next_deadline_us {
-            while now_us() < next_deadline_us {}
+            while now_us() < next_deadline_us {
+                service_touch!();
+            }
             next_deadline_us += FRAME_US;
         } else {
             overruns += 1;
@@ -250,10 +339,13 @@ fn main() -> ! {
             let fps_x10 = frames as u64 * 10_000 / elapsed_ms.max(1);
             let flush_ms_x10 = flush_us / frames.max(1) as u64 / 100;
             let draw_ms_x10 = draw_us / frames.max(1) as u64 / 100;
-            let restore_x10 = scene.restore_us / frames.max(1) as u64 / 100;
-            let blit_x10 = scene.blit_us / frames.max(1) as u64 / 100;
-            scene.restore_us = 0;
-            scene.blit_us = 0;
+            let (restore_us, blit_us) = scene.as_ref().map_or((0, 0), |s| (s.restore_us, s.blit_us));
+            let restore_x10 = restore_us / frames.max(1) as u64 / 100;
+            let blit_x10 = blit_us / frames.max(1) as u64 / 100;
+            if let Some(s) = scene.as_mut() {
+                s.restore_us = 0;
+                s.blit_us = 0;
+            }
             let busy_ms_x10 = busy_us / frames.max(1) as u64 / 100;
             let max_period_ms_x10 = max_period_us / 100;
             log_line!(
@@ -280,6 +372,26 @@ fn main() -> ! {
                 bright,
                 init,
                 flushed
+            );
+            log_line!(
+                delay,
+                "TCH edges={} int_low={} reads={} errors={} dots={}",
+                touch::edges(),
+                touch::int_low(),
+                touch_reads,
+                touch_errors,
+                touch_test.as_ref().map_or(0, |t| t.dots)
+            );
+            log_line!(delay, "TCH first_press={:02X?} last={:02X?}", first_press_raw, last_raw);
+            log_line!(
+                delay,
+                "GESTURES tap={} left={} right={} up={} down={} last={:?}",
+                gestures.tap,
+                gestures.left,
+                gestures.right,
+                gestures.up,
+                gestures.down,
+                gestures.last
             );
             let t = Instant::now().duration_since_epoch().as_millis();
             let mut scan = Line::new();

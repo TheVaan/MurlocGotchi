@@ -244,6 +244,17 @@ impl Display {
         }
     }
 
+    /// Filled disc (clipped to the screen).
+    pub fn fill_disc(&mut self, cx: i32, cy: i32, r: i32, color: u16) {
+        for y in (cy - r).max(0)..=(cy + r).min(HEIGHT as i32 - 1) {
+            for x in (cx - r).max(0)..=(cx + r).min(WIDTH as i32 - 1) {
+                if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r {
+                    self.fb[y as usize * WIDTH as usize + x as usize] = color;
+                }
+            }
+        }
+    }
+
     /// Circle outline of the given outer radius and thickness (pixels).
     pub fn circle_outline(&mut self, cx: i32, cy: i32, r: i32, thickness: i32, color: u16) {
         let (outer, inner) = (r * r, (r - thickness) * (r - thickness));
