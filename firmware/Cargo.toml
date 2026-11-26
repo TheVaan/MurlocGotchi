@@ -11,7 +11,8 @@ license = "MIT"
 esp-hal = { version = "1.0", features = ["esp32s3", "unstable", "psram"] }
 esp-bootloader-esp-idf = { version = "0.4", features = ["esp32s3"] }
 esp-backtrace = { version = "0.18", features = ["esp32s3", "panic-handler", "println"] }
-esp-println = { version = "0.16", features = ["esp32s3", "log-04"] }
+# No "colors": escape codes only add fragments that the USB-JTAG FIFO may drop.
+esp-println = { version = "0.16", default-features = false, features = ["esp32s3", "log-04", "auto", "critical-section"] }
 esp-alloc = "0.9"
 log = "0.4"
 murlocgotchi-hw-drivers = { path = "../crates/hw-drivers" }

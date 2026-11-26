@@ -5,5 +5,11 @@ target = "xtensa-esp32s3-none-elf"
 # `cargo run` flashes and opens the serial monitor (USB-CDC log).
 runner = "espflash flash --monitor --chip esp32s3"
 
+[env]
+# esp-println reads the log level at compile time; without it the USB log stays silent.
+ESP_LOG = "info"
+# The board has 8 MB octal PSRAM (ESP32-S3R8); esp-hal defaults to quad.
+ESP_HAL_CONFIG_PSRAM_MODE = "octal"
+
 [unstable]
 build-std = ["core", "alloc"]
