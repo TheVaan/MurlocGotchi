@@ -60,10 +60,20 @@ dependencies = [
 [[package]]
 name = "murlocgotchi-assets-format"
 version = "0.1.0"
+dependencies = [
+ "murlocgotchi-assets-format",
+]
 
 [[package]]
 name = "murlocgotchi-core"
 version = "0.1.0"
+
+[[package]]
+name = "murlocgotchi-gen-assets"
+version = "0.1.0"
+dependencies = [
+ "murlocgotchi-assets-format",
+]
 
 [[package]]
 name = "murlocgotchi-hw-drivers"
