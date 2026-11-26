@@ -54,6 +54,7 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Rücklesen geht nicht:** Opcode `0x03` + Adresse `00 reg 00` mit 0 oder 8 Dummy-Takten, einzeilig auf SIO0 oder SIO1, liefert für COLMOD (0x0C) und ID (0xDA) nur `00`. Diagnose also nur über das Bild
 - **Zeit pro Vollbild:** 24 ms Flush bei 40 MHz (≈ 18 MB/s), mit Zeichnen und PMU-Abfrage ≈ 36 fps ungebremst
 - **Tearing (beobachtet):** Das Panel liest sein RAM unsynchronisiert aus, während geschrieben wird; ein TE-Pin ist auf diesem Board nicht herausgeführt (keiner in der Pin-Liste, keiner in der ESPHome-Beschreibung). Ungebremste 36 fps ergeben ein unregelmäßiges Muster (Bild steht mal 1, mal 2 Refresh-Zeiten). Bei einem festen Raster von 33,3 ms (30 fps) bleibt ein Voreilen der oberen Bildhälfte etwa alle 6 s für ca. 0,5 s, weil Raster und Panel-Takt langsam gegeneinander driften. Abhilfe: nur geänderte Bereiche senden (Zeilenbänder liegen im Framebuffer zusammenhängend und gehen direkt per DMA raus), dann dauert der Flush wenige ms und die Tear-Zone schrumpft
+- **Helligkeit und Aus/An (geprüft):** `0x51` (ein Byte) dimmt sichtbar und sehr deutlich; eine Dreieckswelle 0xFF ↔ 0x10 über 6 s ist praktisch bis auf fast Schwarz abgedunkelt (im Minimum nach hellem Bild kaum noch erkennbar, die Augen brauchen Zeit; für die Praxis eher Werte ab ca. 0x20 verwenden). `0x28` schaltet das Panel aus, `0x29` wieder ein; das RAM bleibt erhalten, das Bild kommt unverändert zurück. Während „aus“ wird nicht geflusht
 - **Log stört die Animation:** Jede Log-Zeile blockiert auf dem USB-Puffer und kostet ein bis mehrere Bilder. Im Spike nur alle 10 s loggen; die Demo-Firmware soll im Normalbetrieb nicht loggen
 - **Init:** `INIT_SEQUENCE` aus `hw-drivers` läuft unverändert (Sleep-Out, 0xC4=0x80, COLMOD 0x55, TE, 0x53=0x20, Helligkeit, Display-On); Reset-Puls 10/20/120 ms
 
@@ -67,7 +68,8 @@ Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup
 ## Register (in `crates/hw-drivers`, host-getestet, Hardware-Abgleich offen)
 - AXP2101: Chip-ID 0x03 (0x4A), Status1 0x00 (Bit 5 VBUS, Bit 3 Akku vorhanden), Status2 0x01 (Bits 6:5 Laderichtung), LDO-Enable 0x90 (Bit 4 BLDO1), BLDO1-Spannung 0x96 ((mV−500)/100), IRQ-Enable 0x41, IRQ-Status 0x49 (Bit 3 kurz, Bit 2 lang), Akku-% 0xA4
   - **Auf dem Board geprüft (2026-11-26):** Chip-ID, BLDO1 3,3 V an, VBUS-Bit, Akku-vorhanden-Bit, Akku-% (100 % bei vollem Akku am USB), PWR-Kurzdruck (3 von 3 Drücken erkannt)
-  - **Noch nicht geprüft:** Lade-Flag (Akku war voll, `chg=false`), PWR-Langdruck, Verhalten ohne Akku
+  - PWR-Langdruck (geprüft): wird nach ca. 2 s Halten als `Long` gemeldet (2 von 2 Drücken); ein längeres Halten (Board schaltet sich ab) wurde nicht ausprobiert
+  - **Noch nicht geprüft:** Lade-Flag (Akku war voll, `chg=false`), Verhalten ohne Akku
 - PCF85063: Zeit ab Register 0x04, BCD, Bit 7 der Sekunden = Oszillator-Stopp
 - CST9217: Register 0xD000, 10 Byte, Quittung 0xAB nach dem Lesen
 - CO5300: Befehle siehe `co5300.rs` (0x11, 0x29, 0x2A/2B/2C, 0x3A, 0x51, 0x53, 0xC4)
