@@ -2,6 +2,7 @@
 use embedded_hal::i2c::I2c;
 
 pub const ADDR: u8 = 0x51;
+const REG_RAM_BYTE: u8 = 0x03;
 const REG_SECONDS: u8 = 0x04;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +140,18 @@ impl<I2C: I2c> Pcf85063<I2C> {
         Self { i2c }
     }
 
+    /// The chip's one byte of general-purpose RAM (register 0x03). It keeps its value as long as
+    /// the chip is powered, so it shows whether the RTC supply survived a power-off.
+    pub fn read_ram_byte(&mut self) -> Result<u8, I2C::Error> {
+        let mut b = [0];
+        self.i2c.write_read(ADDR, &[REG_RAM_BYTE], &mut b)?;
+        Ok(b[0])
+    }
+
+    pub fn write_ram_byte(&mut self, value: u8) -> Result<(), I2C::Error> {
+        self.i2c.write(ADDR, &[REG_RAM_BYTE, value])
+    }
+
     /// Returns `None` if the oscillator-stop flag is set (time invalid).
     pub fn read(&mut self) -> Result<Option<DateTime>, I2C::Error> {
         let mut raw = [0u8; 7];
@@ -212,6 +225,20 @@ mod tests {
         assert!(!DateTime { month: 13, ..ok }.is_plausible());
         assert!(!DateTime { hour: 24, ..ok }.is_plausible());
         assert!(!DateTime { year: 1999, ..ok }.is_plausible());
+    }
+
+    #[test]
+    fn ram_byte_roundtrip_uses_register_3() {
+        use embedded_hal_mock::eh1::i2c::{Mock, Transaction as T};
+        let exp = [
+            T::write(ADDR, vec![0x03, 0xA5]),
+            T::write_read(ADDR, vec![0x03], vec![0xA5]),
+        ];
+        let mut i2c = Mock::new(&exp);
+        let mut rtc = Pcf85063::new(i2c.clone());
+        rtc.write_ram_byte(0xA5).unwrap();
+        assert_eq!(rtc.read_ram_byte().unwrap(), 0xA5);
+        i2c.done();
     }
 
     #[test]

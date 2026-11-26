@@ -4,6 +4,9 @@ use embedded_hal::i2c::I2c;
 pub const ADDR: u8 = 0x34;
 /// Value of the chip-ID register on an AXP2101.
 pub const EXPECTED_CHIP_ID: u8 = 0x4A;
+const REG_COMMON_CONFIG: u8 = 0x10; // bit0 = soft power off
+const REG_PWRON_STATUS: u8 = 0x20;
+const REG_PWROFF_STATUS: u8 = 0x21;
 const REG_STATUS1: u8 = 0x00; // bit5 = VBUS good, bit3 = battery present
 const REG_CHIP_ID: u8 = 0x03;
 const REG_STATUS2: u8 = 0x01; // bits 6:5 = charge direction (01 charging)
@@ -44,6 +47,34 @@ impl<I2C: I2c> Axp2101<I2C> {
     fn modify(&mut self, reg: u8, f: impl FnOnce(u8) -> u8) -> Result<(), I2C::Error> {
         let v = self.read(reg)?;
         self.i2c.write(ADDR, &[reg, f(v)])
+    }
+
+    /// Turn the whole board off: all power channels are switched off (COMMON_CONFIG bit 0, as in
+    /// XPowersLib `shutdown()`). The PWR button switches it on again, in hardware. With USB
+    /// power present the PMU may come straight back.
+    pub fn shutdown(&mut self) -> Result<(), I2C::Error> {
+        self.modify(REG_COMMON_CONFIG, |v| v | 1)
+    }
+
+    /// Raw PWRON_STATUS (0x20): which source switched the PMU on at the last start.
+    pub fn power_on_source(&mut self) -> Result<u8, I2C::Error> {
+        self.read(REG_PWRON_STATUS)
+    }
+
+    /// Raw PWROFF_STATUS (0x21): which source switched the PMU off at the last shutdown.
+    pub fn power_off_source(&mut self) -> Result<u8, I2C::Error> {
+        self.read(REG_PWROFF_STATUS)
+    }
+
+    /// Raw register read, for diagnostics (e.g. watching the interrupt status registers).
+    pub fn raw_read(&mut self, reg: u8) -> Result<u8, I2C::Error> {
+        self.read(reg)
+    }
+
+    /// Raw register write, for diagnostics. Writing 1 bits to the interrupt status registers
+    /// (0x48..0x4A) clears them.
+    pub fn raw_write(&mut self, reg: u8, value: u8) -> Result<(), I2C::Error> {
+        self.i2c.write(ADDR, &[reg, value])
     }
 
     /// Display power: must run BEFORE display init (OLED VDD hangs on BLDO1).
@@ -188,6 +219,30 @@ mod tests {
         assert!(p.battery_present().unwrap());
         assert!(!p.battery_present().unwrap());
         assert_eq!(p.chip_id().unwrap(), EXPECTED_CHIP_ID);
+        i2c.done();
+    }
+
+    #[test]
+    fn shutdown_sets_bit_0_and_keeps_the_other_bits() {
+        let exp = [
+            T::write_read(ADDR, vec![REG_COMMON_CONFIG], vec![0b0010_0100]),
+            T::write(ADDR, vec![REG_COMMON_CONFIG, 0b0010_0101]),
+        ];
+        let mut i2c = Mock::new(&exp);
+        Axp2101::new(i2c.clone()).shutdown().unwrap();
+        i2c.done();
+    }
+
+    #[test]
+    fn power_sources_are_read_from_0x20_and_0x21() {
+        let exp = [
+            T::write_read(ADDR, vec![0x20], vec![0x01]),
+            T::write_read(ADDR, vec![0x21], vec![0x40]),
+        ];
+        let mut i2c = Mock::new(&exp);
+        let mut p = Axp2101::new(i2c.clone());
+        assert_eq!(p.power_on_source().unwrap(), 0x01);
+        assert_eq!(p.power_off_source().unwrap(), 0x40);
         i2c.done();
     }
 
