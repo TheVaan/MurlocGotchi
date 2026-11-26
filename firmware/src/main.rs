@@ -13,9 +13,11 @@ mod anim;
 mod audio;
 mod clock;
 mod display;
+mod game;
 mod sd;
 mod scene;
 mod sleep;
+mod sounds;
 mod touch;
 
 use alloc::vec::Vec;
@@ -85,8 +87,10 @@ enum Demo {
     /// Task 12: the clock with the PWR button as the power control: short press = sleep, hold
     /// 3 s = off, a press wakes or switches on.
     Sleep,
+    /// The game itself: `murlocgotchi_core` and `murlocgotchi_ui` on the board (`game.rs`).
+    Game,
 }
-const DEMO: Demo = Demo::Sleep;
+const DEMO: Demo = Demo::Game;
 /// The demos that show the RTC clock.
 const SHOW_CLOCK: bool = matches!(DEMO, Demo::Clock | Demo::Sleep);
 
@@ -127,13 +131,13 @@ const LOG_EVERY_MS: u64 = 10_000;
 /// Over USB/IP the USB-Serial-JTAG FIFO is drained slowly and fragmented
 /// `println!` output loses bytes; one `write_str` per line survives.
 struct Line {
-    buf: [u8; 192],
+    buf: [u8; 360],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
-        Self { buf: [0; 192], len: 0 }
+        Self { buf: [0; 360], len: 0 }
     }
 
     fn emit(&self) {
@@ -293,7 +297,7 @@ fn main() -> ! {
     let mut touch_test = match DEMO {
         Demo::Touch => Some(TouchTest::new(&mut disp)),
         Demo::Clock | Demo::Anim | Demo::Sleep => Some(TouchTest::gestures_only()),
-        Demo::Sprite => None,
+        Demo::Sprite | Demo::Game => None,
     };
     let first_flush = disp.flush();
 
@@ -550,6 +554,20 @@ fn main() -> ! {
         }};
     }
     let mut first_status = true;
+
+    if DEMO == Demo::Game {
+        game::run(game::Board {
+            disp,
+            touch: touch_dev,
+            rtc,
+            pmu,
+            expander,
+            audio,
+            audio_ok: codec_init,
+            boot_unix: rtc_now.map_or(BUILD_UNIX, |d| d.to_unix()),
+            seen_edges,
+        });
+    }
 
     loop {
         let frame_start_us = now_us();
