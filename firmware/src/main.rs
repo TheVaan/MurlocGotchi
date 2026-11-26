@@ -22,7 +22,7 @@ use core::cell::RefCell;
 use core::fmt::Write;
 use anim::AnimTest;
 use audio::Audio;
-use display::{Display, PIXELS};
+use display::{rgb565, Display, Rect, PIXELS};
 use embedded_hal::i2c::I2c as _;
 use embedded_sdmmc::Timestamp;
 use scene::Scene;
@@ -46,6 +46,8 @@ use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
 use murlocgotchi_hw_drivers::es8311::Es8311;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
+use murlocgotchi_hw_drivers::qmi8658::{self, Qmi8658};
+use murlocgotchi_hw_drivers::shake::{magnitude_mg, ShakeDetector};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -73,7 +75,7 @@ enum Demo {
     Clock,
     Anim,
 }
-const DEMO: Demo = Demo::Anim;
+const DEMO: Demo = Demo::Clock;
 
 /// Unix time of the flash (set by `MG_BUILD_UNIX`, see `build.rs`): start time for an RTC
 /// that has lost its time.
@@ -320,6 +322,17 @@ fn main() -> ! {
         a.play(audio::JINGLE, Instant::now().duration_since_epoch().as_micros());
     }
 
+    // Task 11: QMI8658 accelerometer (I2C 0x6B), polled in the idle time of the main loop.
+    let mut imu = Qmi8658::new(RefCellDevice::new(&bus));
+    let imu_init = imu.init(&mut Delay::new());
+    let imu_ok = imu_init.is_ok();
+    let imu_state = alloc::format!("{:?}", imu_init);
+    let mut shake = ShakeDetector::new();
+    let (mut imu_last_us, mut imu_samples, mut imu_errors, mut shakes) = (0u64, 0u32, 0u32, 0u32);
+    let mut imu_mg = [0i32; 3];
+    let mut shake_pending = false;
+    let mut banner_until_us = 0u64;
+
     // microSD: the task 10 self test (blocks for a few seconds, once) or, for the animation demo
     // (task 10b), open the card and the test animation. File time stamps use the local time
     // shown by the clock.
@@ -412,6 +425,28 @@ fn main() -> ! {
         }};
     }
 
+    // IMU service: read a new accelerometer sample about every 8 ms (125 Hz) and feed the shake
+    // detector. Runs once per frame and in the idle time before the frame deadline.
+    macro_rules! service_imu {
+        () => {{
+            if imu_ok && now_us().saturating_sub(imu_last_us) >= 8_000 {
+                imu_last_us = now_us();
+                match imu.read_accel() {
+                    Ok(Some(raw)) => {
+                        imu_mg = qmi8658::accel_to_mg(raw);
+                        imu_samples += 1;
+                        if shake.update((now_us() / 1000) as u32, imu_mg) {
+                            shakes += 1;
+                            shake_pending = true;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => imu_errors += 1,
+                }
+            }
+        }};
+    }
+
     // Status log line that keeps the audio buffer topped up: a plain log line waits 20 ms for the
     // USB FIFO, a block of them lets the 64 ms DMA buffer run dry (heard as stutter).
     macro_rules! slog {
@@ -468,6 +503,26 @@ fn main() -> ! {
             }
         }
         frames += 1;
+
+        // Task 11: a shake plays a chirp and shows a yellow bar at the top for 0.6 s.
+        if shake_pending {
+            shake_pending = false;
+            if codec_init {
+                if let Some(a) = audio.as_mut() {
+                    a.play(audio::SHAKE, now_us());
+                }
+            }
+            if disp_on && DEMO == Demo::Clock {
+                disp.fill_rect(133, 40, 200, 24, rgb565(255, 200, 0));
+                let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
+                banner_until_us = now_us() + 600_000;
+            }
+        }
+        if banner_until_us != 0 && now_us() >= banner_until_us {
+            banner_until_us = 0;
+            disp.fill_rect(133, 40, 200, 24, rgb565(0, 0, 0));
+            let _ = disp.flush_rect(Rect::new(133, 40, 200, 24));
+        }
 
         // Task 8: swipes set the RTC (left/right -/+ 1 minute, down/up -/+ 1 hour).
         if let Some(g) = pending_gesture.take() {
@@ -567,11 +622,13 @@ fn main() -> ! {
         // blocked on the USB FIFO) resynchronise instead of racing to catch up.
         service_touch!();
         service_audio!();
+        service_imu!();
         let n = now_us();
         if n < next_deadline_us {
             while now_us() < next_deadline_us {
                 service_touch!();
                 service_audio!();
+                service_imu!();
             }
             next_deadline_us += FRAME_US;
         } else {
@@ -668,6 +725,20 @@ fn main() -> ! {
                 a.window = Default::default();
             }
             if DEMO != Demo::Anim {
+                log_line!(
+                    delay,
+                    "IMU {} accel=[{},{},{}]mg |a|={}mg rate={}Hz peak={}mg shakes={} errors={}",
+                    imu_state,
+                    imu_mg[0],
+                    imu_mg[1],
+                    imu_mg[2],
+                    magnitude_mg(imu_mg),
+                    imu_samples as u64 * 1000 / elapsed_ms.max(1),
+                    shake.take_peak(),
+                    shakes,
+                    imu_errors
+                );
+                imu_samples = 0;
                 log_line!(
                     delay,
                     "AUDIO i2s={:?} codec_probe={} codec_init={} pa={} played={} frames={} free={} dma_errors={}",

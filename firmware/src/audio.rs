@@ -37,6 +37,8 @@ const PA_STARTUP_US: u64 = 150_000;
 // between notes so they can be told apart.
 pub const TAP: &[Note] = &[note(880, 60)];
 pub const SWIPE: &[Note] = &[note(784, 60), note(0, 20), note(988, 80)];
+/// Played when the device is shaken (task 11): three rising chirps.
+pub const SHAKE: &[Note] = &[note(784, 60), note(0, 25), note(988, 60), note(0, 25), note(1319, 120)];
 /// Steady soft ticks (task 10b): a refill that comes too late is audible as a stutter in it.
 pub const AMBIENT: &[Note] = &[
     note(659, 100),
