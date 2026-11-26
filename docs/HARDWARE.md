@@ -19,7 +19,7 @@ Quelle: TamaPoke `pin_config.h` (auf dem Board verifiziert), Arduino_GFX, Sensor
 | CST9217 Touch | 0x5A |
 | ES8311 Audio | 0x18 |
 | AXP2101 PMU | 0x34 (geprüft: antwortet, Chip-ID 0x4A) |
-| PCF85063 RTC | 0x51 (antwortet; Register noch nicht geprüft) |
+| PCF85063 RTC | 0x51 (geprüft: Zeit lesen und setzen, hält über MCU-Reset) |
 | QMI8658 IMU | 0x6B (antwortet; Zuordnung vermutet, Chip-ID noch nicht gelesen) |
 | TCA9554 IO-Expander | 0x20 (antwortet; Zuordnung vermutet) |
 | ES7210 Mikrofon-ADC | 0x40 (antwortet; wird nicht verwendet) |
@@ -71,6 +71,15 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Falle 2: I2C-Software-Timeout setzen.** esp-hal blockiert im Standard ohne Software-Timeout für immer. `Config::with_software_timeout(SoftwareTimeout::Transaction(Duration::from_millis(50)))` macht aus dem Einfrieren einen Fehler. Gilt für den ganzen Bus (auch PMU, RTC)
 - **Gesten:** `GestureDetector` aus `hw-drivers`: unter 60 px Bewegung = Tap, sonst Wisch in der dominanten Achse. Ein Finger gilt nach 120 ms ohne Report als losgelassen. Auf dem Board erkannt: Tap, Wisch links, rechts, hoch, runter (je Richtung mehrfach, ohne Fehlklassifikation)
 
+## RTC PCF85063 (geprüft am 2026-11-26)
+- **Lesen und Setzen:** 7 Byte ab Register 0x04, genau wie im Treiber. Gelesene Werte waren sofort plausibel (Datum, Wochentag, 24-h-Zeit); Setzen per Schreiben ab 0x04 mit Sekunden-Bit 7 = 0 funktioniert (Zeit sofort danach wieder lesbar)
+- **Beim ersten Lesen** hielt die RTC bereits einen gültigen, aber falschen Wert (`2026-01-01 03:03:51` UTC, vermutlich aus früherer Nutzung) und lief korrekt weiter. Eine reine „Oszillator-Stopp-Flag“-Prüfung reicht deshalb nicht: Die Firmware setzt die Zeit auch bei Werten vor 2025 oder außerhalb des Kalenderbereichs (`DateTime::is_plausible`), und nur eine plausible Zeit bleibt unverändert erhalten
+- **Persistenz (geprüft):** Die Zeit überlebt einen MCU-Reset (Watchdog-Reset beim Flashen und RESET-Taste). Gemessen als Abstand RTC − Host-Uhr: −245 s vor dem Neustart, −245 s danach, ebenfalls unverändert über mehr als 5 Minuten (Auflösung ±10 s). Dabei war der Akku angeschlossen; ein Test ohne Akku und ohne USB (echter Stromverlust der RTC) wurde nicht gemacht
+- **Zeitzone:** Die RTC speichert UTC. Die Uhr-Demo (`firmware/src/clock.rs`) zeigt UTC + 1 h (`DISPLAY_OFFSET_S`, Winterzeit); die Sommerzeit ist im Spike nicht umgesetzt
+- **Startzeit nach Verlust:** `MG_BUILD_UNIX` (Zeitpunkt des Flashens, vom Skript per `date +%s` gesetzt, sonst Zeit des Builds) in `firmware/build.rs`. Die WSL-Uhr kann nach Ruhezustand von Windows abweichen; bei diesem Test stimmten Windows- und WSL-Uhr überein
+- **Bedienung der Demo:** PWR-Langdruck stellt die RTC auf Flash-Zeit + Laufzeit seit dem Start; Wischen stellt sie (links/rechts −/+ 1 Minute, runter/hoch −/+ 1 Stunde)
+- **Offen:** Die RTC steht derzeit etwa 4 Minuten falsch (Abweichung konstant; Ursache vermutlich das Verstellen per Wischen beim Test, nicht aus dem Log belegt). Der Langdruck stellt sie wieder richtig. Eine Messung der Gangabweichung über Stunden fehlt
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
@@ -83,7 +92,7 @@ Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup
   - **Auf dem Board geprüft (2026-11-26):** Chip-ID, BLDO1 3,3 V an, VBUS-Bit, Akku-vorhanden-Bit, Akku-% (100 % bei vollem Akku am USB), PWR-Kurzdruck (3 von 3 Drücken erkannt)
   - PWR-Langdruck (geprüft): wird nach ca. 2 s Halten als `Long` gemeldet (2 von 2 Drücken); ein längeres Halten (Board schaltet sich ab) wurde nicht ausprobiert
   - **Noch nicht geprüft:** Lade-Flag (Akku war voll, `chg=false`), Verhalten ohne Akku
-- PCF85063: Zeit ab Register 0x04, BCD, Bit 7 der Sekunden = Oszillator-Stopp
+- PCF85063 (geprüft): Zeit ab Register 0x04 (7 Byte Sekunde…Jahr, BCD, 24 h), Bit 7 der Sekunden = Oszillator-Stopp; Details im Abschnitt „RTC PCF85063“
 - CST9217 (geprüft): Register 0xD000 lesen (10 Byte), danach `D0 00 AB` schreiben (Quittung); Details im Abschnitt „Touch CST9217“
 - CO5300: Befehle siehe `co5300.rs` (0x11, 0x29, 0x2A/2B/2C, 0x3A, 0x51, 0x53, 0xC4)
 
