@@ -38,7 +38,7 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 2. **CO5300 (geprüft):** QSPI **40 MHz** (80 MHz verfälscht das Bild, siehe Display-Abschnitt unten), 466×466, Spalten-Offset 6 (Kreis am Rand voll sichtbar), RGB565-Vollbild = 434 KB → PSRAM
 3. **I2C geteilt** zwischen Touch, AXP2101, PCF85063, ES8311, QMI8658, TCA9554
 4. **CST9217:** erste Init schlägt manchmal fehl; nach der ID-Abfrage bleibt der Chip im Kommandomodus → Reset nach dem Init; X und Y spiegeln (Panel 180° gedreht); nur lesen, wenn INT ausgelöst hat
-5. **ES8311:** MCLK = GPIO 42; Init-Sequenz aus TamaPoke `audio.cpp`
+5. **ES8311 (geprüft):** MCLK = GPIO 42, Init-Sequenz aus TamaPoke `audio.cpp`; der Codec nimmt seinen Takt aus dem BCLK. Details im Abschnitt „Audio ES8311“
 6. **AXP2101:** Akkustand höchstens alle ~2 s abfragen (`BatteryCache`), sonst flackert die Anzeige
 7. **PSRAM (geprüft):** Das Board hat 8 MB **Octal**-PSRAM. esp-hal 1.0 nimmt standardmäßig `quad`; deshalb `ESP_HAL_CONFIG_PSRAM_MODE = "octal"` in `firmware/.cargo/config.toml`. Die 434-KB-Framebuffer-Allokation (`Vec<u16>`, 466×466) funktioniert damit. Die esp-hal-Docs verlangen für PSRAM-Code einen Release-Build
 8. **USB-Log:** `esp-println` liest das Log-Level zur Compile-Zeit aus `ESP_LOG` (gesetzt in `.cargo/config.toml`); ohne die Variable bleibt das Log stumm
@@ -80,6 +80,16 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Bedienung der Demo:** PWR-Langdruck stellt die RTC auf Flash-Zeit + Laufzeit seit dem Start; Wischen stellt sie (links/rechts −/+ 1 Minute, runter/hoch −/+ 1 Stunde)
 - **Offen:** Die RTC steht derzeit etwa 4 Minuten falsch (Abweichung konstant; Ursache vermutlich das Verstellen per Wischen beim Test, nicht aus dem Log belegt). Der Langdruck stellt sie wieder richtig. Eine Messung der Gangabweichung über Stunden fehlt
 
+## Audio ES8311 + I2S (geprüft am 2026-11-26)
+- **Verdrahtung:** I2S0, BCLK GPIO 9, WS GPIO 45, DOUT (zum Codec) GPIO 8, MCLK GPIO 42 (läuft, wird vom Init aber nicht gebraucht), Verstärker (PA) GPIO 46 (High = an), Codec I2C 0x18. DIN (GPIO 10, Mikrofon) bleibt unbenutzt. DMA-Kanal 1 (Kanal 0 gehört dem Display)
+- **Format:** 16 kHz, 16 Bit, Stereo (links = rechts), Codec als I2S-Slave. esp-hal 1.0 kennt im Master nur TDM; `Config::new_tdm_philips()` + `DataFormat::Data16Channel16` + `Channels::STEREO` entspricht bei zwei Kanälen dem normalen I2S. Gemessen: 160 085 Frames in 10 s, 2,4 Mio. in ca. 150 s, 0 DMA-Fehler
+- **Codec-Init (aus TamaPoke `audio.cpp`, dort auf diesem Board verifiziert):** I2S muss **vorher** laufen (BCLK/WS da). Zwei Dinge machen den Ton erst hörbar: `reg01 = 0xBF` (Takt aus BCLK, kein externer MCLK) und `reg44 = 0x58` (interne Referenz für den DAC). Ohne beide antwortet der Codec nur auf I2C. Die komplette Sequenz steht als Tabelle in `hw-drivers::es8311::INIT` (Host-Tests prüfen Reihenfolge und Masken)
+- **Falle 1: Der Verstärker braucht ca. 100 ms zum Hochlaufen.** Mit nur 6 ms Wartezeit nach dem Einschalten von GPIO 46 (wie in der Referenz) gingen die ersten 60 bis 100 ms jedes Tons verloren: Der erste Jingle-Ton fehlte, ein 60-ms-Piep war gar nicht zu hören, nach dem ersten Ton waren alle weiteren sauber. Lösung: nach dem Einschalten 150 ms Stille streamen (nicht blockierend) und den Verstärker nach dem letzten Ton noch 5 s anlassen, damit schnelle Folgetöne ohne Vorlauf erklingen. Mit angeschaltetem Verstärker im Leerlauf ist nichts zu hören (kein Rauschen, kein Brummen), mit abgeschaltetem ebenfalls nicht
+- **Falle 2: esp-hal meldet freien Platz im zirkulären DMA nur in ganzen Deskriptoren** (Standard 4092 Byte = 64 ms). Wer nur dann nachfüllt, wenn weniger als ein Teil des Puffers belegt ist (Vorlauf-Limit), füllt nie nach: `frames` blieb bei 0, der Verstärker ging nie aus. Lösung: kleiner Puffer (4096 Byte = 64 ms) mit kleinen Deskriptoren (`dma_circular_buffers_chunk_size!(0, 4096, 1024)`, 16 ms Granularität) und immer alles Freie nachfüllen. Nachfüllen mindestens alle ca. 48 ms (Hauptschleife und Wartezeit vor dem Frame-Raster erledigen das); ein hängender Aufruf wiederholt sonst den Puffer
+- **Kurze und tiefe Töne:** Ein 880-Hz-Piep mit 20 ms ist nicht zu hören, ab ca. 40 ms schon. Töne unter ca. 600 Hz sind auf dem kleinen Lautsprecher schwach. Für Rückmeldungen mindestens 60 ms und Pausen zwischen Noten, sonst lassen sich Noten nicht zählen
+- **Lautstärke:** Rechteck mit Amplitude 3500 von 32767 (ca. −19 dBFS) und DAC-Lautstärke `0xBF` (≈ 0 dB) ist angenehm; die Töne haben 64 Samples Anstieg und 96 Samples Abfall gegen Knacken (`hw-drivers::tone`)
+- **Auslöser in der Demo:** Jingle beim Start (vier Töne), kurzer Piep bei jedem Tipper, zwei Töne bei jedem Wisch. Gemessen: 29 Töne = 1 Jingle + 17 Tipper + 11 Wischer, Verstärker im Leerlauf aus
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
@@ -98,3 +108,5 @@ Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup
 
 ## Credits
 Init-Sequenzen und Register-Wissen angelehnt an TamaPoke (MIT), Arduino_GFX (`Arduino_CO5300.cpp`), SensorLib (CST92xx) und Espressif esp-bsp (ES8311).
+
+Übernommen und portiert: die **ES8311-Init-Sequenz** (`hw-drivers::es8311::INIT`) stammt aus TamaPoke `audio.cpp` (MIT), das sie aus dem Espressif-esp-bsp-Treiber übernommen und auf diesem Board verifiziert hat; die Pinbelegung (I2S, PA) aus TamaPoke `pin_config.h`.
