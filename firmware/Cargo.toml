@@ -18,6 +18,7 @@ log = "0.4"
 critical-section = "1.2"
 embedded-hal = "1.0"
 embedded-hal-bus = "0.3"
+embedded-sdmmc = { version = "0.10", default-features = false }
 murlocgotchi-hw-drivers = { path = "../crates/hw-drivers" }
 
 [profile.release]
