@@ -2,7 +2,10 @@
 use embedded_hal::i2c::I2c;
 
 pub const ADDR: u8 = 0x34;
-const REG_STATUS1: u8 = 0x00; // bit5 = VBUS good
+/// Value of the chip-ID register on an AXP2101.
+pub const EXPECTED_CHIP_ID: u8 = 0x4A;
+const REG_STATUS1: u8 = 0x00; // bit5 = VBUS good, bit3 = battery present
+const REG_CHIP_ID: u8 = 0x03;
 const REG_STATUS2: u8 = 0x01; // bits 6:5 = charge direction (01 charging)
 const REG_LDO_ONOFF0: u8 = 0x90; // bit4 = BLDO1
 const REG_BLDO1_VOLT: u8 = 0x96; // (mV - 500) / 100
@@ -77,6 +80,15 @@ impl<I2C: I2c> Axp2101<I2C> {
 
     pub fn usb_present(&mut self) -> Result<bool, I2C::Error> {
         Ok(self.read(REG_STATUS1)? & (1 << 5) != 0)
+    }
+
+    pub fn battery_present(&mut self) -> Result<bool, I2C::Error> {
+        Ok(self.read(REG_STATUS1)? & (1 << 3) != 0)
+    }
+
+    /// Raw chip-ID register; the AXP2101 reports 0x4A.
+    pub fn chip_id(&mut self) -> Result<u8, I2C::Error> {
+        self.read(REG_CHIP_ID)
     }
 
     pub fn is_charging(&mut self) -> Result<bool, I2C::Error> {
@@ -161,6 +173,21 @@ mod tests {
         let mut p = Axp2101::new(i2c.clone());
         assert!(p.is_charging().unwrap());
         assert!(p.usb_present().unwrap());
+        i2c.done();
+    }
+
+    #[test]
+    fn battery_present_and_chip_id() {
+        let exp = [
+            T::write_read(ADDR, vec![REG_STATUS1], vec![0b0000_1000]),
+            T::write_read(ADDR, vec![REG_STATUS1], vec![0b0010_0000]),
+            T::write_read(ADDR, vec![REG_CHIP_ID], vec![EXPECTED_CHIP_ID]),
+        ];
+        let mut i2c = Mock::new(&exp);
+        let mut p = Axp2101::new(i2c.clone());
+        assert!(p.battery_present().unwrap());
+        assert!(!p.battery_present().unwrap());
+        assert_eq!(p.chip_id().unwrap(), EXPECTED_CHIP_ID);
         i2c.done();
     }
 
