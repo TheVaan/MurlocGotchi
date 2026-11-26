@@ -35,7 +35,7 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 
 ## Stolperfallen
 1. **Display-Strom:** OLED-VDD hängt an BLDO1; ohne 3,3 V davor bleibt das Panel nach einem PMU-Reset schwarz
-2. **CO5300:** QSPI 80 MHz (bei Bildfehlern 40 MHz), 466×466, Spalten-Offset 6, RGB565-Vollbild = 434 KB → PSRAM
+2. **CO5300 (geprüft):** QSPI **40 MHz** (80 MHz verfälscht das Bild, siehe Display-Abschnitt unten), 466×466, Spalten-Offset 6 (Kreis am Rand voll sichtbar), RGB565-Vollbild = 434 KB → PSRAM
 3. **I2C geteilt** zwischen Touch, AXP2101, PCF85063, ES8311, QMI8658, TCA9554
 4. **CST9217:** erste Init schlägt manchmal fehl; nach der ID-Abfrage bleibt der Chip im Kommandomodus → Reset nach dem Init; X und Y spiegeln (Panel 180° gedreht); nur lesen, wenn INT ausgelöst hat
 5. **ES8311:** MCLK = GPIO 42; Init-Sequenz aus TamaPoke `audio.cpp`
@@ -43,6 +43,17 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 7. **PSRAM (geprüft):** Das Board hat 8 MB **Octal**-PSRAM. esp-hal 1.0 nimmt standardmäßig `quad`; deshalb `ESP_HAL_CONFIG_PSRAM_MODE = "octal"` in `firmware/.cargo/config.toml`. Die 434-KB-Framebuffer-Allokation (`Vec<u16>`, 466×466) funktioniert damit. Die esp-hal-Docs verlangen für PSRAM-Code einen Release-Build
 8. **USB-Log:** `esp-println` liest das Log-Level zur Compile-Zeit aus `ESP_LOG` (gesetzt in `.cargo/config.toml`); ohne die Variable bleibt das Log stumm
 9. **USB-Log unter WSL/usbipd:** Der USB-Serial-JTAG-Puffer wird über USB/IP langsam geleert, zerstückelte `println!`-Ausgaben verlieren Bytes (es kamen nur Präfixe an). Zuverlässig ist eine Zeile pro Schreibaufruf (Stack-Puffer, `esp_println::print!("{}", zeile)`), ohne Farbcodes (Feature `colors` aus)
+
+## Display CO5300 über QSPI (geprüft am 2026-11-26)
+- **Verdrahtung:** SPI2, SCLK 38, CS 12, SIO0–3 = GPIO 4/5/6/7 (alle über die GPIO-Matrix), RST 39; esp-hal `Spi` + `with_dma(DMA_CH0)`, Modus 0
+- **Befehle:** ein Befehl = Opcode `0x02`, Adresse `00 cmd 00` (24 Bit), Daten einzeilig; alles mit `half_duplex_write` auf `DataMode::Single`
+- **Pixel:** Opcode `0x32` einzeilig, Adresse `00 2C 00` beim ersten Block, `00 3C 00` für jeden Folgeblock (Fortsetzung), Daten auf vier Leitungen (`DataMode::Quad`). Ein esp-hal-DMA-Transfer fasst höchstens 32 736 Byte; ein Vollbild sind 14 Blöcke mit je eigenem CS
+- **Quelle direkt aus dem PSRAM:** `DmaTxBuf` über Teilstücke des Framebuffers (`unsafe`-Slices, jeder Block wird mit `wait()` abgeschlossen), esp-hal schreibt den Daten-Cache dabei selbst zurück. Kein Bounce-Puffer nötig
+- **Byte-Reihenfolge:** Das Panel erwartet RGB565 mit dem High-Byte zuerst. Der Framebuffer (`Vec<u16>`) hält deshalb Pixel byte-vertauscht (`rgb565()` in `firmware/src/display.rs`), sonst stimmen Farben nicht
+- **Takt:** **80 MHz geht nicht.** Das Bild ist dann verfälscht (nur Schwarz, Weiß, Grün, Pink, Blau in falschen Mustern; das orange Quadrat blinkt rosa), obwohl jeder Transfer `Ok` meldet und 60 fps gemessen werden. 40 MHz ist sauber. Dazwischen gibt es nichts: der SPI-Teiler von esp-hal geht von 80 MHz in ganzzahligen Schritten
+- **Rücklesen geht nicht:** Opcode `0x03` + Adresse `00 reg 00` mit 0 oder 8 Dummy-Takten, einzeilig auf SIO0 oder SIO1, liefert für COLMOD (0x0C) und ID (0xDA) nur `00`. Diagnose also nur über das Bild
+- **Zeit pro Vollbild:** 24 ms Flush bei 40 MHz (≈ 18 MB/s), mit Zeichnen und PMU-Abfrage ≈ 36 fps
+- **Init:** `INIT_SEQUENCE` aus `hw-drivers` läuft unverändert (Sleep-Out, 0xC4=0x80, COLMOD 0x55, TE, 0x53=0x20, Helligkeit, Display-On); Reset-Puls 10/20/120 ms
 
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
