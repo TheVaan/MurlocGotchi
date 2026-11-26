@@ -11,10 +11,14 @@ pub mod actions;
 pub mod game;
 pub mod night;
 pub mod rng;
+pub mod save;
+pub mod settings;
 pub mod time;
 pub mod values;
 
 pub use actions::{ActionError, Outcome};
 pub use game::{Advance, Area, Catchup, Game, Needs, SleepOrigin, Stage};
 pub use night::InvalidTimezone;
+pub use save::{DecodeError, LoadError, Loaded, SaveData};
+pub use settings::{Language, Settings};
 pub use rng::{Rng, XorShift32};
