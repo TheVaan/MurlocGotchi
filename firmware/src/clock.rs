@@ -27,6 +27,17 @@ fn digit(d: &mut Display, x: i32, y: i32, w: i32, h: i32, t: i32, value: u8, col
     seg(d, 6, x + t, y + t + vh, w - 2 * t, t); // g
 }
 
+/// Draw `value` with `digits` seven-segment digits (14 x 24 px) at (x, y): feedback numbers
+/// without a font. Returns the area covered.
+pub fn draw_number(d: &mut Display, x: i32, y: i32, value: u32, digits: usize, color: u16) -> Rect {
+    let mut v = value;
+    for i in (0..digits).rev() {
+        digit(d, x + i as i32 * 20, y, 14, 24, 3, (v % 10) as u8, color);
+        v /= 10;
+    }
+    Rect::new(x, y, digits as i32 * 20, 24)
+}
+
 fn two_digits(d: &mut Display, x: i32, y: i32, w: i32, h: i32, t: i32, gap: i32, v: u8, c: u16) -> i32 {
     digit(d, x, y, w, h, t, v / 10, c);
     digit(d, x + w + gap, y, w, h, t, v % 10, c);

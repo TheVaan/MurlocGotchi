@@ -37,6 +37,42 @@ pub fn install(io: &mut Io<'static>, mut int_pin: Input<'static>) {
     io.set_interrupt_handler(on_touch_int);
 }
 
+/// Arm or disarm the INT pin as a light-sleep wake source (low level = a touch report is
+/// pending). The pin shares its interrupt-type register between the falling-edge interrupt and
+/// the wake-up, so the edge interrupt is switched off while armed and restored afterwards.
+pub fn set_wakeup(enable: bool) {
+    critical_section::with(|cs| {
+        if let Some(pin) = INT_PIN.borrow_ref_mut(cs).as_mut() {
+            if enable {
+                pin.unlisten();
+                let _ = pin.wakeup_enable(true, esp_hal::gpio::WakeEvent::LowLevel);
+            } else {
+                let _ = pin.wakeup_enable(false, esp_hal::gpio::WakeEvent::LowLevel);
+                pin.clear_interrupt();
+                pin.listen(Event::FallingEdge);
+            }
+        }
+    });
+}
+
+/// Wait (at most 2 s) until INT has been high for 100 ms, so that going to sleep with a touch
+/// still in progress does not wake up immediately. Returns whether INT is high.
+pub fn wait_idle(delay: &esp_hal::delay::Delay) -> bool {
+    let mut high_ms = 0;
+    for _ in 0..2000 {
+        if int_low() {
+            high_ms = 0;
+        } else {
+            high_ms += 1;
+            if high_ms >= 100 {
+                return true;
+            }
+        }
+        delay.delay_millis(1);
+    }
+    false
+}
+
 /// Number of INT falling edges since boot.
 pub fn edges() -> u32 {
     EDGES.load(Ordering::Relaxed)
