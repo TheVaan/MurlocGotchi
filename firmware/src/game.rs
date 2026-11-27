@@ -115,6 +115,22 @@ fn sound_gain(volume: u8) -> u16 {
     u16::from(volume.min(100)) * 163 / 100
 }
 
+/// Send the whole picture in strips and top up the sound buffer in between: sent in one piece it
+/// takes 36 ms, and the sound ring holds only 64 ms.
+fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Result<(), &'static str> {
+    const STRIP: i32 = 118; // rows per strip, an even number (the panel wants even starts)
+    let mut y = 0;
+    while y < 466 {
+        let h = (466 - y).min(STRIP);
+        disp.flush_rect(Rect::new(0, y, 466, h))?;
+        if let Some(a) = audio.as_mut() {
+            a.service(Instant::now().duration_since_epoch().as_micros());
+        }
+        y += h;
+    }
+    Ok(())
+}
+
 fn unix_at(base_unix: u64, base_ms: u64, ms: u64) -> u64 {
     base_unix + ms.saturating_sub(base_ms) / 1000
 }
@@ -123,6 +139,18 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let delay = Delay::new();
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let now_ms = || now_us() / 1000;
+    // Wait `$ms` milliseconds (a pause after a log line) and keep the sound buffer topped up.
+    macro_rules! pause_ms {
+        ($ms:expr) => {{
+            let end = now_us() + $ms * 1000;
+            while now_us() < end {
+                if let Some(a) = b.audio.as_mut() {
+                    a.service(now_us());
+                }
+                delay.delay_micros(300);
+            }
+        }};
+    }
 
     // The loading screen first, so there is something to look at while everything is read.
     let mut loading = LoadingScreen::new();
@@ -216,7 +244,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         let mut line = Line::new();
         let _ = write!(line, "game start: {} (store: {} slots from {}, writable {})\r\n", load_note, store.slots(), store.source, store.writable());
         line.emit();
-        delay.delay_millis(20);
+        pause_ms!(20);
     }
     // Diagnosis of the band at the top of the panel: what the frame buffer holds in its top rows,
     // and whether sending to the panel ever failed.
@@ -480,10 +508,15 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let t0 = Instant::now();
             {
                 let mut fb = Framebuffer::over(b.disp.fb(), true);
-                renderer.render(&app, &mut fb, &assets, unix, ms);
+                let audio = &mut b.audio;
+                renderer.render_with(&app, &mut fb, &assets, unix, ms, &mut || {
+                    if let Some(a) = audio.as_mut() {
+                        a.service(Instant::now().duration_since_epoch().as_micros());
+                    }
+                });
             }
             let t1 = Instant::now();
-            if let Err(e) = b.disp.flush() {
+            if let Err(e) = flush_full(&mut b.disp, &mut b.audio) {
                 flush_errors += 1;
                 last_flush_err = e;
             }
@@ -549,7 +582,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 selftest_note,
             );
             line.emit();
-            delay.delay_millis(20);
+            pause_ms!(20);
             let cs = assets.stats();
             let (files, kb, read_ms, fails) = assets.with_source(|s| s.as_ref().map_or((0, 0, 0, 0), |f| (f.files_read, f.bytes_read / 1024, f.read_us / 1000, f.failures)));
             let (audio_gap_us, audio_late, audio_min_queue_ms) = b.audio.as_mut().map_or((0, 0, 0), |a| a.take_gap_stats());
@@ -575,7 +608,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let _ = line.write_str("
 ");
             line.emit();
-            delay.delay_millis(20);
+            pause_ms!(20);
             (full_frames, part_frames, render_us, flush_us, part_render_us, part_flush_us) = (0, 0, 0, 0, 0, 0);
             (loops, overruns, max_loop_us) = (0, 0, 0);
         }
