@@ -58,6 +58,11 @@ impl<'a> Framebuffer<'a> {
         }
     }
 
+    /// Whether anything of the rectangle (x, y, w, h) lies inside the clip area.
+    pub fn touches_clip(&self, x: i32, y: i32, w: i32, h: i32) -> bool {
+        x < self.clip.2 && x + w > self.clip.0 && y < self.clip.3 && y + h > self.clip.1
+    }
+
     /// Limit drawing to the rectangle (x, y, w, h), or lift the limit with `None`.
     pub fn set_clip(&mut self, r: Option<(i32, i32, i32, i32)>) {
         self.clip = match r {
@@ -156,6 +161,29 @@ impl<'a> Framebuffer<'a> {
         }
     }
 
+    /// Like [`Self::copy_opaque`], but straight from the bytes of a raw picture file (RGB565, two
+    /// bytes per pixel, big endian): no decoding into a scratch buffer, and only the rows and
+    /// columns inside the clip are touched.
+    pub fn copy_opaque_be(&mut self, bytes: &[u8], w: usize, h: usize, x: i32, y: i32) {
+        let (sx0, sx1) = ((self.clip.0 - x).max(0), (self.clip.2 - x).min(w as i32));
+        let (sy0, sy1) = ((self.clip.1 - y).max(0), (self.clip.3 - y).min(h as i32));
+        if sx0 >= sx1 || sy0 >= sy1 || bytes.len() < w * h * 2 {
+            return;
+        }
+        let swap = self.swap;
+        let px = self.px_mut();
+        for sy in sy0..sy1 {
+            let src = &bytes[(sy as usize * w + sx0 as usize) * 2..(sy as usize * w + sx1 as usize) * 2];
+            let dst_start = (y + sy) as usize * W + (x + sx0) as usize;
+            let dst = &mut px[dst_start..dst_start + src.len() / 2];
+            for (i, d) in dst.iter_mut().enumerate() {
+                let pair = [src[2 * i], src[2 * i + 1]];
+                // a swapped buffer holds big-endian values: the file's byte order
+                *d = if swap { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) };
+            }
+        }
+    }
+
     /// Blend a sprite (native pixels with an alpha channel) at (x, y), clipped.
     pub fn draw_sprite(&mut self, pixels: &[u16], alpha: &[u8], w: usize, h: usize, x: i32, y: i32) {
         if self.clip == NO_CLIP {
@@ -239,6 +267,23 @@ mod tests {
             // dim also stays inside
             fb.dim(1, 2);
             assert_eq!(fb.get(0, 0), 0);
+        }
+    }
+
+    #[test]
+    fn copying_from_file_bytes_equals_copying_decoded_pixels() {
+        let (w, h) = (30usize, 20usize);
+        let pixels: Vec<u16> = (0..w * h).map(|i| (i as u16).wrapping_mul(2711).wrapping_add(5)).collect();
+        let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_be_bytes()).collect();
+        for swap in [false, true] {
+            for clip in [None, Some((100, 90, 12, 9)), Some((0, 0, 20, 20)), Some((440, 450, 40, 40))] {
+                let (mut a, mut b) = (Framebuffer::new(swap), Framebuffer::new(swap));
+                a.set_clip(clip);
+                b.set_clip(clip);
+                a.copy_opaque(&pixels, w, h, 95, 85);
+                b.copy_opaque_be(&bytes, w, h, 95, 85);
+                assert!(a.pixels() == b.pixels(), "swap {swap}, clip {clip:?}");
+            }
         }
     }
 
