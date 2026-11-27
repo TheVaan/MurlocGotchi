@@ -365,3 +365,101 @@ impl Drop for AnimSource {
         let _ = self.manager.close_volume(self.volume);
     }
 }
+
+/// The card kept open for reading asset files by path, e.g. `bg/a0d.mgi` (one directory level,
+/// FAT 8.3 names, see docs/planung/07). Used through `murlocgotchi_ui::CachedAssets`.
+pub struct SdFiles {
+    manager: Manager,
+    root: RawDirectory,
+    /// Files read completely so far, their bytes and the time the reads took.
+    pub files_read: u32,
+    pub bytes_read: u64,
+    pub read_us: u64,
+    /// Reads that failed for another reason than "file not found".
+    pub failures: u32,
+}
+
+/// Open the card for assets. Without a usable card (none inserted, no FAT volume) this returns
+/// `None` and the report lines say why; the game then runs with its stand-ins.
+pub fn open_assets(
+    spi3: SPI3<'static>,
+    sck: GPIO2<'static>,
+    mosi: GPIO1<'static>,
+    miso: GPIO3<'static>,
+    cs: GPIO41<'static>,
+    time: Timestamp,
+) -> (Option<SdFiles>, Vec<String>) {
+    let mut out = Vec::new();
+    let opened = open_card(&mut out, spi3, sck, mosi, miso, cs).and_then(|card| {
+        let manager = VolumeManager::new(card, FixedTime(time));
+        let volume = manager.open_raw_volume(VolumeIdx(0)).map_err(dbg)?;
+        let root = manager.open_root_dir(volume).map_err(dbg)?;
+        Ok(SdFiles { manager, root, files_read: 0, bytes_read: 0, read_us: 0, failures: 0 })
+    });
+    match opened {
+        Ok(files) => (Some(files), out),
+        Err(e) => {
+            out.push(format!("no usable card: {e}"));
+            (None, out)
+        }
+    }
+}
+
+impl SdFiles {
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        let (dir_name, file_name) = match path.split_once('/') {
+            Some((d, f)) => (Some(d), f),
+            None => (None, path),
+        };
+        let dir = match dir_name {
+            Some(d) => self.manager.open_dir(self.root, d).map_err(dbg)?,
+            None => self.root,
+        };
+        let result = self.read_in(dir, file_name);
+        if dir_name.is_some() {
+            let _ = self.manager.close_dir(dir);
+        }
+        result
+    }
+
+    fn read_in(&self, dir: RawDirectory, name: &str) -> Result<Vec<u8>, String> {
+        let file = self.manager.open_file_in_dir(dir, name, Mode::ReadOnly).map_err(dbg)?;
+        let result = (|| {
+            let len = self.manager.file_length(file).map_err(dbg)? as usize;
+            let mut buf = vec![0u8; len];
+            let mut done = 0;
+            while done < len {
+                let end = (done + CHUNK).min(len);
+                let n = self.manager.read(file, &mut buf[done..end]).map_err(dbg)?;
+                if n == 0 {
+                    return Err(String::from("unexpected end of file"));
+                }
+                done += n;
+            }
+            Ok(buf)
+        })();
+        let _ = self.manager.close_file(file);
+        result
+    }
+}
+
+impl murlocgotchi_ui::FileSource for SdFiles {
+    fn load(&mut self, path: &str) -> Option<Vec<u8>> {
+        let t = Instant::now();
+        let result = self.read_file(path);
+        self.read_us += t.elapsed().as_micros();
+        match result {
+            Ok(bytes) => {
+                self.files_read += 1;
+                self.bytes_read += bytes.len() as u64;
+                Some(bytes)
+            }
+            Err(e) => {
+                if !e.contains("NotFound") {
+                    self.failures += 1;
+                }
+                None
+            }
+        }
+    }
+}

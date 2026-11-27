@@ -765,3 +765,46 @@ fn the_signature_changes_with_what_is_visible_and_not_with_time_alone() {
     r.app.settings.language = Language::En;
     assert_ne!(r.app.visual_signature(r.now_unix), s1);
 }
+
+#[test]
+fn everything_that_is_preloaded_exists_among_the_generated_files() {
+    let a = assets();
+    let mut games = vec![Game::new(T0, Area::ALL[2])]; // an egg
+    for (stage, skin) in [(Stage::Baby, 0), (Stage::Baby, 1), (Stage::Murloc, 0), (Stage::Murloc, 1)] {
+        let mut g = Game::new(T0, Area::ALL[5]);
+        g.stage = stage;
+        g.skin = skin;
+        games.push(g);
+    }
+    for g in &games {
+        let paths = preload_paths(Some(g));
+        for p in &paths {
+            assert!(a.get(p).is_some(), "{p} is preloaded but not generated ({:?}, skin {})", g.stage, g.skin);
+        }
+        assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("d.mgi")));
+        assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("n.mgi")));
+    }
+    assert!(preload_paths(None).iter().all(|p| a.get(p).is_some()));
+}
+
+#[test]
+fn a_cache_in_front_of_the_files_draws_the_same_picture() {
+    struct Mem(&'static MemAssets);
+    impl FileSource for Mem {
+        fn load(&mut self, path: &str) -> Option<Vec<u8>> {
+            self.0.get(path).map(|b| b.to_vec())
+        }
+    }
+    let r = Rig::start_hatched(1);
+    let cached = CachedAssets::new(Mem(assets()), 3 * 1024 * 1024);
+    cached.prefetch(preload_paths(Some(r.game())).iter().map(String::as_str));
+    let draw = |a: &dyn Assets| {
+        let mut fb_buf = vec![0u16; W * H];
+        let mut fb = Framebuffer::over(&mut fb_buf, false);
+        Renderer::new().render(&r.app, &mut fb, a, r.now_unix, r.now_ms);
+        drop(fb);
+        fb_buf
+    };
+    assert!(draw(&cached) == draw(assets()), "the cache changed the picture");
+    assert!(cached.stats().hits > 0 && cached.stats().loads > 0);
+}
