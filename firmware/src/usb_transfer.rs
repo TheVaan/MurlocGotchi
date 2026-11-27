@@ -125,6 +125,8 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
     let mut size = 0u32;
     let mut failed: Option<&'static str> = None;
     let (mut last_rx, mut last_draw, mut last_pulse) = (now_ms(), now_ms(), now_ms());
+    // where the time of the current file went (milliseconds), reported with the OK
+    let (mut file_start, mut sd_us, mut draw_us) = (now_ms(), 0u64, 0u64);
 
     // A failure: tell the computer, show the reason (the game stays in the transfer, the computer
     // decides whether to go on or to stop).
@@ -143,8 +145,12 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
     macro_rules! flush_chunk {
         () => {{
             if let Some(w) = writer.as_ref() {
-                if failed.is_none() && !wbuf.is_empty() && sd.write(w, &wbuf).is_err() {
-                    failed = Some("write");
+                if failed.is_none() && !wbuf.is_empty() {
+                    let t = Instant::now();
+                    if sd.write(w, &wbuf).is_err() {
+                        failed = Some("write");
+                    }
+                    sd_us += t.elapsed().as_micros();
                 }
             }
             wbuf.clear();
@@ -183,6 +189,7 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                     current = path;
                     size = s;
                     wbuf.clear();
+                    (file_start, sd_us, draw_us) = (now, 0, 0);
                     writer = match sd.create(&current) {
                         Ok(w) => Some(w),
                         Err(_) => {
@@ -204,11 +211,15 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                     }
                     if now.saturating_sub(last_draw) >= PROGRESS_MS {
                         last_draw = now;
+                        let t = Instant::now();
                         show(&mut screen, disp, lang, &view, &text, now, Part::Progress);
+                        draw_us += t.elapsed().as_micros();
                     }
                     if now.saturating_sub(last_pulse) >= PULSE_MS {
                         last_pulse = now;
+                        let t = Instant::now();
                         show(&mut screen, disp, lang, &view, &text, now, Part::Pulse);
+                        draw_us += t.elapsed().as_micros();
                     }
                 }
                 Some(Event::End { crc_ok }) => {
@@ -222,10 +233,15 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                                 sd.delete(&current);
                                 fail!("crc");
                             } else {
-                                match sd.crc_of(&current) {
+                                let t = Instant::now();
+                                let checked = sd.crc_of(&current);
+                                let verify_ms = t.elapsed().as_millis();
+                                match checked {
                                     Ok((crc, len)) if crc == parser.crc() && len == size => {
                                         view.files_done += 1;
-                                        reply("OK");
+                                        // where the time went: the whole file, writing to the card,
+                                        // drawing, reading back (the rest is waiting for the data)
+                                        reply(&format!("OK total={} sd={} draw={} verify={}", now_ms() - file_start, sd_us / 1000, draw_us / 1000, verify_ms));
                                         last_draw = now_ms();
                                         show(&mut screen, disp, lang, &view, &text, last_draw, Part::Progress);
                                     }
