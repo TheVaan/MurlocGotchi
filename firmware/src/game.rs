@@ -46,7 +46,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{preload_paths, App, CachedAssets, Event, Framebuffer, Renderer};
+use murlocgotchi_ui::{preload_paths, App, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -84,6 +84,8 @@ const RTC_SYNC_MS: u64 = 60_000;
 /// After something changed, wait this long before writing to flash (several actions in a row
 /// become one write; a write stalls the loop for a moment).
 const SAVE_DEBOUNCE_MS: u64 = 10_000;
+/// While loading, the pulsing rune is redrawn at most this often.
+const LOADING_FRAME_MS: u64 = 40;
 /// A save is made at least this often while a game exists.
 const SAVE_EVERY_MS: u64 = 300_000;
 /// Run the power-loss self test of the store once after the start (it also reports in the log).
@@ -112,6 +114,15 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let now_ms = || now_us() / 1000;
 
+    // The loading screen first, so there is something to look at while everything is read.
+    let mut loading = LoadingScreen::new();
+    {
+        let mut fb = Framebuffer::over(b.disp.fb(), true);
+        loading.draw_background(&mut fb);
+        loading.draw_rune(&mut fb, now_ms());
+    }
+    let _ = b.disp.flush();
+
     let (mut store, found) = Store::open(b.flash);
     let mut renderer = Renderer::new();
     let assets = CachedAssets::new(b.sd.take(), CACHE_BYTES);
@@ -133,11 +144,25 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     };
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
+    // The rune keeps pulsing while the files are read: the card reports after every piece it reads.
     let mut preload_ms = {
         let t = Instant::now();
-        assets.prefetch(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str));
+        let mut last_frame_ms = 0u64;
+        assets.prefetch_with(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str), &mut || {
+            let ms = now_ms();
+            if ms.saturating_sub(last_frame_ms) >= LOADING_FRAME_MS {
+                last_frame_ms = ms;
+                {
+                    let mut fb = Framebuffer::over(b.disp.fb(), true);
+                    loading.draw_rune(&mut fb, ms);
+                }
+                let r = LoadingScreen::BOX;
+                let _ = b.disp.flush_rect(Rect::new(r.x, r.y, r.w, r.h));
+            }
+        });
         t.elapsed().as_millis()
     };
+    drop(loading);
     let start_events = {
         let ms = now_ms();
         let events = app.resume(b.boot_unix, ms, &mut rng);

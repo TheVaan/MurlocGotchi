@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! shot NAME                  write NAME.png (the screen as it is now)
+//! loading NAME MS            write NAME.png: the loading screen MS milliseconds into its pulse
 //! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
 //!                            title creature food0..food3 menu-clock menu-settings menu-close
 //!                            row0..row6 rowleft0..rowleft6 rowright0..rowright6
@@ -133,6 +134,14 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
             ["shot", name] => {
                 let path = out_dir.join(format!("{name}.png"));
                 if let Err(e) = sim.screenshot(&path) {
+                    return err(line, format!("cannot write {}: {e}", path.display()));
+                }
+                report.screenshots.push(path);
+            }
+            ["loading", name, ms] => {
+                let Ok(ms) = ms.parse::<u64>() else { return err(line, "loading needs a time in milliseconds") };
+                let path = out_dir.join(format!("{name}.png"));
+                if let Err(e) = sim.screenshot_loading(&path, ms) {
                     return err(line, format!("cannot write {}: {e}", path.display()));
                 }
                 report.screenshots.push(path);
