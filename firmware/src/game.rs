@@ -267,12 +267,20 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         let _ = b.disp.write_cmd(0x10, &[]); // sleep in
                         let _ = b.pmu.disable_display_rail();
                         touch::wait_idle(&delay);
+                        // The press that sent us to sleep must not wake us again: clear what the
+                        // PMU has latched of it (the short-press flag only comes on release).
+                        delay.delay_millis(50);
+                        let _ = b.pmu.poll_button();
                         // Nap, then look at the PWR button (only readable over I2C) and at the
                         // touch controller: the INT pulse that ends a nap can be over by the
                         // time we look, so the controller is asked whether a finger is down.
+                        // A short press can start and end between two looks at the pin, so the
+                        // PMU's latched press flag is read as well (it holds until read).
                         let by_touch = loop {
                             sleep::light_sleep(&mut b.lpwr, NAP_MS);
-                            if b.expander.read_input().is_ok_and(tca9554::pwr_pressed) {
+                            if b.expander.read_input().is_ok_and(tca9554::pwr_pressed)
+                                || b.pmu.poll_button().is_ok_and(|e| e.is_some())
+                            {
                                 break false;
                             }
                             if touch::int_low() || b.touch.read_raw().is_ok_and(|r| cst9217::parse(&r).is_some()) {
