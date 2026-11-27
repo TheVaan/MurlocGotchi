@@ -49,6 +49,12 @@ pub const TITLE: Rect = Rect::new(130, 96, 206, 30);
 /// The creature's frame (240 x 240); the frame is placed so its feet sit near y = 348.
 pub const CREATURE: Rect = Rect::new(113, 128, 240, 240);
 
+/// What is redrawn while the main screen animates: the union of everything the creature, the food
+/// flying to its mouth, the hearts and the bubbles can cover (a test measures it on the placeholder
+/// animations and checks the effects). A smaller area means less to draw and less to send to the
+/// panel. Real creatures with other proportions need their own, checked the same way.
+pub const CREATURE_ANIM: Rect = Rect::new(143, 118, 201, 237);
+
 /// Where the food is while the creature eats it: its center, `progress` from 0 (beside the creature)
 /// to 1 (at the mouth). The numbers follow the placeholder creature of `gen-assets` (its body, mouth
 /// and ground line, in the 240 x 240 frame); a test checks that the end point is on the open mouth.

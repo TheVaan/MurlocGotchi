@@ -837,3 +837,48 @@ fn the_food_ends_up_at_the_open_mouth_and_the_chosen_food_is_the_one_drawn() {
     assert!(eat_picture(0) != eat_picture(2));
     assert!(eat_picture(1) == eat_picture(1));
 }
+
+#[test]
+fn the_animated_area_covers_every_pixel_the_creature_and_its_effects_can_touch() {
+    let a = assets();
+    let inside = |x: i32, y: i32| CREATURE_ANIM.contains(x, y);
+    // every visible pixel of every frame of every animation
+    for stage in ['b', 'a'] {
+        for skin in 0..2 {
+            for anim in ["idle", "eat", "play", "sleep", "sad"] {
+                let bytes = a.get(&format!("spr/{stage}{skin}{anim}.mgi")).unwrap();
+                let img = murlocgotchi_assets_format::image::Image::parse(bytes.as_slice()).unwrap();
+                let (mut px, mut al) = (vec![0u16; 240 * 240], vec![0u8; 240 * 240]);
+                for f in 0..img.frames() {
+                    img.decode_frame(f, &mut px, &mut al).unwrap();
+                    for (i, &v) in al.iter().enumerate() {
+                        let (x, y) = (CREATURE.x + (i % 240) as i32, CREATURE.y + (i / 240) as i32);
+                        assert!(v == 0 || inside(x, y), "{stage}{skin}{anim} frame {f}: ({x}, {y}) is outside the animated area");
+                    }
+                }
+            }
+        }
+    }
+    // the effects: the food on its way (both stages), the rising heart, the bubbles
+    let corners = |r: Rect| [(r.x, r.y), (r.x + r.w - 1, r.y + r.h - 1)];
+    let mut effects = Vec::new();
+    for adult in [false, true] {
+        for step in 0..=5 {
+            let (x, y) = food_flight(adult, step as f32 * 0.2);
+            effects.push(Rect::new(x - ICON / 2, y - ICON / 2, ICON, ICON));
+        }
+    }
+    for rise in 0..=50 {
+        effects.push(Rect::new(CREATURE.x + 160, CREATURE.y + 40 - rise, ICON, ICON));
+    }
+    for (dx, dy) in [(40, 120), (150, 90), (95, 40)] {
+        for lift in [0, 29] {
+            effects.push(Rect::new(CREATURE.x + dx, CREATURE.y + dy - lift, ICON, ICON));
+        }
+    }
+    for r in effects {
+        for (x, y) in corners(r) {
+            assert!(inside(x, y), "an effect at ({}, {}, {}x{}) reaches outside the animated area", r.x, r.y, r.w, r.h);
+        }
+    }
+}

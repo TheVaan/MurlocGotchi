@@ -42,6 +42,19 @@ pub const MAGIC: [u8; 4] = *b"MGIM";
 pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 16;
 
+/// One piece of a run-length frame, see [`Image::walk_spans`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Span<'a> {
+    /// That many fully transparent pixels.
+    Clear(usize),
+    /// Opaque pixels, each its own color: two bytes per pixel, big endian.
+    Pixels(&'a [u8]),
+    /// That many opaque pixels of one color.
+    Solid(u16, usize),
+    /// Partly transparent pixels: three bytes per pixel, color (big endian) and alpha.
+    Blended(&'a [u8]),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
     Raw,
@@ -183,6 +196,49 @@ impl<'a> Image<'a> {
         }
         if self.has_alpha {
             alpha[..n].copy_from_slice(&bytes[n * 2..n * 3]);
+        }
+        Ok(())
+    }
+
+    /// Walk a run-length frame piece by piece, without decoding it into buffers (for drawing a
+    /// sprite straight into a frame buffer, skipping what is transparent or clipped). The pieces
+    /// come in reading order; they may run over the end of a row. A damaged frame reports an error
+    /// after some pieces were already handed out.
+    pub fn walk_spans(&self, frame: u16, mut f: impl FnMut(Span<'a>)) -> Result<(), FormatError> {
+        if self.encoding != Encoding::Rle {
+            return Err(FormatError::BadData);
+        }
+        let bytes = self.frame_bytes(frame)?;
+        let n = self.pixels();
+        let (mut at, mut pos) = (0usize, 0usize);
+        while pos < n {
+            let token = *bytes.get(at).ok_or(FormatError::BadData)?;
+            at += 1;
+            let count = usize::from(token & 0x3F) + 1;
+            if pos + count > n {
+                return Err(FormatError::BadData);
+            }
+            match token >> 6 {
+                0 if self.has_alpha => f(Span::Clear(count)),
+                1 => {
+                    f(Span::Pixels(bytes.get(at..at + 2 * count).ok_or(FormatError::BadData)?));
+                    at += 2 * count;
+                }
+                2 => {
+                    let b = bytes.get(at..at + 2).ok_or(FormatError::BadData)?;
+                    f(Span::Solid(u16::from_be_bytes([b[0], b[1]]), count));
+                    at += 2;
+                }
+                3 if self.has_alpha => {
+                    f(Span::Blended(bytes.get(at..at + 3 * count).ok_or(FormatError::BadData)?));
+                    at += 3 * count;
+                }
+                _ => return Err(FormatError::BadData),
+            }
+            pos += count;
+        }
+        if at != bytes.len() {
+            return Err(FormatError::BadData);
         }
         Ok(())
     }
