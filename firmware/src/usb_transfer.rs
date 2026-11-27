@@ -20,14 +20,16 @@ use esp_hal::{
 };
 use murlocgotchi_core::Language;
 use murlocgotchi_transfer::{Event, Parser, VERSION};
-use murlocgotchi_ui::{draw_progress, draw_transfer, Framebuffer, TransferStatus, TransferView, PROGRESS_AREA};
+use murlocgotchi_ui::{Framebuffer, TransferScreen, TransferStatus, TransferView, PROGRESS_AREA, PULSE_AREA};
 
 /// If nothing arrives for this long during a transfer, the computer is gone: restart.
 const IDLE_MS: u64 = 30_000;
 /// Data is collected to this size before it is written to the card (bigger writes are faster).
 const WRITE_CHUNK: usize = 16 * 1024;
-/// The progress bar is redrawn at most this often.
+/// The progress bar is redrawn at most this often ...
 const PROGRESS_MS: u64 = 250;
+/// ... and the pulse of the rune this often.
+const PULSE_MS: u64 = 100;
 
 /// The receiving end of the USB serial line (sending goes through `esp_println`, which the log
 /// uses as well).
@@ -73,38 +75,47 @@ fn reply(text: &str) {
     esp_println::print!("{}", line);
 }
 
-fn show(disp: &mut Display, lang: Language, view: &TransferView, text: &str, whole: bool) {
+/// Which part of the screen to draw and send.
+#[derive(Clone, Copy)]
+enum Part {
+    All,
+    Progress,
+    Pulse,
+}
+
+fn show(screen: &mut TransferScreen, disp: &mut Display, lang: Language, view: &TransferView, text: &str, now_ms: u64, part: Part) {
     let view = TransferView { text, ..*view };
     {
         let mut fb = Framebuffer::over(disp.fb(), true);
-        if whole {
-            draw_transfer(&mut fb, lang, &view);
-        } else {
-            draw_progress(&mut fb, &view);
+        match part {
+            Part::All => screen.draw(&mut fb, lang, &view, now_ms),
+            Part::Progress => screen.draw_progress(&mut fb, lang, &view),
+            Part::Pulse => screen.draw_pulse(&mut fb, now_ms),
         }
     }
-    let _ = if whole {
-        disp.flush()
-    } else {
-        disp.flush_rect(Rect::new(PROGRESS_AREA.x, PROGRESS_AREA.y, PROGRESS_AREA.w, PROGRESS_AREA.h))
+    let _ = match part {
+        Part::All => disp.flush(),
+        Part::Progress => disp.flush_rect(Rect::new(PROGRESS_AREA.x, PROGRESS_AREA.y, PROGRESS_AREA.w, PROGRESS_AREA.h)),
+        Part::Pulse => disp.flush_rect(Rect::new(PULSE_AREA.x, PULSE_AREA.y, PULSE_AREA.w, PULSE_AREA.h)),
     };
 }
 
 /// Take part in a transfer until the computer is done (then the board restarts and this does not
 /// return). Returns only if there is no usable card: the computer is told and the game goes on.
 pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32, disp: &mut Display, lang: Language, delay: &Delay) {
-    let mut text = String::new(); // the line under the bar: the file name, or why it failed
+    let mut text = String::new(); // why it failed (shown under the bar)
+    let mut screen = TransferScreen::new();
     let mut view = TransferView { status: TransferStatus::Working, files_done: 0, files_total: files, bytes_done: 0, bytes_total: bytes, text: "" };
     let Some(sd) = sd.as_mut() else {
         reply("MGNOCARD");
         view.status = TransferStatus::Failed;
         text.push_str("no sd card");
-        show(disp, lang, &view, &text, true);
+        show(&mut screen, disp, lang, &view, &text, now_ms(), Part::All);
         delay.delay_millis(3000);
         return;
     };
     reply(&format!("MGOK {VERSION}"));
-    show(disp, lang, &view, &text, true);
+    show(&mut screen, disp, lang, &view, &text, now_ms(), Part::All);
 
     let mut parser = core::mem::take(&mut link.parser);
     let mut buf = [0u8; 256];
@@ -113,7 +124,7 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
     let mut current = String::new();
     let mut size = 0u32;
     let mut failed: Option<&'static str> = None;
-    let (mut last_rx, mut last_draw) = (now_ms(), now_ms());
+    let (mut last_rx, mut last_draw, mut last_pulse) = (now_ms(), now_ms(), now_ms());
 
     // A failure: tell the computer, show the reason (the game stays in the transfer, the computer
     // decides whether to go on or to stop).
@@ -125,7 +136,7 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
             view.status = TransferStatus::Failed;
             text.clear();
             text.push_str(why);
-            show(disp, lang, &view, &text, true);
+            show(&mut screen, disp, lang, &view, &text, now_ms(), Part::All);
         }};
     }
     // Write what is collected so far.
@@ -148,9 +159,13 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                 view.status = TransferStatus::Failed;
                 text.clear();
                 text.push_str("timeout");
-                show(disp, lang, &view, &text, true);
+                show(&mut screen, disp, lang, &view, &text, now, Part::All);
                 delay.delay_millis(1500);
                 esp_hal::system::software_reset();
+            }
+            if now.saturating_sub(last_pulse) >= PULSE_MS {
+                last_pulse = now;
+                show(&mut screen, disp, lang, &view, &text, now, Part::Pulse);
             }
             delay.delay_micros(50);
             continue;
@@ -176,8 +191,6 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                         }
                     };
                     text.clear();
-                    text.push_str(&current);
-                    show(disp, lang, &view, &text, true);
                     last_draw = now;
                 }
                 Some(Event::Data(range)) => {
@@ -191,7 +204,11 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                     }
                     if now.saturating_sub(last_draw) >= PROGRESS_MS {
                         last_draw = now;
-                        show(disp, lang, &view, &text, false);
+                        show(&mut screen, disp, lang, &view, &text, now, Part::Progress);
+                    }
+                    if now.saturating_sub(last_pulse) >= PULSE_MS {
+                        last_pulse = now;
+                        show(&mut screen, disp, lang, &view, &text, now, Part::Pulse);
                     }
                 }
                 Some(Event::End { crc_ok }) => {
@@ -209,8 +226,8 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                                     Ok((crc, len)) if crc == parser.crc() && len == size => {
                                         view.files_done += 1;
                                         reply("OK");
-                                        show(disp, lang, &view, &text, false);
                                         last_draw = now_ms();
+                                        show(&mut screen, disp, lang, &view, &text, last_draw, Part::Progress);
                                     }
                                     _ => {
                                         sd.delete(&current);
@@ -230,7 +247,7 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                     reply("OK");
                     view.status = TransferStatus::Done;
                     text.clear();
-                    show(disp, lang, &view, &text, true);
+                    show(&mut screen, disp, lang, &view, &text, now_ms(), Part::All);
                     delay.delay_millis(1500);
                     esp_hal::system::software_reset();
                 }

@@ -30,10 +30,7 @@ pub enum Key {
     ClockHour,
     ClockMinute,
     ClockZone,
-    UsbTitle,
-    UsbKeepPlugged,
     UsbDone,
-    UsbRestarting,
     UsbFailed,
 }
 
@@ -66,10 +63,7 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::ClockHour => if de { "Std" } else { "Hour" },
         Key::ClockMinute => "Min",
         Key::ClockZone => if de { "Zeitzone" } else { "Time zone" },
-        Key::UsbTitle => if de { "USB-Übertragung" } else { "USB transfer" },
-        Key::UsbKeepPlugged => if de { "Nicht trennen!" } else { "Do not unplug!" },
         Key::UsbDone => if de { "Fertig!" } else { "Done!" },
-        Key::UsbRestarting => if de { "Neustart..." } else { "Restarting..." },
         Key::UsbFailed => if de { "Fehler" } else { "Error" },
     }
 }
