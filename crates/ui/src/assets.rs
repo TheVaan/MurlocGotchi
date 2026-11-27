@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use murlocgotchi_assets_format::image::Image;
+use murlocgotchi_assets_format::image::{Encoding, Image};
 
 /// The bytes of one asset file. Shared: the cache may drop its own copy (to make room) while a
 /// drawing that asked for the file a moment ago is still reading it.
@@ -196,6 +196,22 @@ impl ImageDrawer {
         let (w, h) = (usize::from(img.width()), usize::from(img.height()));
         if w * h > self.pixels.len() || frame >= img.frames() {
             return false;
+        }
+        // Entirely outside the clip rectangle (a partial redraw): nothing to draw, nothing to decode.
+        if !fb.touches_clip(x, y, w as i32, h as i32) {
+            return true;
+        }
+        // A raw picture without transparency (a background) is copied straight from the file's
+        // bytes: decoding all of it into the scratch buffer would cost far more than the part
+        // inside the clip rectangle that is actually drawn.
+        if !img.has_alpha() && img.encoding() == Encoding::Raw {
+            return match img.frame_bytes(frame) {
+                Ok(bytes) if bytes.len() == w * h * 2 => {
+                    fb.copy_opaque_be(bytes, w, h, x, y);
+                    true
+                }
+                _ => false,
+            };
         }
         if img.decode_frame(frame, &mut self.pixels, &mut self.alpha).is_err() {
             return false;
