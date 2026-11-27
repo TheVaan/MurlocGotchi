@@ -31,3 +31,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Private reference photo of the loading-screen idea (shows a game icon; never commit)
+/image.png

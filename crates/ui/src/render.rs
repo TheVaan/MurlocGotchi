@@ -175,6 +175,14 @@ impl Renderer {
             let c = if g.skin == 0 { rgb565(70, 160, 215) } else { rgb565(120, 190, 85) };
             fill_circle(fb, CENTER_X, 280, 55, c);
         }
+        // the food on its way to the mouth: the first five frames of each round of the animation
+        if let (Pose::Eat, Some(food)) = (pose, app.eating(now_ms)) {
+            if frame < 5 {
+                let (x, y) = food_flight(g.stage != Stage::Baby, f32::from(frame) * 0.2);
+                let name = ["food0", "food1", "food2", "candy"][usize::from(food.min(3))];
+                self.icon(fb, assets, name, Rect::new(x - ICON / 2, y - ICON / 2, ICON, ICON));
+            }
+        }
     }
 
     fn main_screen(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {

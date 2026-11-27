@@ -33,8 +33,6 @@ pub struct Pose {
     pub tear: bool,
     /// Number of Z letters above the head (0 to 3).
     pub zzz: u8,
-    /// A fish on its way to the mouth: 0 = far, 1 = eaten.
-    pub food: Option<f32>,
     /// Size factor on top of the baby/adult size.
     pub size: f32,
 }
@@ -51,7 +49,6 @@ impl Default for Pose {
             arms_up: 0.0,
             tear: false,
             zzz: 0,
-            food: None,
             size: 1.0,
         }
     }
@@ -187,19 +184,6 @@ fn draw_into(cv: &mut Canvas, look: Look, pose: Pose) {
         }
     }
 
-    // fish on its way to the mouth
-    if let Some(p) = pose.food {
-        if p < 0.85 {
-            let from = (cx + bw + 30.0 * s, GROUND - 30.0 * s);
-            let to = (cx + mw * 0.4, my);
-            let (fx, fy) = (from.0 + (to.0 - from.0) * p, from.1 + (to.1 - from.1) * p);
-            let k = 1.0 - 0.55 * p;
-            cv.polygon(&[(fx + 12.0 * k, fy), (fx + 28.0 * k, fy - 10.0 * k), (fx + 28.0 * k, fy + 10.0 * k)], rgb(235, 140, 60));
-            cv.ellipse(fx, fy, 17.0 * k, 9.0 * k, rgb(250, 170, 80), 1.0);
-            cv.circle(fx - 8.0 * k, fy - 2.0 * k, 2.0 * k, INK);
-        }
-    }
-
     // sleep letters
     for k in 0..pose.zzz.min(3) {
         let size = (9.0 + 4.0 * k as f32) * s;
@@ -241,7 +225,6 @@ fn animation_poses() -> Vec<(&'static str, u8, Vec<Pose>)> {
                 |i| {
                     let open = [0.0, 0.2, 0.9, 1.0, 0.1, 0.5][i];
                     Pose {
-                        food: if i < 5 { Some(i as f32 * 0.2) } else { None },
                         mouth_open: open,
                         dy: if i % 2 == 0 { 2.0 } else { 0.0 },
                         mouth_curve: 0.8,
