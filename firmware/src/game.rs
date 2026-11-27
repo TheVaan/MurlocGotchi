@@ -25,8 +25,8 @@
 //! stage or the skin changes); anything else is read on first use. Without a card, or without a
 //! file, the UI draws plain stand-ins and the game runs as before.
 //!
-//! Not in here yet (see docs/planung/05..08 and the phase 1 order): playing sound files (the
-//! sounds are note sequences, see `sounds.rs`).
+//! Sounds: the sound file `snd/<name>.mgs` from the card (16 kHz PCM, scaled by the volume
+//! setting); without a card or a usable file the note sequences of `sounds.rs` are played.
 use crate::audio::Audio;
 use crate::display::{Display, Rect};
 use crate::sleep;
@@ -46,7 +46,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{preload_paths, App, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{preload_paths, App, Assets, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -106,6 +106,14 @@ const DIM_PERCENT: u8 = 25;
 /// A gesture counts as the end of the touch that woke or undimmed the screen if it comes within
 /// this time of the last touch report of that touch.
 const SWALLOW_MS: u64 = 500;
+
+/// The gain for sound files (256 = unchanged) at a volume of 0 to 100. The generated placeholder
+/// sounds peak at about 7900; at the default volume of 70 they are scaled to the level of the
+/// notes of the synthesizer (a peak of 3500), which was checked to be comfortable on the speaker.
+/// Other sound sets will want their own calibration.
+fn sound_gain(volume: u8) -> u16 {
+    u16::from(volume.min(100)) * 163 / 100
+}
 
 fn unix_at(base_unix: u64, base_ms: u64, ms: u64) -> u64 {
     base_unix + ms.saturating_sub(base_ms) / 1000
@@ -220,9 +228,16 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             for e in $events {
                 match e {
                     Event::Sound(name) => {
-                        let ok = b.audio_ok && app.settings.sound_on;
-                        if let (Some(a), Some(n), true) = (b.audio.as_mut(), sounds::notes(name), ok) {
-                            a.play(n, now_us());
+                        if let (Some(a), true) = (b.audio.as_mut(), b.audio_ok && app.settings.sound_on) {
+                            // the sound file from the card, scaled by the volume; the note
+                            // sequence of the synthesizer when there is no (usable) file
+                            let gain = sound_gain(app.settings.volume);
+                            let from_card = assets.get(&alloc::format!("snd/{name}.mgs")).is_some_and(|file| a.play_pcm(file, gain, now_us()));
+                            if !from_card {
+                                if let Some(n) = sounds::notes(name) {
+                                    a.play(n, now_us());
+                                }
+                            }
                         }
                     }
                     Event::Save => save_pending = true,

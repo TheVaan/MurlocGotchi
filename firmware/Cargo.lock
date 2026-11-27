@@ -1004,6 +1004,7 @@ dependencies = [
  "esp-println",
  "esp-storage",
  "log",
+ "murlocgotchi-assets-format",
  "murlocgotchi-core",
  "murlocgotchi-hw-drivers",
  "murlocgotchi-transfer",

@@ -25,6 +25,7 @@ embedded-storage = "0.3"
 murlocgotchi-core = { path = "../crates/core" }
 murlocgotchi-ui = { path = "../crates/ui" }
 murlocgotchi-transfer = { path = "../crates/transfer" }
+murlocgotchi-assets-format = { path = "../crates/assets-format" }
 
 [profile.release]
 opt-level = 3

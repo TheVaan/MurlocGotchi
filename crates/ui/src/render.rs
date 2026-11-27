@@ -17,6 +17,9 @@ const BUTTON_EDGE: u16 = rgb565(120, 140, 205);
 /// Colors of the stand-ins drawn when an asset file is missing.
 const AREA_FALLBACK: [(u8, u8, u8); 6] = [(80, 150, 90), (200, 215, 235), (120, 90, 170), (200, 110, 70), (180, 190, 100), (80, 90, 80)];
 
+/// The sounds the UI asks for (`Event::Sound`), with a file `snd/<name>.mgs` each.
+pub const SOUNDS: [&str; 15] = ["tap", "menu", "feed", "favorite", "candy", "play", "clean", "caress", "sleep", "wake", "hatch", "evolve", "sad", "hungry", "error"];
+
 /// The files a game is going to need right away: both backgrounds of its area, the animations of
 /// its current stage and skin (the egg and the hatching for an egg), poop and every icon. Load
 /// them before the first drawing, so a slow source does not stall the game later. Without a game
@@ -43,6 +46,10 @@ pub fn preload_paths(game: Option<&Game>) -> Vec<String> {
         }
     }
     v.push(String::from("spr/poop.mgi"));
+    // the sounds: loaded now, so the first one does not wait for the card in the middle of a game
+    for name in SOUNDS {
+        v.push(format!("snd/{name}.mgs"));
+    }
     for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "food0", "food1", "food2", "candy"] {
         v.push(format!("icons/{icon}.mgi"));
     }
