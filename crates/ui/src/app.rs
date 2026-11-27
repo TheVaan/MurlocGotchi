@@ -46,7 +46,8 @@ pub enum Event {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Transient {
-    Eat,
+    /// Eating the food with this number (0 to 2 the meals, 3 the treat).
+    Eat(u8),
     Play,
 }
 
@@ -174,7 +175,7 @@ impl App {
         }
         if let Some((kind, start)) = self.transient {
             let (dur, pose) = match kind {
-                Transient::Eat => (EAT_MS, Pose::Eat),
+                Transient::Eat(_) => (EAT_MS, Pose::Eat),
                 Transient::Play => (PLAY_MS, Pose::Play),
             };
             if now_ms < start + dur {
@@ -185,6 +186,14 @@ impl App {
             (Pose::Sad, 0)
         } else {
             (Pose::Idle, 0)
+        }
+    }
+
+    /// The food being eaten (0 to 2 the meals, 3 the treat) while the eating animation runs.
+    pub fn eating(&self, now_ms: u64) -> Option<u8> {
+        match self.transient {
+            Some((Transient::Eat(food), start)) if now_ms < start + EAT_MS => Some(food),
+            _ => None,
         }
     }
 
@@ -368,7 +377,7 @@ impl App {
             let (res, sound) = if i < 3 { (game.feed(i as u8), "feed") } else { (game.feed_candy(), "candy") };
             let loved = matches!(res, Ok(o) if o.heart);
             if finish(heart_until, res, if loved { "favorite" } else { sound }, now_ms, ev).is_some() {
-                *transient = Some((Transient::Eat, now_ms));
+                *transient = Some((Transient::Eat(i as u8), now_ms));
             }
             return;
         }

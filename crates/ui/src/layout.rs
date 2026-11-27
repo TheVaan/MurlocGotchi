@@ -49,6 +49,20 @@ pub const TITLE: Rect = Rect::new(130, 96, 206, 30);
 /// The creature's frame (240 x 240); the frame is placed so its feet sit near y = 348.
 pub const CREATURE: Rect = Rect::new(113, 128, 240, 240);
 
+/// Where the food is while the creature eats it: its center, `progress` from 0 (beside the creature)
+/// to 1 (at the mouth). The numbers follow the placeholder creature of `gen-assets` (its body, mouth
+/// and ground line, in the 240 x 240 frame); a test checks that the end point is on the open mouth.
+pub fn food_flight(adult: bool, progress: f32) -> (i32, i32) {
+    let s = if adult { 1.0 } else { 0.78 };
+    let body_w = 56.0 * s;
+    let body_h = if adult { 66.0 } else { 58.0 } * s;
+    let mouth_w = body_w * 0.46;
+    let from = (120.0 + body_w + 30.0 * s, 218.0 - 30.0 * s);
+    let to = (120.0 + mouth_w * 0.4, 218.0 - 12.0 * s - 1.0 - body_h * 0.92);
+    let p = progress.clamp(0.0, 1.0);
+    ((CREATURE.x as f32 + from.0 + (to.0 - from.0) * p) as i32, (CREATURE.y as f32 + from.1 + (to.1 - from.1) * p) as i32)
+}
+
 /// Touch target for stroking: the body, not the whole frame.
 pub const CREATURE_BODY: Rect = Rect::new(150, 170, 166, 170);
 

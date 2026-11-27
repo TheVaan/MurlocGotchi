@@ -808,3 +808,32 @@ fn a_cache_in_front_of_the_files_draws_the_same_picture() {
     assert!(draw(&cached) == draw(assets()), "the cache changed the picture");
     assert!(cached.stats().hits > 0 && cached.stats().loads > 0);
 }
+
+#[test]
+fn the_food_ends_up_at_the_open_mouth_and_the_chosen_food_is_the_one_drawn() {
+    // the end point of the flight lies on the dark inside of the open mouth, for both stages
+    for (adult, file) in [(false, "spr/b0eat.mgi"), (true, "spr/a0eat.mgi")] {
+        let bytes = assets().get(file).unwrap();
+        let img = murlocgotchi_assets_format::image::Image::parse(bytes.as_slice()).unwrap();
+        let (mut px, mut al) = (vec![0u16; 240 * 240], vec![0u8; 240 * 240]);
+        img.decode_frame(3, &mut px, &mut al).unwrap(); // the frame with the mouth wide open
+        let (x, y) = food_flight(adult, 1.0);
+        let (sx, sy) = ((x - CREATURE.x) as usize, (y - CREATURE.y) as usize);
+        assert!(al[sy * 240 + sx] > 200 && px[sy * 240 + sx] == rgb565(70, 25, 40), "adult {adult}: ({sx}, {sy}) is not on the mouth");
+    }
+    // eating different food draws different pictures (and the same food the same one)
+    let eat_picture = |food: usize| {
+        let mut r = Rig::start_hatched(0);
+        r.tap(action_icon(0)); // open the food picker
+        r.tap(food_icon(food));
+        assert_eq!(r.app.eating(r.now_ms), Some(food as u8));
+        let mut fb_buf = vec![0u16; W * H];
+        let mut fb = Framebuffer::over(&mut fb_buf, false);
+        // two frames into the animation the food is on its way
+        Renderer::new().render(&r.app, &mut fb, assets(), r.now_unix, r.now_ms + 250);
+        drop(fb);
+        fb_buf
+    };
+    assert!(eat_picture(0) != eat_picture(2));
+    assert!(eat_picture(1) == eat_picture(1));
+}
