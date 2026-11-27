@@ -1,7 +1,7 @@
 """Copy the asset files to the SD card in the board over the USB serial line (no card reader needed).
 
 Run in WSL with the board attached (usbipd):
-    sudo python3 -I tools/installer/usb-copy.py [--port /dev/ttyACM0] [assets/build]
+    sudo python3 -I tools/installer/usb-copy.py [--port /dev/ttyACM0] [--chunk BYTES] [--only PREFIX] [assets/build]
 
 The folder holds bg/, spr/, icons/, snd/ and font/ (made by crates/gen-assets). The protocol is the
 one of crates/transfer: a hello line, then for every file `PUT path size`, the data and a CRC-32,
@@ -38,7 +38,8 @@ def collect(root):
 
 
 class Link:
-    def __init__(self, port):
+    def __init__(self, port, chunk):
+        self.chunk = chunk
         self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         attrs = termios.tcgetattr(self.fd)
         attrs[0] = 0  # iflag: no CR/LF translation, no flow control
@@ -57,7 +58,7 @@ class Link:
             if not w:
                 raise TimeoutError("the board does not take data")
             try:
-                n = os.write(self.fd, view[:512])
+                n = os.write(self.fd, view[: self.chunk])
             except BlockingIOError:
                 continue
             view = view[n:]
@@ -90,12 +91,26 @@ def main():
         i = args.index("--port")
         port = args[i + 1]
         del args[i : i + 2]
+    chunk = 512
+    if "--chunk" in args:
+        i = args.index("--chunk")
+        chunk = int(args[i + 1])
+        del args[i : i + 2]
+    only = None
+    if "--only" in args:
+        i = args.index("--only")
+        only = args[i + 1]
+        del args[i : i + 2]
     root = args[0] if args else "assets/build"
     files = collect(root)
+    if only:
+        files = [f for f in files if f[0].startswith(only)]
+        if not files:
+            sys.exit(f"no file starts with {only}")
     total = sum(len(d) for _, d in files)
     print(f"{len(files)} files, {total} bytes from {root}", flush=True)
 
-    link = Link(port)
+    link = Link(port, chunk)
     try:
         answer = None
         for attempt in range(8):  # the game answers within one frame; log lines may get in the way
@@ -116,12 +131,12 @@ def main():
             link.write(data)
             link.write(zlib.crc32(data).to_bytes(4, "little"))
             answer = link.line(30.0)
-            if answer != "OK":
+            if not (answer or "").startswith("OK"):
                 link.write(b"ABORT\n")
                 sys.exit(f"{path}: the board said {answer!r}")
             done += len(data)
             rate = done / max(time.time() - t0, 0.001) / 1024
-            print(f"[{index:2d}/{len(files)}] {path:22s} {len(data):7d} bytes OK  ({rate:5.0f} KB/s)", flush=True)
+            print(f"[{index:2d}/{len(files)}] {path:22s} {len(data):7d} bytes {answer}  ({rate:5.0f} KB/s)", flush=True)
         link.write(b"DONE\n")
         if link.line(10.0) != "OK":
             sys.exit("the board did not confirm the end (the files may still be fine)")
