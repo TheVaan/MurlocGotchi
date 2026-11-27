@@ -6,7 +6,8 @@
 //! transfer NAME MS working|done|failed FILES TOTAL BYTES TOTAL TEXT   write NAME.png: the USB transfer screen
 //! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
 //!                            title creature food0..food3 menu-clock menu-settings menu-close
-//!                            row0..row6 rowleft0..rowleft6 rowright0..rowright6
+//!                            row0..row4 rowleft0..rowleft4 rowright0..rowright4 (settings)
+//!                            lang-de lang-en (the language choice at the first start)
 //!                            clock-ok zone-minus zone-plus up0..up4 down0..down4 (clock dialog)
 //! tap X Y                    tap a pixel
 //! swipe left|right|up|down
@@ -15,6 +16,7 @@
 //! offline DURATION           the same for a device that was off or asleep
 //! time HH:MM                 set the clock (UTC) to the next such time
 //! screen on|off              the screen goes on or off (night sleep needs it off)
+//! first-start                the device as at its very first start (the language choice comes first)
 //! lang de|en
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
 //! expect scene area|clock|egg|hatch|main|feed|menu|settings
@@ -25,7 +27,7 @@ use crate::Sim;
 use murlocgotchi_core::{Language, Stage};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::layout::*;
-use murlocgotchi_ui::Scene;
+use murlocgotchi_ui::{app::SETTINGS_ROWS, Scene};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -90,6 +92,8 @@ fn target(name: &str) -> Option<Rect> {
         "clock-ok" => CLOCK_OK,
         "zone-minus" => CLOCK_TZ_MINUS,
         "zone-plus" => CLOCK_TZ_PLUS,
+        "lang-de" => LANG_DE,
+        "lang-en" => LANG_EN,
         _ => {
             if let Some(i) = index("up", CLOCK_FIELDS) {
                 clock_up(i)
@@ -97,12 +101,12 @@ fn target(name: &str) -> Option<Rect> {
                 clock_down(i)
             } else if let Some(i) = index("food", 4) {
                 food_icon(i)
-            } else if let Some(i) = index("rowleft", 7) {
+            } else if let Some(i) = index("rowleft", SETTINGS_ROWS) {
                 row_left(settings_row(i))
-            } else if let Some(i) = index("rowright", 7) {
+            } else if let Some(i) = index("rowright", SETTINGS_ROWS) {
                 row_right(settings_row(i))
             } else {
-                settings_row(index("row", 7)?)
+                settings_row(index("row", SETTINGS_ROWS)?)
             }
         }
     })
@@ -110,6 +114,7 @@ fn target(name: &str) -> Option<Rect> {
 
 fn scene_name(s: Scene) -> &'static str {
     match s {
+        Scene::LanguageSelect => "language",
         Scene::AreaSelect { .. } => "area",
         Scene::Egg => "egg",
         Scene::Hatch { .. } => "hatch",
@@ -202,6 +207,7 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 sim.set_unix(target);
             }
+            ["first-start"] => sim.app = murlocgotchi_ui::App::first_start(sim.app.settings),
             ["screen", state @ ("on" | "off")] => sim.set_screen_off(*state == "off"),
             ["lang", l @ ("de" | "en")] => sim.app.settings.language = if *l == "de" { Language::De } else { Language::En },
             ["set", rest @ ..] if !rest.is_empty() && rest.len() % 2 == 0 => {

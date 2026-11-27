@@ -18,7 +18,10 @@ pub const SAD_BELOW: u8 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scene {
-    /// First start: pick the area, then the egg appears.
+    /// The very first start: pick the language (it cannot be changed later, only here).
+    LanguageSelect,
+    /// First start: pick the area, then the egg appears. The area belongs to a new egg: it is
+    /// chosen here and nowhere else.
     AreaSelect { choice: u8 },
     Egg,
     Hatch { start_ms: u64 },
@@ -144,10 +147,18 @@ pub struct App {
 
 /// Row indexes in the menu and in the settings.
 const MENU_ROWS: usize = 3;
-pub const SETTINGS_ROWS: usize = 7;
+pub const SETTINGS_ROWS: usize = 5;
 
 impl App {
-    /// A fresh start: nothing saved, the area choice comes first.
+    /// The very first start of a device: the language is asked first, then the area.
+    pub fn first_start(settings: Settings) -> Self {
+        let mut app = Self::new(settings);
+        app.scene = Scene::LanguageSelect;
+        app
+    }
+
+    /// A fresh start: nothing saved, the area choice comes first (the language is the one in
+    /// `settings`).
     pub fn new(settings: Settings) -> Self {
         Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0 }
     }
@@ -247,6 +258,7 @@ impl App {
     pub fn handle<R: Rng + ?Sized>(&mut self, gesture: Gesture, now_unix: u64, now_ms: u64, rng: &mut R) -> Vec<Event> {
         let mut ev = Vec::new();
         match self.scene {
+            Scene::LanguageSelect => self.language_select(gesture, &mut ev),
             Scene::AreaSelect { choice } => self.area_select(gesture, choice, now_unix, &mut ev),
             Scene::Egg => match gesture {
                 Gesture::Tap(_) => self.tap_egg(now_ms, rng, &mut ev),
@@ -261,6 +273,21 @@ impl App {
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
         }
         ev
+    }
+
+    fn language_select(&mut self, g: Gesture, ev: &mut Vec<Event>) {
+        let Gesture::Tap(p) = g else { return };
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        let language = if LANG_DE.inflate(4).contains(x, y) {
+            Language::De
+        } else if LANG_EN.inflate(4).contains(x, y) {
+            Language::En
+        } else {
+            return;
+        };
+        self.settings.language = language;
+        self.scene = Scene::AreaSelect { choice: 0 };
+        ev.push(Event::Sound("menu"));
     }
 
     fn area_select(&mut self, g: Gesture, choice: u8, now_unix: u64, ev: &mut Vec<Event>) {
@@ -435,9 +462,6 @@ impl App {
     fn adjust(&mut self, row: usize, dir: i32, ev: &mut Vec<Event>) {
         match row {
             0 => {
-                self.settings.language = if self.settings.language == Language::De { Language::En } else { Language::De };
-            }
-            1 => {
                 // percent, in steps of ten: from 82 % up gives 90 %, down 80 %, then 70 % ...
                 let now = i32::from(Settings::brightness_percent(self.settings.brightness));
                 let next = if dir > 0 { (now / 10 + 1) * 10 } else if now % 10 == 0 { now - 10 } else { now / 10 * 10 };
@@ -445,25 +469,18 @@ impl App {
                 self.settings.brightness = b;
                 ev.push(Event::BrightnessChanged(b));
             }
-            2 => {
+            1 => {
                 let v = (i32::from(self.settings.volume) + dir * 10).clamp(0, 100) as u8;
                 self.settings.volume = v;
                 ev.push(Event::VolumeChanged(v));
             }
-            3 => self.settings.sound_on = !self.settings.sound_on,
-            4 => {
+            2 => self.settings.sound_on = !self.settings.sound_on,
+            3 => {
                 if let Some(g) = self.game.as_mut() {
                     let next = i32::from(g.tz_offset_min) + dir * 60;
                     if let Ok(next) = i16::try_from(next) {
                         let _ = g.set_timezone(next); // out of range: the value stays
                     }
-                }
-            }
-            5 => {
-                if let Some(g) = self.game.as_mut() {
-                    let n = Area::ALL.len() as i32;
-                    let next = (i32::from(g.area.index()) + dir).rem_euclid(n) as u8;
-                    g.set_area(Area::from_index(next).unwrap_or(g.area));
                 }
             }
             _ => {
@@ -560,6 +577,7 @@ impl App {
             h ^= h >> 29;
         };
         match self.scene {
+            Scene::LanguageSelect => mix(8),
             Scene::AreaSelect { choice } => {
                 mix(1);
                 mix(u64::from(choice));

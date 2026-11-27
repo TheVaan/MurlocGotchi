@@ -13,14 +13,15 @@ Aufgabe 7 aus `docs/auftraege/phase-1-mvp.md`. Code: `crates/ui` (Bildschirme, L
 ## Bildschirme
 | Bildschirm | Zugang | Bedienung |
 |---|---|---|
-| Gebietswahl | erster Start | Wischen links/rechts oder Pfeile wechseln das Gebiet (6, mit Punkten), OK startet das Spiel mit einem Ei |
+| Sprachwahl | allererster Start (nichts gespeichert) | zwei große Knöpfe „Deutsch“ und „English“; die Sprache lässt sich danach **nicht mehr ändern** (nur hier, später wählt sie der Installer vor, siehe `docs/INSTALLATION.md`) |
+| Gebietswahl | nach der Sprachwahl, vor jedem neuen Ei | Wischen links/rechts oder Pfeile wechseln das Gebiet (6, mit Punkten), OK startet das Spiel mit einem Ei |
 | Ei | nach OK | beliebig antippen (3× = Schlüpfen), nach 3 Minuten schlüpft es von selbst; Wisch nach oben öffnet das Menü |
 | Schlüpfen | Ei bricht auf | Animation (1,5 s), Eingaben werden ignoriert |
 | Hauptansicht | danach | oben vier Bedürfnisse (Symbol und Balken, Symbol blinkt unter 30), Stufe, Murloc mit Animation (Leerlauf, Essen, Spielen, Schlafen, traurig unter 30), Kot am Boden, unten vier Aktionen: Füttern, Spielen, Baden, Licht; Antippen des Murlocs streichelt; „Entwickeln“-Pfeil rechts, wenn angeboten; Titelzeile oder Wisch nach oben öffnen das Menü |
 | Futterwahl | Füttern | 3 Futtersorten und Leckerei als Symbole; daneben tippen oder wischen schließt |
 | Uhr stellen | erster Start (nach der Gebietswahl), Menü | Zeitzone (± 1 h) und fünf Felder (Jahr, Monat, Tag, Stunde, Minute) mit Pfeilen; eingegeben wird die **Ortszeit**, das Ergebnis meldet `ClockSet(UTC)` an die Firmware (RTC schreiben); das Spiel altert dabei nicht (neuer Zeitbezug); Wisch nach unten bricht ab |
 | Menü | Titelzeile, Wisch hoch | Uhr stellen, Einstellungen, Schließen |
-| Einstellungen | Menü | Sprache, Helligkeit (16 bis 255 in Stufen von 16), Lautstärke, Ton, Zeitzone (± 1 h, −12 h bis +14 h), Gebiet, Zurück; Pfeile an den Rändern der Zeile, Mitte zählt hoch; Wisch nach unten geht zurück |
+| Einstellungen | Menü | Helligkeit (0 bis 100 in Stufen von 10; 0 ist das dunkelste noch lesbare Niveau, nicht schwarz), Lautstärke (in Stufen von 10), Ton, Zeitzone (± 1 h, −12 h bis +14 h), Zurück; fünf große Zeilen (je 64 px hoch), Pfeile an den Rändern (80 px breit), Wisch nach unten geht zurück. **Sprache und Gebiet gibt es hier nicht mehr:** die Sprache wird beim ersten Start gewählt, das Gebiet nur vor einem neuen Ei |
 
 Hintergrund Tag oder Nacht nach der Ortszeit (Tag 6 bis 20 Uhr); schlafend erzwingt Nacht. Namen der Gebiete sind neutral (Wald, Schnee, Mondwald, Wüste, Prärie, Gruft); ein Test stellt sicher, dass keine Spielnamen in der Oberfläche stehen. **Die Schrift kennt nur Großbuchstaben** (ß wird SS), die Texte stehen dafür normal geschrieben in `i18n.rs`.
 

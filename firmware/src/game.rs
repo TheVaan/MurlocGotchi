@@ -150,7 +150,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     };
     let mut app = match found {
         Ok(l) => App::with_game(l.data.game, l.data.settings),
-        Err(_) => App::new(Settings::default()),
+        // nothing saved: the very first start, the language is asked first
+        Err(_) => App::first_start(Settings::default()),
     };
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));

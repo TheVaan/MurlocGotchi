@@ -93,19 +93,23 @@ pub fn menu_row(i: usize) -> Rect {
     Rect::new(108, 140 + i as i32 * 66, 250, 54)
 }
 
-/// Rows of the settings.
+/// Rows of the settings: few and big, so they are easy to hit.
 pub fn settings_row(i: usize) -> Rect {
-    Rect::new(108, 58 + i as i32 * 50, 250, 46)
+    Rect::new(98, 62 + i as i32 * 70, 270, 64)
 }
 
-/// The left and right ends of a settings row (decrease and increase).
+/// The left end of a settings row (a step down) and the right end (a step up).
 pub fn row_left(r: Rect) -> Rect {
-    Rect::new(r.x, r.y, 62, r.h)
+    Rect::new(r.x, r.y, 80, r.h)
 }
 
 pub fn row_right(r: Rect) -> Rect {
-    Rect::new(r.x + r.w - 62, r.y, 62, r.h)
+    Rect::new(r.x + r.w - 80, r.y, 80, r.h)
 }
+
+/// The two big buttons of the language choice at the first start.
+pub const LANG_DE: Rect = Rect::new(103, 150, 260, 80);
+pub const LANG_EN: Rect = Rect::new(103, 250, 260, 80);
 
 /// The clock dialog: five fields (year, month, day, hour, minute), each with an arrow above and
 /// below, a time zone line on top and the OK button.
@@ -151,7 +155,7 @@ mod tests {
 
     #[test]
     fn everything_stays_inside_the_round_panel() {
-        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK];
+        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK, LANG_DE, LANG_EN];
         for i in 0..CLOCK_FIELDS {
             rects.extend([clock_up(i), clock_value(i), clock_down(i)]);
         }
@@ -161,7 +165,7 @@ mod tests {
         for i in 0..3 {
             rects.push(menu_row(i));
         }
-        for i in 0..7 {
+        for i in 0..crate::app::SETTINGS_ROWS {
             rects.push(settings_row(i));
         }
         for r in rects {
@@ -191,9 +195,12 @@ mod tests {
 
     #[test]
     fn rows_do_not_overlap_and_have_end_zones() {
-        for i in 0..6 {
+        for i in 0..crate::app::SETTINGS_ROWS - 1 {
             assert!(settings_row(i).y + settings_row(i).h <= settings_row(i + 1).y);
         }
+        // big enough for a finger: every row at least 60 px high, the end zones 80 px wide
+        assert!(settings_row(0).h >= 60 && row_left(settings_row(0)).w >= 80);
+        const { assert!(LANG_DE.y + LANG_DE.h <= LANG_EN.y) };
         let r = settings_row(2);
         assert!(row_left(r).contains(r.x + 5, r.y + 5));
         assert!(row_right(r).contains(r.x + r.w - 5, r.y + 5));
