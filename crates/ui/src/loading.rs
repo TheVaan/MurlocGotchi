@@ -212,6 +212,22 @@ impl LoadingScreen {
         }
     }
 
+    /// The marble inside the rectangle `r` only (to wipe something drawn over it).
+    pub fn draw_background_in(&self, fb: &mut Framebuffer, r: Rect) {
+        let (x0, x1) = (r.x.max(0), (r.x + r.w).min(W as i32));
+        let (y0, y1) = (r.y.max(0), (r.y + r.h).min(H as i32));
+        if x0 >= x1 {
+            return;
+        }
+        let mut row = vec![0u16; (x1 - x0) as usize];
+        for y in y0..y1 {
+            for (i, p) in row.iter_mut().enumerate() {
+                *p = marble(x0 + i as i32, y);
+            }
+            fb.copy_opaque(&row, row.len(), 1, x0, y);
+        }
+    }
+
     /// The rune and its glow at the time `now_ms`, over the marble, inside [`Self::BOX`].
     pub fn draw_rune(&mut self, fb: &mut Framebuffer, now_ms: u64) {
         let s = pulse(now_ms);

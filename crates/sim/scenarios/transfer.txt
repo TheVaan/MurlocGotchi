@@ -1,3 +1,4 @@
-transfer usb_working working 12 69 2100000 6600000 spr/b0idle.mgi
-transfer usb_done done 69 69 6600000 6600000
-transfer usb_failed failed 12 69 0 0 sd write failed
+transfer usb_working 1200 working 12 69 2100000 6600000
+transfer usb_working_dark 0 working 40 69 5000000 6600000
+transfer usb_done 600 done 69 69 6600000 6600000
+transfer usb_failed 1200 failed 12 69 0 0 verify

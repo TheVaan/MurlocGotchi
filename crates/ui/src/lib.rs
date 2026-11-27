@@ -25,7 +25,7 @@ pub use app::{App, ClockEdit, Event, Pose, Scene};
 pub use assets::{Assets, Bytes, CacheStats, CachedAssets, FileSource, MemAssets};
 pub use fb::Framebuffer;
 pub use loading::LoadingScreen;
-pub use transfer::{draw_progress, draw_transfer, TransferStatus, TransferView, PROGRESS_AREA};
+pub use transfer::{TransferScreen, TransferStatus, TransferView, PROGRESS_AREA, PULSE_AREA};
 pub use render::{preload_paths, Renderer};
 
 #[cfg(test)]
