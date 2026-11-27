@@ -406,7 +406,7 @@ pub fn open_assets(
 }
 
 impl SdFiles {
-    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+    fn read_file(&mut self, path: &str, progress: &mut dyn FnMut()) -> Result<Vec<u8>, String> {
         let (dir_name, file_name) = match path.split_once('/') {
             Some((d, f)) => (Some(d), f),
             None => (None, path),
@@ -415,14 +415,14 @@ impl SdFiles {
             Some(d) => self.manager.open_dir(self.root, d).map_err(dbg)?,
             None => self.root,
         };
-        let result = self.read_in(dir, file_name);
+        let result = self.read_in(dir, file_name, progress);
         if dir_name.is_some() {
             let _ = self.manager.close_dir(dir);
         }
         result
     }
 
-    fn read_in(&self, dir: RawDirectory, name: &str) -> Result<Vec<u8>, String> {
+    fn read_in(&self, dir: RawDirectory, name: &str, progress: &mut dyn FnMut()) -> Result<Vec<u8>, String> {
         let file = self.manager.open_file_in_dir(dir, name, Mode::ReadOnly).map_err(dbg)?;
         let result = (|| {
             let len = self.manager.file_length(file).map_err(dbg)? as usize;
@@ -435,6 +435,7 @@ impl SdFiles {
                     return Err(String::from("unexpected end of file"));
                 }
                 done += n;
+                progress();
             }
             Ok(buf)
         })();
@@ -445,8 +446,14 @@ impl SdFiles {
 
 impl murlocgotchi_ui::FileSource for SdFiles {
     fn load(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.load_with(path, &mut || {})
+    }
+
+    /// Reads in pieces of 16 KB and calls `progress` after each (the time for it is counted in
+    /// `read_us` too, so the numbers include what the caller does there).
+    fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
         let t = Instant::now();
-        let result = self.read_file(path);
+        let result = self.read_file(path, progress);
         self.read_us += t.elapsed().as_micros();
         match result {
             Ok(bytes) => {

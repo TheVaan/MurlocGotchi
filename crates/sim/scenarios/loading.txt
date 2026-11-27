@@ -1,0 +1,3 @@
+loading load_dark 0
+loading load_mid 600
+loading load_bright 1200

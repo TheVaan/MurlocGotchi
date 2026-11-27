@@ -57,12 +57,23 @@ impl Assets for MemAssets {
 pub trait FileSource {
     /// Read a whole file; `None` if it is missing or cannot be read.
     fn load(&mut self, path: &str) -> Option<Vec<u8>>;
+
+    /// The same, calling `progress` every now and then during a long read (so the caller can keep
+    /// an animation going). A source that reads in one go just never calls it.
+    fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
+        let _ = progress;
+        self.load(path)
+    }
 }
 
 /// No card: nothing is ever found, so the UI draws its stand-ins.
 impl<S: FileSource> FileSource for Option<S> {
     fn load(&mut self, path: &str) -> Option<Vec<u8>> {
         self.as_mut()?.load(path)
+    }
+
+    fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
+        self.as_mut()?.load_with(path, progress)
     }
 }
 
@@ -109,28 +120,19 @@ impl<S: FileSource> CachedAssets<S> {
 
     /// Load these files now (to have them ready before the first drawing).
     pub fn prefetch<'a>(&self, paths: impl IntoIterator<Item = &'a str>) {
+        self.prefetch_with(paths, &mut || {});
+    }
+
+    /// The same, calling `progress` before each file and during the reading of long ones.
+    /// `progress` must not ask this cache for files.
+    pub fn prefetch_with<'a>(&self, paths: impl IntoIterator<Item = &'a str>, progress: &mut dyn FnMut()) {
         for p in paths {
-            let _ = self.get(p);
+            progress();
+            let _ = self.get_with(p, progress);
         }
     }
 
-    pub fn stats(&self) -> CacheStats {
-        self.cache.borrow().stats
-    }
-
-    /// Bytes held in memory right now.
-    pub fn used(&self) -> usize {
-        self.cache.borrow().used
-    }
-
-    /// Look at or change the source (for its own statistics).
-    pub fn with_source<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
-        f(&mut self.cache.borrow_mut().source)
-    }
-}
-
-impl<S: FileSource> Assets for CachedAssets<S> {
-    fn get(&self, path: &str) -> Option<Bytes> {
+    fn get_with(&self, path: &str, progress: &mut dyn FnMut()) -> Option<Bytes> {
         let mut c = self.cache.borrow_mut();
         c.tick += 1;
         let tick = c.tick;
@@ -143,7 +145,7 @@ impl<S: FileSource> Assets for CachedAssets<S> {
         if c.absent.contains(path) {
             return None;
         }
-        let Some(bytes) = c.source.load(path) else {
+        let Some(bytes) = c.source.load_with(path, progress) else {
             c.stats.missing += 1;
             c.absent.insert(String::from(path));
             return None;
@@ -165,6 +167,26 @@ impl<S: FileSource> Assets for CachedAssets<S> {
         c.used += len;
         c.files.insert(String::from(path), Slot { data: data.clone(), used_at: tick });
         Some(data)
+    }
+
+    pub fn stats(&self) -> CacheStats {
+        self.cache.borrow().stats
+    }
+
+    /// Bytes held in memory right now.
+    pub fn used(&self) -> usize {
+        self.cache.borrow().used
+    }
+
+    /// Look at or change the source (for its own statistics).
+    pub fn with_source<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
+        f(&mut self.cache.borrow_mut().source)
+    }
+}
+
+impl<S: FileSource> Assets for CachedAssets<S> {
+    fn get(&self, path: &str) -> Option<Bytes> {
+        self.get_with(path, &mut || {})
     }
 }
 
@@ -304,6 +326,31 @@ mod cache_tests {
         assert_eq!(a.used(), 0);
         a.get("big");
         assert_eq!(a.stats().loads, 2);
+    }
+
+    #[test]
+    fn prefetch_reports_progress_before_each_file_and_while_a_source_reads() {
+        struct Slow(u32);
+        impl FileSource for Slow {
+            fn load(&mut self, _: &str) -> Option<Vec<u8>> {
+                Some(vec![0; 4])
+            }
+            fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
+                for _ in 0..3 {
+                    progress(); // one call per piece read
+                }
+                self.0 += 1;
+                self.load(path)
+            }
+        }
+        let a = CachedAssets::new(Slow(0), 100);
+        let mut calls = 0;
+        a.prefetch_with(["a", "b"], &mut || calls += 1);
+        assert_eq!(calls, 2 + 2 * 3, "once before each file and three times while reading each");
+        calls = 0;
+        a.prefetch_with(["a", "b"], &mut || calls += 1);
+        assert_eq!(calls, 2, "cached files are only announced");
+        assert_eq!(a.with_source(|s| s.0), 2);
     }
 
     #[test]
