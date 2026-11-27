@@ -176,6 +176,13 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - `esp-storage` 0.8 passt zu esp-hal 1.0 (0.9 und 0.10 verlangen eine neuere Rust-Version). Löschen und Schreiben im laufenden Betrieb stört die Touch-Abfrage und den Ton nicht spürbar (2,2 ms)
 - Einzelheiten zu Ring, Wartezeiten und Messungen: `docs/planung/06-speicherformat.md`
 
+## Strom in der Spiel-Firmware (Phase 1, Aufgabe 10, geprüft am 2026-11-27)
+- **Ablauf (`firmware/src/game.rs`):** PWR kurz = Spiel speichern, Display aus, Display-Spannung aus, Leichtschlaf in Naps von 100 ms (`NAP_MS`), dazwischen Expander (PWR) und Touch-Controller abfragen. Beim Aufwachen: Spannung an, Panel neu initialisieren, Uhr vom RTC-Chip lesen (der CPU-Timer ist über den Schlaf nicht verlässlich), Spiel mit `App::resume` nachholen, **dabei zählt der Bildschirm noch als aus** (Nachtregel), erst danach `set_screen_off(false)`
+- **Falle: Kurze Drücke gehen zwischen zwei Abfragen verloren.** Der Pin wird nur einmal pro Nap gelesen; ein kurzer Druck, der dazwischen beginnt und endet, wurde nicht gesehen (am Board: erst nach mehrmaligem Drücken ging das Display an). Lösung: zusätzlich das Merker-Bit der PMU (`poll_button`, Kurzdruck-Bit kommt beim Loslassen und hält, bis es gelesen wird) abfragen und vor dem Einschlafen löschen, damit der Druck, der einschlafen ließ, nicht sofort wieder weckt
+- **Wecken:** per PWR oder Tipp, am Board bestätigt (5 von 5 beim ersten Druck), dauert etwa 1 s bis zum Bild. Der weckende Druck bzw. Tipp ist keine Spielaktion (`ignore_until_release` bzw. Verschlucken der Geste, `SWALLOW_MS` = 500 ms)
+- **Dimmen:** nach 30 s ohne Touch auf 25 % der Einstellung (`co5300::dimmed_level`, nie ganz dunkel), der erste Tipp danach hellt nur auf. Am Board bestätigt
+- **Nicht geprüft:** Nachtschlaf am Board (ohne Sprites nicht sichtbar), Stromaufnahme (kein Messgerät). Im Leichtschlaf wird nicht gespeichert, nur davor. Das USB-Log ist im Leichtschlaf tot, nach dem Aufwachen hilft nur RESET, bevor man wieder flasht
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
