@@ -13,7 +13,7 @@ Aufgabe 7 aus `docs/auftraege/phase-1-mvp.md`. Code: `crates/ui` (Bildschirme, L
 ## Bildschirme
 | Bildschirm | Zugang | Bedienung |
 |---|---|---|
-| Sprachwahl | allererster Start (nichts gespeichert) | zwei große Knöpfe „Deutsch“ und „English“; die Sprache lässt sich danach **nicht mehr ändern** (nur hier, später wählt sie der Installer vor, siehe `docs/INSTALLATION.md`) |
+| Sprachwahl | allererster Start (nichts gespeichert) | zwei große Knöpfe „Deutsch“ und „English“; die Sprache lässt sich danach **nicht mehr ändern** (nur hier; sie beim Flashen vorzuwählen wurde bewusst nicht gebaut) |
 | Gebietswahl | nach der Sprachwahl, vor jedem neuen Ei | Wischen links/rechts oder Pfeile wechseln das Gebiet (6, mit Punkten), OK startet das Spiel mit einem Ei |
 | Ei | nach OK | beliebig antippen (3× = Schlüpfen), nach 3 Minuten schlüpft es von selbst; Wisch nach oben öffnet das Menü |
 | Schlüpfen | Ei bricht auf | Animation (1,5 s), Eingaben werden ignoriert |
