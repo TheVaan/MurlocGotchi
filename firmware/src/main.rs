@@ -361,7 +361,8 @@ fn main() -> ! {
     let mut codec = Es8311::new(RefCellDevice::new(&bus));
     let codec_probe = codec.probe();
     let codec_init = if codec_probe { codec.init().is_ok() } else { false };
-    if let (Some(a), true) = (audio.as_mut(), codec_init) {
+    // (the game plays its own start melody once its settings are loaded: it must obey "sound off")
+    if let (Some(a), true, true) = (audio.as_mut(), codec_init, DEMO != Demo::Game) {
         a.play(audio::JINGLE, Instant::now().duration_since_epoch().as_micros());
     }
 

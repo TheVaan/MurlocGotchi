@@ -108,8 +108,8 @@ const DIM_PERCENT: u8 = 25;
 const SWALLOW_MS: u64 = 500;
 
 /// The gain for sound files (256 = unchanged) at a volume of 0 to 100. The generated placeholder
-/// sounds peak at about 7900; at the default volume of 70 they are scaled to the level of the
-/// notes of the synthesizer (a peak of 3500), which was checked to be comfortable on the speaker.
+/// sounds peak at about 13100; at the default volume of 70 they get a peak of about 5800, some
+/// 4 dB above the notes of the synthesizer (peak 3500), which the owner found fine on the speaker.
 /// Other sound sets will want their own calibration.
 fn sound_gain(volume: u8) -> u16 {
     u16::from(volume.min(100)) * 163 / 100
@@ -257,6 +257,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     }
 
     apply!(start_events);
+    // the start melody, now that the settings (sound on or off, volume) and the sounds are loaded
+    apply!(alloc::vec![Event::Sound("startup")]);
 
     // Diagnosis: simulate power losses in the middle of a write on the real flash.
     let selftest_note = if SAVE_SELFTEST {
