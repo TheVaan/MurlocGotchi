@@ -30,6 +30,8 @@ Die Branches sind **gestapelt** (jeder baut auf dem vorigen auf, Reihenfolge wie
 
 **Arbeitsumgebung:** Windows mit WSL2 (Ubuntu) und usbipd. Skripte zum Bauen, Flashen und Mitlesen: `tools/dev-wsl/` (nach `~/bin` in WSL kopieren, siehe README dort). Host-Tests und der Simulator laufen **nur in WSL** (Smart App Control blockiert selbst gebaute Programme unter Windows). Vor jedem Flashen muss das Board per USB hängen und `usbipd attach --wsl Ubuntu --busid 4-8 --auto-attach` laufen; nach einem Leichtschlaf RESET drücken. `gh` ist installiert und angemeldet. Das Spielfeld ist rund (466 px), die Oberfläche muss im Kreis bleiben (Test in `layout.rs`).
 
+**Status-Log:** Das Log der Spiel-Firmware ist ein Build-Schalter (Feature `status-log`): in Entwicklungs-Builds (`mg-flash.sh`) an, im Installer-Abbild (`tools/installer/build.sh`, `--no-default-features`) aus, siehe `docs/HARDWARE.md`, Abschnitt „Spiel-Firmware“.
+
 **Arbeitsweise mit dem Auftraggeber:** Nach jeder Aufgabe berichtet der Agent, was fertig ist, was geprüft und was nicht geprüft wurde; Pushen und Weitermachen werden jeweils bestätigt. Am Board prüft der Auftraggeber nach Anweisung (ja/nein je Punkt); der Agent liest zusätzlich das Log mit.
 
 ---

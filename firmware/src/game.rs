@@ -92,7 +92,14 @@ const LOADING_FRAME_MS: u64 = 100;
 const SAVE_EVERY_MS: u64 = 300_000;
 /// Run the power-loss self test of the store once after the start (it also reports in the log).
 const SAVE_SELFTEST: bool = false;
+/// The status line of the log comes this often.
 const LOG_MS: u64 = 10_000;
+/// The status log (the start line, the periodic lines and the statistics behind them) exists only
+/// in development builds: the cargo feature `status-log`, on by default, off for the production
+/// image (`--no-default-features`). Each line and its pause stalls the main loop for 70 to 95 ms,
+/// which shows as a hiccup of the animation. A constant instead of `#[cfg]` blocks: the compiler
+/// removes the code when it is false and still checks it in both configurations.
+const STATUS_LOG: bool = cfg!(feature = "status-log");
 /// The asset cache holds at most this many bytes in PSRAM (a background is 0.43 MB, a creature
 /// set about 0.3 MB; the frame buffer and the drawing buffers take about 1.1 MB besides).
 const CACHE_BYTES: usize = 3 * 1024 * 1024;
@@ -240,7 +247,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let mut last_log_ms = base_ms;
     let (mut save_pending, mut last_save_ms, mut save_us, mut save_max_us) = (false, base_ms, 0u64, 0u64);
     let mut last_save_err = "-";
-    {
+    if STATUS_LOG {
         let mut line = Line::new();
         let _ = write!(line, "game start: {} (store: {} slots from {}, writable {})\r\n", load_note, store.slots(), store.source, store.writable());
         line.emit();
@@ -316,9 +323,11 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         last_save_err = e;
                     }
                 }
-                let us = t.elapsed().as_micros();
-                save_us += us;
-                save_max_us = save_max_us.max(us);
+                if STATUS_LOG {
+                    let us = t.elapsed().as_micros();
+                    save_us += us;
+                    save_max_us = save_max_us.max(us);
+                }
                 save_pending = false;
                 last_save_ms = now_ms();
             }
@@ -520,12 +529,14 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 flush_errors += 1;
                 last_flush_err = e;
             }
-            render_us += (t1 - t0).as_micros();
-            for (k, y) in [0usize, 20, 40, 60, 80, 100].iter().enumerate() {
-                top_samples[k] = b.disp.fb()[y * 466 + 233];
+            if STATUS_LOG {
+                render_us += (t1 - t0).as_micros();
+                for (k, y) in [0usize, 20, 40, 60, 80, 100].iter().enumerate() {
+                    top_samples[k] = b.disp.fb()[y * 466 + 233];
+                }
+                flush_us += t1.elapsed().as_micros();
+                full_frames += 1;
             }
-            flush_us += t1.elapsed().as_micros();
-            full_frames += 1;
             last_sig = Some(sig);
             last_anim_ms = ms;
         } else if ms.saturating_sub(last_anim_ms) >= ANIM_MS {
@@ -541,15 +552,17 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                     flush_errors += 1;
                     last_flush_err = e;
                 }
-                part_render_us += (t1 - t0).as_micros();
-                part_flush_us += t1.elapsed().as_micros();
-                part_frames += 1;
+                if STATUS_LOG {
+                    part_render_us += (t1 - t0).as_micros();
+                    part_flush_us += t1.elapsed().as_micros();
+                    part_frames += 1;
+                }
                 last_anim_ms = ms;
             }
         }
 
         // --- a status line every few seconds (timings are averages in microseconds) ---
-        if ms.saturating_sub(last_log_ms) >= LOG_MS {
+        if STATUS_LOG && ms.saturating_sub(last_log_ms) >= LOG_MS {
             last_log_ms = ms;
             let mut line = Line::new();
             let _ = write!(
@@ -615,11 +628,13 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
 
         // --- wait for the next frame, keeping the sound buffer topped up ---
         let deadline = loop_start + FRAME_US;
-        loops += 1;
-        let busy = now_us().saturating_sub(loop_start);
-        max_loop_us = max_loop_us.max(busy);
-        if busy > FRAME_US {
-            overruns += 1;
+        if STATUS_LOG {
+            loops += 1;
+            let busy = now_us().saturating_sub(loop_start);
+            max_loop_us = max_loop_us.max(busy);
+            if busy > FRAME_US {
+                overruns += 1;
+            }
         }
         while now_us() < deadline {
             if let Some(a) = b.audio.as_mut() {
