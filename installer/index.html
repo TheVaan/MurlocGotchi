@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install MurlocGotchi</title>
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0;
+    --accent: #1a8ccf; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn-line: #e3c36b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842;
+      --accent: #3aa7e8; --accent-text: #0b1a24; --warn-bg: #3a3320; --warn-line: #8a7634;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 42rem; margin: 0 auto; padding: 1.25rem 16px 4rem; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+  h1 { font-size: 1.7rem; margin: .6rem 0 .25rem; }
+  .sub { color: var(--muted); margin: 0 0 1.5rem; }
+  .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+  .lang button {
+    border: 0; background: var(--card); color: var(--muted); font: inherit; font-size: .85rem;
+    padding: .35rem .7rem; cursor: pointer;
+  }
+  .lang button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 1.1rem 1.25rem; margin: 0 0 1rem;
+  }
+  h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  ol, ul { padding-left: 1.3rem; margin: .4rem 0; }
+  li { margin: .25rem 0; }
+  .note { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .6rem .8rem; margin: .8rem 0 0; }
+  a.button, esp-web-install-button button {
+    display: inline-block; background: var(--accent); color: var(--accent-text); border: 0;
+    border-radius: 8px; padding: .65rem 1.1rem; font: inherit; font-weight: 600;
+    text-decoration: none; cursor: pointer;
+  }
+  .row { margin: .9rem 0 .2rem; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+  small, .muted { color: var(--muted); }
+</style>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 data-i18n="title"></h1>
+      <p class="sub"><span data-i18n="version"></span> <span id="version">…</span></p>
+    </div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="de">DE</button>
+    </div>
+  </header>
+
+  <section>
+    <h2 data-i18n="s1_title"></h2>
+    <ol>
+      <li data-i18n="s1_a"></li>
+      <li data-i18n="s1_b"></li>
+      <li data-i18n="s1_c"></li>
+    </ol>
+    <div class="row">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" data-i18n="install"></button>
+        <span slot="unsupported" data-i18n="unsupported"></span>
+        <span slot="not-allowed" data-i18n-html="not_allowed"></span>
+      </esp-web-install-button>
+    </div>
+    <p class="muted"><small data-i18n="dialog_english"></small></p>
+    <div class="note" data-i18n-html="save_note"></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="s2_title"></h2>
+    <p data-i18n="s2_intro"></p>
+    <ol>
+      <li data-i18n-html="s2_a"></li>
+      <li data-i18n-html="s2_b"></li>
+      <li data-i18n="s2_c"></li>
+    </ol>
+    <div class="row"><a class="button" href="murlocgotchi-assets.zip" download data-i18n="zip"></a></div>
+    <p class="muted"><small data-i18n="card_hint"></small></p>
+  </section>
+
+  <section>
+    <h2 data-i18n="s3_title"></h2>
+    <ul>
+      <li data-i18n="s3_a"></li>
+      <li data-i18n="s3_b"></li>
+    </ul>
+  </section>
+</main>
+<script>
+  const TEXT = {
+    en: {
+      page_title: "Install MurlocGotchi",
+      title: "Install MurlocGotchi",
+      version: "Version",
+      s1_title: "1. Put the firmware on the board",
+      s1_a: "Connect the board to the computer with a USB-C cable (a data cable, not a charge-only one).",
+      s1_b: "Click Install and pick the board in the list.",
+      s1_c: "Wait for “Installation complete”. The board then starts by itself.",
+      install: "Install",
+      unsupported: "This browser cannot flash. Please use Chrome or Edge on a computer.",
+      not_allowed: "Open this page over HTTPS or on <code>localhost</code>.",
+      dialog_english: "The installer dialog that opens is in English.",
+      save_note: "<strong>Your saved game is kept.</strong> An update only replaces the program. Tick “Erase device” in the dialog only if you want to start from scratch: the saved game is gone then, too.",
+      s2_title: "2. Pictures and sounds on the SD card",
+      s2_intro: "Without an SD card the game runs with plain shapes. With a card it looks the way it is meant to.",
+      s2_a: "Format the card on a computer as <strong>FAT32</strong> (cards up to 32 GB, “SDHC”; larger cards are usually exFAT and do not work).",
+      s2_b: "Download the ZIP and unpack it <strong>so that the folders</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> and <code>font</code> <strong>sit directly in the root of the card</strong>.",
+      s2_c: "Put the card into the board and press RESET (the card is only read at start).",
+      zip: "Files for the card (ZIP)",
+      card_hint: "Not every card works: if the game does not recognise the card, please try another one.",
+      s3_title: "Trouble?",
+      s3_a: "The board is not in the list: try another cable or another USB port; no other program (terminal, development environment) may hold the serial port open.",
+      s3_b: "The installation stops: unplug the cable, plug it in again, press RESET and try once more.",
+      unknown: "unknown"
+    },
+    de: {
+      page_title: "MurlocGotchi installieren",
+      title: "MurlocGotchi installieren",
+      version: "Version",
+      s1_title: "1. Firmware auf das Board spielen",
+      s1_a: "Board per USB-C an den Computer anschließen (ein Datenkabel, kein reines Ladekabel).",
+      s1_b: "Auf Installieren klicken und das Board in der Liste wählen.",
+      s1_c: "Warten, bis „Installation complete“ erscheint. Danach startet das Board von selbst.",
+      install: "Installieren",
+      unsupported: "Dieser Browser kann nicht flashen. Bitte Chrome oder Edge am Computer benutzen.",
+      not_allowed: "Die Seite muss über HTTPS oder <code>localhost</code> geöffnet werden.",
+      dialog_english: "Der Installationsdialog, der sich öffnet, ist auf Englisch.",
+      save_note: "<strong>Dein Spielstand bleibt erhalten.</strong> Ein Update überschreibt nur das Programm. Das Kästchen „Erase device“ im Dialog nur ankreuzen, wenn du bei null anfangen willst: dann ist auch der Spielstand weg.",
+      s2_title: "2. Bilder und Töne auf die SD-Karte",
+      s2_intro: "Ohne SD-Karte läuft das Spiel mit einfachen Formen. Mit Karte sieht es so aus, wie es gedacht ist.",
+      s2_a: "Karte am Computer mit <strong>FAT32</strong> formatieren (Karten bis 32 GB, „SDHC“; größere Karten sind meist exFAT und gehen nicht).",
+      s2_b: "ZIP laden und <strong>so entpacken, dass die Ordner</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> und <code>font</code> <strong>direkt im Hauptverzeichnis der Karte</strong> liegen.",
+      s2_c: "Karte ins Board stecken und RESET drücken (die Karte wird nur beim Start gelesen).",
+      zip: "Dateien für die Karte (ZIP)",
+      card_hint: "Nicht jede Karte läuft: Wenn das Spiel die Karte nicht erkennt, bitte eine andere probieren.",
+      s3_title: "Probleme?",
+      s3_a: "Das Board erscheint nicht in der Liste: anderes Kabel oder anderen USB-Anschluss probieren; kein anderes Programm (Terminal, Entwicklungsumgebung) darf die serielle Schnittstelle offen halten.",
+      s3_b: "Die Installation bricht ab: Kabel abziehen, wieder anstecken, RESET drücken und es noch einmal versuchen.",
+      unknown: "unbekannt"
+    }
+  };
+
+  let version = "…";
+
+  function pick() {
+    let saved = null;
+    try { saved = localStorage.getItem("mg-installer-lang"); } catch (e) { /* storage may be blocked */ }
+    if (saved && TEXT[saved]) return saved;
+    return (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
+  }
+
+  function apply(lang) {
+    const t = TEXT[lang];
+    document.documentElement.lang = lang;
+    document.title = t.page_title;
+    document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t[el.dataset.i18n]; });
+    document.querySelectorAll("[data-i18n-html]").forEach(el => { el.innerHTML = t[el.dataset.i18nHtml]; });
+    document.querySelectorAll(".lang button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    document.getElementById("version").textContent = version === null ? t.unknown : version;
+    try { localStorage.setItem("mg-installer-lang", lang); } catch (e) { /* ignore */ }
+  }
+
+  document.querySelectorAll(".lang button").forEach(b => b.addEventListener("click", () => apply(b.dataset.lang)));
+  apply(pick());
+
+  fetch("manifest.json").then(r => r.json()).then(m => { version = m.version; }).catch(() => { version = null; })
+    .then(() => apply(document.documentElement.lang));
+</script>
+</body>
+</html>

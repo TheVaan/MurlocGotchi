@@ -34,3 +34,6 @@ Thumbs.db
 
 # Private reference photo of the loading-screen idea (shows a game icon; never commit)
 /image.png
+
+# Built by tools/installer/build.sh
+/installer/dist/
