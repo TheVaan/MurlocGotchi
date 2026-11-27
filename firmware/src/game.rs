@@ -12,11 +12,20 @@
 //! passed meanwhile (the RTC chip runs while the board is off) is played through with the rules
 //! for a device that was off.
 //!
+//! Power: PWR short = save, screen and display rail off, then light sleep in naps of 100 ms with
+//! the PWR button and the touch controller polled between them (neither can wake the chip by
+//! itself reliably: the button only reaches the ESP32 over I2C). On waking, the clock is read from
+//! the RTC chip and the game catches up as a device that was off (`App::resume`), with the screen
+//! still counted as off, so the night rule sees the time spent asleep. PWR for 3 s = switch the
+//! board off. After 30 s without a touch the panel is dimmed to 25 % (burn-in); the touch that
+//! brings the light back, and the touch that wakes the screen, are not game actions.
+//!
 //! Not in here yet (see docs/planung/05..08 and the phase 1 order): loading assets from the SD
-//! card (the UI draws plain stand-ins without them), the light-sleep power handling, and playing
-//! sound files (the sounds are note sequences, see `sounds.rs`).
+//! card (the UI draws plain stand-ins without them) and playing sound files (the sounds are note
+//! sequences, see `sounds.rs`).
 use crate::audio::Audio;
 use crate::display::{Display, Rect};
+use crate::sleep;
 use crate::sounds;
 use crate::store::Store;
 use crate::touch::{self, TouchTest};
@@ -27,6 +36,7 @@ use esp_hal::{delay::Delay, time::Instant};
 use murlocgotchi_core::save::SaveData;
 use murlocgotchi_core::{LoadError, Settings, XorShift32};
 use murlocgotchi_hw_drivers::axp2101::Axp2101;
+use murlocgotchi_hw_drivers::co5300;
 use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
@@ -60,6 +70,8 @@ pub struct Board<I2C> {
     pub seen_edges: u32,
     /// The flash chip, for the saved game.
     pub flash: esp_hal::peripherals::FLASH<'static>,
+    /// The chip's sleep controller, for the light sleep.
+    pub lpwr: esp_hal::rtc_cntl::Rtc<'static>,
 }
 
 /// One pass of the main loop: 30 per second.
@@ -78,6 +90,16 @@ const SAVE_EVERY_MS: u64 = 300_000;
 /// Run the power-loss self test of the store once after the start (it also reports in the log).
 const SAVE_SELFTEST: bool = false;
 const LOG_MS: u64 = 10_000;
+/// In light sleep the chip naps this long at a time, then looks at the PWR button and the touch
+/// controller. Reaction time of the wake-up is at most this long (plus the panel start).
+const NAP_MS: u64 = 100;
+/// Without a touch for this long the panel is dimmed ...
+const DIM_AFTER_MS: u64 = 30_000;
+/// ... to this share of the brightness setting.
+const DIM_PERCENT: u8 = 25;
+/// A gesture counts as the end of the touch that woke or undimmed the screen if it comes within
+/// this time of the last touch report of that touch.
+const SWALLOW_MS: u64 = 500;
 
 fn unix_at(base_unix: u64, base_ms: u64, ms: u64) -> u64 {
     base_unix + ms.saturating_sub(base_ms) / 1000
@@ -122,7 +144,14 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let mut pwr = PowerButton::new();
     pwr.ignore_until_release();
     let mut pwr_last_us = 0u64;
-    let mut screen_off = false;
+    let mut sleeps = 0u32;
+
+    // Dimming and the touch that is not a game action: `dimmed` while the panel is at 25 %;
+    // `swallow` from the first report of a touch that woke the screen or undimmed it until its
+    // gesture has been dropped (`swallow_edge_ms` = the last report of that touch).
+    let mut dimmed = false;
+    let mut last_touch_ms = now_ms();
+    let (mut swallow, mut swallow_edge_ms) = (false, 0u64);
 
     // What the panel shows: the signature of the last full drawing and the time of the last
     // animation frame.
@@ -221,20 +250,68 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         let ms = loop_start / 1000;
         let unix = unix_at(base_unix, base_ms, ms);
 
-        // --- PWR button: short = screen off or on, long = switch the board off ---
+        // --- PWR button: short = light sleep (screen off), long = switch the board off ---
         if loop_start.saturating_sub(pwr_last_us) >= 10_000 {
             pwr_last_us = loop_start;
             if let Ok(input) = b.expander.read_input() {
                 match pwr.update(ms as u32, tca9554::pwr_pressed(input)) {
                     Some(PowerEvent::Short) => {
-                        screen_off = !screen_off;
-                        if screen_off {
-                            app.set_screen_off(true);
-                            save_now!();
+                        // The night rule must know the screen is off, and a murloc put to bed
+                        // by it must be in the save.
+                        app.set_screen_off(true);
+                        save_now!();
+                        if let Some(a) = b.audio.as_mut() {
+                            a.shutdown_pa();
                         }
-                        let _ = b.disp.display_on(!screen_off);
-                        app.set_screen_off(screen_off);
-                        last_sig = None; // draw everything again when the screen comes back
+                        let _ = b.disp.display_on(false);
+                        let _ = b.disp.write_cmd(0x10, &[]); // sleep in
+                        let _ = b.pmu.disable_display_rail();
+                        touch::wait_idle(&delay);
+                        // Nap, then look at the PWR button (only readable over I2C) and at the
+                        // touch controller: the INT pulse that ends a nap can be over by the
+                        // time we look, so the controller is asked whether a finger is down.
+                        let by_touch = loop {
+                            sleep::light_sleep(&mut b.lpwr, NAP_MS);
+                            if b.expander.read_input().is_ok_and(tca9554::pwr_pressed) {
+                                break false;
+                            }
+                            if touch::int_low() || b.touch.read_raw().is_ok_and(|r| cst9217::parse(&r).is_some()) {
+                                break true;
+                            }
+                        };
+                        // Awake: display rail, panel reset and init, then the clock from the RTC
+                        // chip (the CPU timer is not reliable across the sleep).
+                        let _ = b.pmu.enable_display_rail(3300);
+                        delay.delay_millis(20);
+                        let _ = b.disp.init(&delay);
+                        let _ = b.disp.set_brightness(app.settings.brightness);
+                        dimmed = false;
+                        let wake_ms = now_ms();
+                        if let Ok(Some(dt)) = b.rtc.read() {
+                            if dt.is_plausible() {
+                                base_unix = dt.to_unix();
+                                base_ms = wake_ms;
+                            }
+                        }
+                        rtc_synced_ms = wake_ms;
+                        // Catch up with the screen still counted as off (the night rule), then
+                        // turn it on (that wakes a murloc the night rule put to bed).
+                        let events = app.resume(unix_at(base_unix, base_ms, wake_ms), wake_ms, &mut rng);
+                        app.set_screen_off(false);
+                        apply!(events);
+                        // The press that woke us (and its release), or the rest of the touch that
+                        // woke us, must not count as an action.
+                        if by_touch {
+                            (swallow, swallow_edge_ms) = (true, wake_ms);
+                        } else {
+                            pwr.ignore_until_release();
+                        }
+                        seen_edges = touch::edges();
+                        last_touch_ms = wake_ms;
+                        last_clock_ms = wake_ms;
+                        last_sig = None; // draw everything again
+                        sleeps += 1;
+                        continue;
                     }
                     Some(PowerEvent::Long) => {
                         // The night rule must know the screen is off while the board is off.
@@ -244,8 +321,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         let _ = b.pmu.shutdown();
                         delay.delay_millis(1500);
                         // still running (USB power): carry on
-                        app.set_screen_off(screen_off);
-                        let _ = b.disp.display_on(!screen_off);
+                        app.set_screen_off(false);
+                        let _ = b.disp.display_on(true);
                     }
                     None => {}
                 }
@@ -255,6 +332,16 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         // --- touch: read after an interrupt, turn the reports into taps and swipes ---
         let mut gesture: Option<Gesture> = None;
         if touch::pending(&mut seen_edges) {
+            last_touch_ms = ms;
+            if dimmed {
+                // the first touch after dimming only brings the light back
+                dimmed = false;
+                let _ = b.disp.set_brightness(app.settings.brightness);
+                swallow = true;
+            }
+            if swallow {
+                swallow_edge_ms = ms;
+            }
             if let Ok(raw) = b.touch.read_raw() {
                 gesture = touch_test.handle(&mut b.disp, cst9217::parse(&raw), loop_start);
             }
@@ -264,16 +351,19 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         }
         if let Some(g) = gesture {
             gestures += 1;
-            if screen_off {
-                // a touch wakes the screen; it does nothing else
-                screen_off = false;
-                let _ = b.disp.display_on(true);
-                app.set_screen_off(false);
-                last_sig = None;
+            if swallow && ms.saturating_sub(swallow_edge_ms) < SWALLOW_MS {
+                swallow = false;
             } else {
+                swallow = false;
                 let events = app.handle(g, unix, ms, &mut rng);
                 apply!(events);
             }
+        }
+
+        // --- dim the panel after a while without a touch ---
+        if !dimmed && ms.saturating_sub(last_touch_ms) >= DIM_AFTER_MS {
+            dimmed = true;
+            let _ = b.disp.set_brightness(co5300::dimmed_level(app.settings.brightness, DIM_PERCENT));
         }
 
         // --- the game catches up with the clock ---
@@ -300,46 +390,44 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         }
 
         // --- the picture ---
-        if !screen_off {
-            let unix = unix_at(base_unix, base_ms, ms);
-            let sig = app.visual_signature(unix);
-            if last_sig != Some(sig) {
+        let unix = unix_at(base_unix, base_ms, ms);
+        let sig = app.visual_signature(unix);
+        if last_sig != Some(sig) {
+            let t0 = Instant::now();
+            {
+                let mut fb = Framebuffer::over(b.disp.fb(), true);
+                renderer.render(&app, &mut fb, &assets, unix, ms);
+            }
+            let t1 = Instant::now();
+            if let Err(e) = b.disp.flush() {
+                flush_errors += 1;
+                last_flush_err = e;
+            }
+            render_us += (t1 - t0).as_micros();
+            for (k, y) in [0usize, 20, 40, 60, 80, 100].iter().enumerate() {
+                top_samples[k] = b.disp.fb()[y * 466 + 233];
+            }
+            flush_us += t1.elapsed().as_micros();
+            full_frames += 1;
+            last_sig = Some(sig);
+            last_anim_ms = ms;
+        } else if ms.saturating_sub(last_anim_ms) >= ANIM_MS {
+            if let Some(area) = app.animated_area(ms) {
                 let t0 = Instant::now();
                 {
                     let mut fb = Framebuffer::over(b.disp.fb(), true);
+                    fb.set_clip(Some((area.x, area.y, area.w, area.h)));
                     renderer.render(&app, &mut fb, &assets, unix, ms);
                 }
                 let t1 = Instant::now();
-                if let Err(e) = b.disp.flush() {
+                if let Err(e) = b.disp.flush_rect(Rect::new(area.x, area.y, area.w, area.h)) {
                     flush_errors += 1;
                     last_flush_err = e;
                 }
-                render_us += (t1 - t0).as_micros();
-                for (k, y) in [0usize, 20, 40, 60, 80, 100].iter().enumerate() {
-                    top_samples[k] = b.disp.fb()[y * 466 + 233];
-                }
-                flush_us += t1.elapsed().as_micros();
-                full_frames += 1;
-                last_sig = Some(sig);
+                part_render_us += (t1 - t0).as_micros();
+                part_flush_us += t1.elapsed().as_micros();
+                part_frames += 1;
                 last_anim_ms = ms;
-            } else if ms.saturating_sub(last_anim_ms) >= ANIM_MS {
-                if let Some(area) = app.animated_area(ms) {
-                    let t0 = Instant::now();
-                    {
-                        let mut fb = Framebuffer::over(b.disp.fb(), true);
-                        fb.set_clip(Some((area.x, area.y, area.w, area.h)));
-                        renderer.render(&app, &mut fb, &assets, unix, ms);
-                    }
-                    let t1 = Instant::now();
-                    if let Err(e) = b.disp.flush_rect(Rect::new(area.x, area.y, area.w, area.h)) {
-                        flush_errors += 1;
-                        last_flush_err = e;
-                    }
-                    part_render_us += (t1 - t0).as_micros();
-                    part_flush_us += t1.elapsed().as_micros();
-                    part_frames += 1;
-                    last_anim_ms = ms;
-                }
             }
         }
 
@@ -349,7 +437,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let mut line = Line::new();
             let _ = write!(
                 line,
-                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} saved={} (write {}us, longest {}us, errors {}, last {}, seq {}) fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({}) start=[{}] {}\r\n",
+                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} sleeps={} dim={} saved={} (write {}us, longest {}us, errors {}, last {}, seq {}) fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({}) start=[{}] {}\r\n",
                 app.scene(),
                 unix_at(base_unix, base_ms, ms),
                 full_frames,
@@ -362,6 +450,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 overruns,
                 max_loop_us,
                 gestures,
+                sleeps,
+                dimmed,
                 store.saves,
                 save_us / u64::from(store.saves.max(1)),
                 save_max_us,

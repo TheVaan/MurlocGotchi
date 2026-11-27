@@ -59,9 +59,29 @@ pub const fn brightness_params(level: u8) -> [u8; 1] {
     [level]
 }
 
+/// The brightness to use when dimming: `percent` of `level`, but never fully dark for a level
+/// above 0 (the panel must stay readable).
+pub const fn dimmed_level(level: u8, percent: u8) -> u8 {
+    let v = (level as u16 * percent as u16 / 100) as u8;
+    if level > 0 && v == 0 {
+        1
+    } else {
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dimmed_level_is_a_share_of_the_level_and_never_zero_unless_the_level_is() {
+        assert_eq!(dimmed_level(0xD0, 25), 52);
+        assert_eq!(dimmed_level(255, 25), 63);
+        assert_eq!(dimmed_level(255, 100), 255);
+        assert_eq!(dimmed_level(2, 25), 1);
+        assert_eq!(dimmed_level(0, 25), 0);
+    }
 
     #[test]
     fn window_applies_column_offset() {

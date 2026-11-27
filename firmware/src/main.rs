@@ -568,6 +568,7 @@ fn main() -> ! {
             boot_unix: rtc_now.map_or(BUILD_UNIX, |d| d.to_unix()),
             seen_edges,
             flash: peripherals.FLASH,
+            lpwr,
         });
     }
 
