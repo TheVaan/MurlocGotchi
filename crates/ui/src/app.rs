@@ -147,7 +147,7 @@ pub struct App {
 
 /// Row indexes in the menu and in the settings.
 const MENU_ROWS: usize = 3;
-pub const SETTINGS_ROWS: usize = 5;
+pub const SETTINGS_ROWS: usize = 4;
 
 impl App {
     /// The very first start of a device: the language is asked first, then the area.
@@ -475,14 +475,6 @@ impl App {
                 ev.push(Event::VolumeChanged(v));
             }
             2 => self.settings.sound_on = !self.settings.sound_on,
-            3 => {
-                if let Some(g) = self.game.as_mut() {
-                    let next = i32::from(g.tz_offset_min) + dir * 60;
-                    if let Ok(next) = i16::try_from(next) {
-                        let _ = g.set_timezone(next); // out of range: the value stays
-                    }
-                }
-            }
             _ => {
                 self.scene = Scene::Main;
                 return;

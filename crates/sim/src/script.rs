@@ -6,7 +6,7 @@
 //! transfer NAME MS working|done|failed FILES TOTAL BYTES TOTAL TEXT   write NAME.png: the USB transfer screen
 //! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
 //!                            title creature food0..food3 menu-clock menu-settings menu-close
-//!                            row0..row4 rowleft0..rowleft4 rowright0..rowright4 (settings)
+//!                            row0..row3 rowleft0..rowleft3 rowright0..rowright3 (settings)
 //!                            lang-de lang-en (the language choice at the first start)
 //!                            clock-ok zone-minus zone-plus up0..up4 down0..down4 (clock dialog)
 //! tap X Y                    tap a pixel
