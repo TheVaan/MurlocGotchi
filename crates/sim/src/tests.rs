@@ -145,7 +145,7 @@ fn an_unmet_expectation_stops_the_script() {
 fn every_named_target_exists() {
     let mut s = sim();
     run_ok(&mut s, "press ok\npress egg\npress egg\npress egg\nwait 2\n");
-    for name in ["ok", "next", "prev", "egg", "feed", "play", "bath", "light", "evolve", "title", "creature", "menu-clock", "menu-settings", "menu-close", "food0", "food3", "row0", "row4", "rowleft3", "rowright3", "lang-de", "lang-en"] {
+    for name in ["ok", "next", "prev", "egg", "feed", "play", "bath", "light", "evolve", "title", "creature", "menu-clock", "menu-settings", "menu-close", "food0", "food3", "row0", "row3", "rowleft2", "rowright2", "lang-de", "lang-en"] {
         // `press` only finds out whether the name is known; the effect does not matter here
         let out = temp_dir("names");
         let mut fresh = sim();

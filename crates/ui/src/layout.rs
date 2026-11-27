@@ -95,7 +95,7 @@ pub fn menu_row(i: usize) -> Rect {
 
 /// Rows of the settings: few and big, so they are easy to hit.
 pub fn settings_row(i: usize) -> Rect {
-    Rect::new(98, 62 + i as i32 * 70, 270, 64)
+    Rect::new(98, 78 + i as i32 * 80, 270, 72)
 }
 
 /// The left end of a settings row (a step down) and the right end (a step up).
@@ -198,8 +198,8 @@ mod tests {
         for i in 0..crate::app::SETTINGS_ROWS - 1 {
             assert!(settings_row(i).y + settings_row(i).h <= settings_row(i + 1).y);
         }
-        // big enough for a finger: every row at least 60 px high, the end zones 80 px wide
-        assert!(settings_row(0).h >= 60 && row_left(settings_row(0)).w >= 80);
+        // big enough for a finger: every row at least 70 px high, the end zones 80 px wide
+        assert!(settings_row(0).h >= 70 && row_left(settings_row(0)).w >= 80);
         const { assert!(LANG_DE.y + LANG_DE.h <= LANG_EN.y) };
         let r = settings_row(2);
         assert!(row_left(r).contains(r.x + 5, r.y + 5));

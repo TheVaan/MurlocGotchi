@@ -354,16 +354,17 @@ fn the_language_is_chosen_once_at_the_first_start_and_not_in_the_settings() {
 }
 
 #[test]
-fn the_area_cannot_be_changed_in_the_settings() {
+fn neither_the_area_nor_the_time_zone_can_be_changed_in_the_settings() {
     let mut r = Rig::start_hatched(2);
     open_settings(&mut r);
-    let area = r.game().area;
+    let (area, zone) = (r.game().area, r.game().tz_offset_min);
     for i in 0..SETTINGS_ROWS - 1 {
         r.tap(row_right(settings_row(i)));
         r.tap(row_left(settings_row(i)));
         assert_eq!(r.game().area, area, "row {i}");
+        assert_eq!(r.game().tz_offset_min, zone, "row {i}");
     }
-    assert_eq!(SETTINGS_ROWS, 5, "brightness, volume, sound, time zone, back");
+    assert_eq!(SETTINGS_ROWS, 4, "brightness, volume, sound, back");
 }
 
 #[test]
@@ -413,25 +414,13 @@ fn brightness_and_volume_step_stay_in_range_and_report_the_new_value() {
 }
 
 #[test]
-fn sound_and_time_zone_can_be_changed() {
+fn the_sound_can_be_switched_off_and_on() {
     let mut r = Rig::start_hatched(0);
     open_settings(&mut r);
     r.tap(settings_row(2));
     assert!(!r.app.settings.sound_on);
     r.tap(settings_row(2));
     assert!(r.app.settings.sound_on);
-
-    r.tap(row_right(settings_row(3)));
-    r.tap(row_right(settings_row(3)));
-    assert_eq!(r.game().tz_offset_min, 120);
-    for _ in 0..30 {
-        r.tap(row_right(settings_row(3)));
-    }
-    assert_eq!(r.game().tz_offset_min, 840, "stops at +14 h");
-    for _ in 0..40 {
-        r.tap(row_left(settings_row(3)));
-    }
-    assert_eq!(r.game().tz_offset_min, -720, "stops at -12 h");
 }
 
 #[test]

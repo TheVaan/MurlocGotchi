@@ -311,12 +311,10 @@ impl Renderer {
     fn settings(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
         fb.dim(1, 4);
         let s = &app.settings;
-        let tz = app.game.as_ref().map_or(0, |g| g.tz_offset_min);
         let rows: [String; SETTINGS_ROWS] = [
             format!("{} {}", tr(lang, Key::SetBrightness), Settings::brightness_percent(s.brightness)),
             format!("{} {}", tr(lang, Key::SetVolume), s.volume),
             format!("{} {}", tr(lang, Key::SetSound), tr(lang, if s.sound_on { Key::On } else { Key::Off })),
-            format!("{} {}", tr(lang, Key::SetTimeZone), format_offset(tz)),
             String::from(tr(lang, Key::Back)),
         ];
         for (i, text) in rows.iter().enumerate() {
