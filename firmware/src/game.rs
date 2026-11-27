@@ -552,10 +552,11 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             delay.delay_millis(20);
             let cs = assets.stats();
             let (files, kb, read_ms, fails) = assets.with_source(|s| s.as_ref().map_or((0, 0, 0, 0), |f| (f.files_read, f.bytes_read / 1024, f.read_us / 1000, f.failures)));
+            let (audio_gap_us, audio_late, audio_min_queue_ms) = b.audio.as_mut().map_or((0, 0, 0), |a| a.take_gap_stats());
             let mut line = Line::new();
             let _ = write!(
                 line,
-                "assets cache: hits={} loads={} missing={} evicted={} held={}KB | card: {} files {}KB in {}ms, failures {}, last preload {}ms | {}",
+                "assets cache: hits={} loads={} missing={} evicted={} held={}KB | card: {} files {}KB in {}ms, failures {}, last preload {}ms | audio: longest gap {}ms, late {}, least queued {}ms | {}",
                 cs.hits,
                 cs.loads,
                 cs.missing,
@@ -566,6 +567,9 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 read_ms,
                 fails,
                 preload_ms,
+                audio_gap_us / 1000,
+                audio_late,
+                audio_min_queue_ms,
                 sd_note,
             );
             let _ = line.write_str("

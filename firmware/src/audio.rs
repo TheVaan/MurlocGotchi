@@ -34,11 +34,20 @@ enum Voice {
     Pcm(Player<SoundBytes>),
 }
 
-/// Size of the circular DMA buffer in bytes (stereo i16 = 4 bytes per frame): 64 ms.
-const BUF_BYTES: usize = 4096;
+/// Size of the circular DMA buffer in bytes (stereo i16 = 4 bytes per frame): 256 ms.
+const BUF_BYTES: usize = 16384;
 /// One DMA descriptor covers this many bytes (16 ms). esp-hal reports free space in whole
-/// descriptors, so this is the granularity of the refill and bounds the start latency.
+/// descriptors, so this is the granularity of the refill.
 const CHUNK_BYTES: usize = 1024;
+/// How much audio is kept queued in the ring while nothing plays: a sound that starts now is
+/// heard after at most this long (32 ms).
+const IDLE_QUEUE_BYTES: usize = 2048;
+/// ... and while a sound plays: 160 ms. A long job in the main loop (a full redraw takes 86 ms,
+/// a save to flash about as long) must not let the ring run dry: the hardware would play old
+/// audio again, which is the crackle heard in the middle of sounds (measured with a recording,
+/// docs/HARDWARE.md). The sound is still heard right away: it is queued behind the idle part
+/// only.
+const PLAY_QUEUE_BYTES: usize = 10240;
 /// Amplitude of the square waves (full scale is 32767); about -19 dBFS.
 const AMPLITUDE: i16 = 3500;
 /// The amplifier stays on this long after the last note: it must cover the queued audio, and
@@ -110,8 +119,8 @@ pub struct Audio {
     pub desc_addr: usize,
 }
 
-/// A refill later than this (µs) lets the 64 ms buffer run dry.
-const LATE_GAP_US: u64 = 48_000;
+/// A refill later than this (µs) lets the ring run dry while a sound plays (160 ms are queued).
+const LATE_GAP_US: u64 = 140_000;
 
 impl Audio {
     /// Start I2S0 (BCLK, WS, DOUT, MCLK) with DMA channel 1 and prepare the amplifier pin.
@@ -267,8 +276,12 @@ impl Audio {
         };
         self.last_free = free;
         self.max_free = self.max_free.max(free);
-        if free >= 4 {
-            let mut want = free & !3;
+        // refill up to the queue depth that fits now (deep while a sound plays, shallow otherwise)
+        let queued = BUF_BYTES.saturating_sub(free);
+        let depth = if self.synth.busy() || self.pcm.is_some() { PLAY_QUEUE_BYTES } else { IDLE_QUEUE_BYTES };
+        let room = depth.saturating_sub(queued).min(free) & !3;
+        if room >= 4 {
+            let mut want = room;
             let synth = &mut self.synth;
             let pcm = &mut self.pcm;
             let mut pushed_frames = 0u64;
