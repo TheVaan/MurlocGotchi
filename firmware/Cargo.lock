@@ -1006,6 +1006,7 @@ dependencies = [
  "log",
  "murlocgotchi-core",
  "murlocgotchi-hw-drivers",
+ "murlocgotchi-transfer",
  "murlocgotchi-ui",
 ]
 
@@ -1015,6 +1016,10 @@ version = "0.1.0"
 dependencies = [
  "embedded-hal 1.0.0",
 ]
+
+[[package]]
+name = "murlocgotchi-transfer"
+version = "0.1.0"
 
 [[package]]
 name = "murlocgotchi-ui"

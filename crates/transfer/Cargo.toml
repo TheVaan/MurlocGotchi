@@ -1,0 +1,11 @@
+[package]
+name = "murlocgotchi-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The protocol that puts asset files on the SD card over the USB serial line (parser only, no hardware)."
+
+[dependencies]
+
+[dev-dependencies]
+murlocgotchi-core = { path = "../core" }

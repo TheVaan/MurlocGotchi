@@ -119,6 +119,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "murlocgotchi-transfer"
+version = "0.1.0"
+dependencies = [
+ "murlocgotchi-core",
+]
+
+[[package]]
 name = "murlocgotchi-ui"
 version = "0.1.0"
 dependencies = [

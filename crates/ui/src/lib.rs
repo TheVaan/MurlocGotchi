@@ -17,6 +17,7 @@ pub mod fb;
 pub mod i18n;
 pub mod layout;
 pub mod loading;
+pub mod transfer;
 pub mod render;
 pub mod text;
 
@@ -24,6 +25,7 @@ pub use app::{App, ClockEdit, Event, Pose, Scene};
 pub use assets::{Assets, Bytes, CacheStats, CachedAssets, FileSource, MemAssets};
 pub use fb::Framebuffer;
 pub use loading::LoadingScreen;
+pub use transfer::{draw_progress, draw_transfer, TransferStatus, TransferView, PROGRESS_AREA};
 pub use render::{preload_paths, Renderer};
 
 #[cfg(test)]

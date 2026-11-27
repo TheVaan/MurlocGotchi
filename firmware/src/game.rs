@@ -71,6 +71,8 @@ pub struct Board<I2C> {
     pub sd: Option<crate::sd::SdFiles>,
     /// What the card start said (card type and size, or why there is none).
     pub sd_note: alloc::string::String,
+    /// The receiving end of the USB line: files are copied to the card over it.
+    pub usb: crate::usb_transfer::UsbLink,
 }
 
 /// One pass of the main loop: 30 per second.
@@ -284,6 +286,17 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         }
         let ms = loop_start / 1000;
         let unix = unix_at(base_unix, base_ms, ms);
+
+        // --- the computer wants to copy files to the card over USB ---
+        if let Some((files, bytes)) = b.usb.poll_hello() {
+            save_now!();
+            dimmed = false;
+            let _ = b.disp.set_brightness(app.settings.brightness);
+            assets.with_source(|sd| crate::usb_transfer::run(&mut b.usb, sd, files, bytes, &mut b.disp, app.settings.language, &delay));
+            // only back here when there is no card: draw the game again
+            last_sig = None;
+            continue;
+        }
 
         // --- PWR button: short = light sleep (screen off), long = switch the board off ---
         if loop_start.saturating_sub(pwr_last_us) >= 10_000 {

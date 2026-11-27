@@ -3,6 +3,7 @@
 //! ```text
 //! shot NAME                  write NAME.png (the screen as it is now)
 //! loading NAME MS            write NAME.png: the loading screen MS milliseconds into its pulse
+//! transfer NAME working|done|failed FILES TOTAL BYTES TOTAL TEXT   write NAME.png: the USB transfer screen
 //! press TARGET               tap a named place: ok next prev egg feed play bath light evolve
 //!                            title creature food0..food3 menu-clock menu-settings menu-close
 //!                            row0..row6 rowleft0..rowleft6 rowright0..rowright6
@@ -142,6 +143,23 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 let Ok(ms) = ms.parse::<u64>() else { return err(line, "loading needs a time in milliseconds") };
                 let path = out_dir.join(format!("{name}.png"));
                 if let Err(e) = sim.screenshot_loading(&path, ms) {
+                    return err(line, format!("cannot write {}: {e}", path.display()));
+                }
+                report.screenshots.push(path);
+            }
+            ["transfer", name, status, files_done, files_total, bytes_done, bytes_total, text @ ..] => {
+                let status = match *status {
+                    "working" => murlocgotchi_ui::TransferStatus::Working,
+                    "done" => murlocgotchi_ui::TransferStatus::Done,
+                    "failed" => murlocgotchi_ui::TransferStatus::Failed,
+                    other => return err(line, format!("unknown status {other}")),
+                };
+                let numbers: Vec<Option<u32>> = [files_done, files_total, bytes_done, bytes_total].iter().map(|n| n.parse().ok()).collect();
+                let [Some(fd), Some(ft), Some(bd), Some(bt)] = numbers[..] else { return err(line, "transfer needs four numbers") };
+                let text = text.join(" ");
+                let view = murlocgotchi_ui::TransferView { status, files_done: fd, files_total: ft, bytes_done: bd, bytes_total: bt, text: &text };
+                let path = out_dir.join(format!("{name}.png"));
+                if let Err(e) = sim.screenshot_transfer(&path, &view) {
                     return err(line, format!("cannot write {}: {e}", path.display()));
                 }
                 report.screenshots.push(path);

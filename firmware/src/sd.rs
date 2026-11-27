@@ -470,3 +470,93 @@ impl murlocgotchi_ui::FileSource for SdFiles {
         }
     }
 }
+
+/// A file on the card open for writing (see [`SdFiles::create`]).
+pub struct SdWriter {
+    file: RawFile,
+    dir: RawDirectory,
+}
+
+impl SdFiles {
+    /// The folder `name` in the root, made if it is missing.
+    fn folder(&mut self, name: &str) -> Result<RawDirectory, String> {
+        match self.manager.open_dir(self.root, name) {
+            Ok(d) => Ok(d),
+            Err(embedded_sdmmc::Error::NotFound) => {
+                self.manager.make_dir_in_dir(self.root, name).map_err(dbg)?;
+                self.manager.open_dir(self.root, name).map_err(dbg)
+            }
+            Err(e) => Err(dbg(e)),
+        }
+    }
+
+    /// Start a file `folder/name.ext` (an existing one is replaced). The path must have passed
+    /// `murlocgotchi_transfer::valid_path`.
+    pub fn create(&mut self, path: &str) -> Result<SdWriter, String> {
+        let (folder, name) = path.split_once('/').ok_or_else(|| String::from("bad path"))?;
+        let dir = self.folder(folder)?;
+        match self.manager.open_file_in_dir(dir, name, Mode::ReadWriteCreateOrTruncate) {
+            Ok(file) => Ok(SdWriter { file, dir }),
+            Err(e) => {
+                let _ = self.manager.close_dir(dir);
+                Err(dbg(e))
+            }
+        }
+    }
+
+    pub fn write(&self, w: &SdWriter, data: &[u8]) -> Result<(), String> {
+        self.manager.write(w.file, data).map_err(dbg)
+    }
+
+    /// Close the file (this also writes the directory entry).
+    pub fn finish(&self, w: SdWriter) -> Result<(), String> {
+        let closed = self.manager.close_file(w.file).map_err(dbg);
+        let _ = self.manager.close_dir(w.dir);
+        closed
+    }
+
+    /// Close and delete the file of a failed transfer (best effort).
+    pub fn discard(&mut self, w: SdWriter, path: &str) {
+        let _ = self.manager.close_file(w.file);
+        if let Some((_, name)) = path.split_once('/') {
+            let _ = self.manager.delete_entry_in_dir(w.dir, name);
+        }
+        let _ = self.manager.close_dir(w.dir);
+    }
+
+    /// Delete a finished file (best effort).
+    pub fn delete(&mut self, path: &str) {
+        if let Some((folder, name)) = path.split_once('/') {
+            if let Ok(dir) = self.manager.open_dir(self.root, folder) {
+                let _ = self.manager.delete_entry_in_dir(dir, name);
+                let _ = self.manager.close_dir(dir);
+            }
+        }
+    }
+
+    /// Read a file back from the card and return its CRC-32 and size (the check after writing).
+    pub fn crc_of(&mut self, path: &str) -> Result<(u32, u32), String> {
+        let (folder, name) = path.split_once('/').ok_or_else(|| String::from("bad path"))?;
+        let dir = self.manager.open_dir(self.root, folder).map_err(dbg)?;
+        let result = (|| {
+            let file = self.manager.open_file_in_dir(dir, name, Mode::ReadOnly).map_err(dbg)?;
+            let outcome = (|| {
+                let mut buf = vec![0u8; CHUNK];
+                let (mut crc, mut total) = (0u32, 0u32);
+                loop {
+                    let n = self.manager.read(file, &mut buf).map_err(dbg)?;
+                    if n == 0 {
+                        break;
+                    }
+                    crc = murlocgotchi_transfer::crc32_update(crc, &buf[..n]);
+                    total += n as u32;
+                }
+                Ok((crc, total))
+            })();
+            let _ = self.manager.close_file(file);
+            outcome
+        })();
+        let _ = self.manager.close_dir(dir);
+        result
+    }
+}

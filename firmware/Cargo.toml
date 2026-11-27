@@ -24,6 +24,7 @@ esp-storage = { version = "0.8", features = ["esp32s3"] }
 embedded-storage = "0.3"
 murlocgotchi-core = { path = "../crates/core" }
 murlocgotchi-ui = { path = "../crates/ui" }
+murlocgotchi-transfer = { path = "../crates/transfer" }
 
 [profile.release]
 opt-level = 3

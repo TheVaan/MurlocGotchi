@@ -1,0 +1,246 @@
+//! Copy asset files to the SD card over the USB serial line, without taking the card out.
+//!
+//! The game loop calls [`UsbLink::poll_hello`] every pass. When the computer says hello (see
+//! `crates/transfer` for the protocol), the game saves and hands over to [`run`], which takes the
+//! USB line and the card for the whole transfer, shows a progress screen and writes every file
+//! (checked with a CRC while it arrives and once more when it is read back from the card). When
+//! the computer says it is done, the board restarts, because the game reads the card only at
+//! the start.
+use crate::display::{Display, Rect};
+use crate::sd::{SdFiles, SdWriter};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use esp_hal::{
+    delay::Delay,
+    peripherals::USB_DEVICE,
+    time::Instant,
+    usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagRx},
+    Blocking,
+};
+use murlocgotchi_core::Language;
+use murlocgotchi_transfer::{Event, Parser, VERSION};
+use murlocgotchi_ui::{draw_progress, draw_transfer, Framebuffer, TransferStatus, TransferView, PROGRESS_AREA};
+
+/// If nothing arrives for this long during a transfer, the computer is gone: restart.
+const IDLE_MS: u64 = 30_000;
+/// Data is collected to this size before it is written to the card (bigger writes are faster).
+const WRITE_CHUNK: usize = 16 * 1024;
+/// The progress bar is redrawn at most this often.
+const PROGRESS_MS: u64 = 250;
+
+/// The receiving end of the USB serial line (sending goes through `esp_println`, which the log
+/// uses as well).
+pub struct UsbLink {
+    rx: UsbSerialJtagRx<'static, Blocking>,
+    parser: Parser,
+}
+
+impl UsbLink {
+    pub fn new(usb: USB_DEVICE<'static>) -> Self {
+        let (rx, _tx) = UsbSerialJtag::new(usb).split();
+        Self { rx, parser: Parser::new() }
+    }
+
+    /// Look at what arrived since the last call (never blocks). `Some((files, bytes))` when the
+    /// computer said hello and wants to copy that much.
+    pub fn poll_hello(&mut self) -> Option<(u32, u32)> {
+        let mut buf = [0u8; 64];
+        let n = self.rx.drain_rx_fifo(&mut buf);
+        let mut hello = None;
+        let mut rest = &buf[..n];
+        while !rest.is_empty() {
+            let (used, event) = self.parser.feed(rest);
+            if let Some(Event::Hello { files, bytes }) = event {
+                hello = Some((files, bytes));
+            }
+            rest = &rest[used..];
+        }
+        if self.parser.in_file() {
+            self.parser = Parser::new(); // a file without a hello before it: not ours
+        }
+        hello
+    }
+}
+
+fn now_ms() -> u64 {
+    Instant::now().duration_since_epoch().as_millis()
+}
+
+/// One line to the computer, in one write (a fragmented write can lose bytes over USB/IP).
+fn reply(text: &str) {
+    let line = format!("{text}\n");
+    esp_println::print!("{}", line);
+}
+
+fn show(disp: &mut Display, lang: Language, view: &TransferView, text: &str, whole: bool) {
+    let view = TransferView { text, ..*view };
+    {
+        let mut fb = Framebuffer::over(disp.fb(), true);
+        if whole {
+            draw_transfer(&mut fb, lang, &view);
+        } else {
+            draw_progress(&mut fb, &view);
+        }
+    }
+    let _ = if whole {
+        disp.flush()
+    } else {
+        disp.flush_rect(Rect::new(PROGRESS_AREA.x, PROGRESS_AREA.y, PROGRESS_AREA.w, PROGRESS_AREA.h))
+    };
+}
+
+/// Take part in a transfer until the computer is done (then the board restarts and this does not
+/// return). Returns only if there is no usable card: the computer is told and the game goes on.
+pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32, disp: &mut Display, lang: Language, delay: &Delay) {
+    let mut text = String::new(); // the line under the bar: the file name, or why it failed
+    let mut view = TransferView { status: TransferStatus::Working, files_done: 0, files_total: files, bytes_done: 0, bytes_total: bytes, text: "" };
+    let Some(sd) = sd.as_mut() else {
+        reply("MGNOCARD");
+        view.status = TransferStatus::Failed;
+        text.push_str("no sd card");
+        show(disp, lang, &view, &text, true);
+        delay.delay_millis(3000);
+        return;
+    };
+    reply(&format!("MGOK {VERSION}"));
+    show(disp, lang, &view, &text, true);
+
+    let mut parser = core::mem::take(&mut link.parser);
+    let mut buf = [0u8; 256];
+    let mut wbuf: Vec<u8> = Vec::with_capacity(WRITE_CHUNK + 256);
+    let mut writer: Option<SdWriter> = None;
+    let mut current = String::new();
+    let mut size = 0u32;
+    let mut failed: Option<&'static str> = None;
+    let (mut last_rx, mut last_draw) = (now_ms(), now_ms());
+
+    // A failure: tell the computer, show the reason (the game stays in the transfer, the computer
+    // decides whether to go on or to stop).
+    macro_rules! fail {
+        ($why:expr) => {{
+            let why: &'static str = $why;
+            failed = Some(why);
+            reply(&format!("ERR {why}"));
+            view.status = TransferStatus::Failed;
+            text.clear();
+            text.push_str(why);
+            show(disp, lang, &view, &text, true);
+        }};
+    }
+    // Write what is collected so far.
+    macro_rules! flush_chunk {
+        () => {{
+            if let Some(w) = writer.as_ref() {
+                if failed.is_none() && !wbuf.is_empty() && sd.write(w, &wbuf).is_err() {
+                    failed = Some("write");
+                }
+            }
+            wbuf.clear();
+        }};
+    }
+
+    loop {
+        let n = link.rx.drain_rx_fifo(&mut buf);
+        let now = now_ms();
+        if n == 0 {
+            if now.saturating_sub(last_rx) > IDLE_MS {
+                view.status = TransferStatus::Failed;
+                text.clear();
+                text.push_str("timeout");
+                show(disp, lang, &view, &text, true);
+                delay.delay_millis(1500);
+                esp_hal::system::software_reset();
+            }
+            delay.delay_micros(50);
+            continue;
+        }
+        last_rx = now;
+        let mut rest = &buf[..n];
+        while !rest.is_empty() {
+            let (used, event) = parser.feed(rest);
+            match event {
+                None => {}
+                Some(Event::Hello { .. }) => reply(&format!("MGOK {VERSION}")),
+                Some(Event::Put { path, size: s }) => {
+                    failed = None;
+                    view.status = TransferStatus::Working;
+                    current = path;
+                    size = s;
+                    wbuf.clear();
+                    writer = match sd.create(&current) {
+                        Ok(w) => Some(w),
+                        Err(_) => {
+                            failed = Some("create");
+                            None
+                        }
+                    };
+                    text.clear();
+                    text.push_str(&current);
+                    show(disp, lang, &view, &text, true);
+                    last_draw = now;
+                }
+                Some(Event::Data(range)) => {
+                    let data = &rest[range];
+                    view.bytes_done += data.len() as u32;
+                    if writer.is_some() && failed.is_none() {
+                        wbuf.extend_from_slice(data);
+                        if wbuf.len() >= WRITE_CHUNK {
+                            flush_chunk!();
+                        }
+                    }
+                    if now.saturating_sub(last_draw) >= PROGRESS_MS {
+                        last_draw = now;
+                        show(disp, lang, &view, &text, false);
+                    }
+                }
+                Some(Event::End { crc_ok }) => {
+                    flush_chunk!();
+                    match writer.take() {
+                        Some(w) if failed.is_none() => {
+                            if sd.finish(w).is_err() {
+                                sd.delete(&current);
+                                fail!("close");
+                            } else if !crc_ok {
+                                sd.delete(&current);
+                                fail!("crc");
+                            } else {
+                                match sd.crc_of(&current) {
+                                    Ok((crc, len)) if crc == parser.crc() && len == size => {
+                                        view.files_done += 1;
+                                        reply("OK");
+                                        show(disp, lang, &view, &text, false);
+                                        last_draw = now_ms();
+                                    }
+                                    _ => {
+                                        sd.delete(&current);
+                                        fail!("verify");
+                                    }
+                                }
+                            }
+                        }
+                        Some(w) => {
+                            sd.discard(w, &current);
+                            fail!(failed.unwrap_or("write"));
+                        }
+                        None => fail!(failed.unwrap_or("create")),
+                    }
+                }
+                Some(Event::Done) => {
+                    reply("OK");
+                    view.status = TransferStatus::Done;
+                    text.clear();
+                    show(disp, lang, &view, &text, true);
+                    delay.delay_millis(1500);
+                    esp_hal::system::software_reset();
+                }
+                Some(Event::Abort) => {
+                    reply("OK");
+                    esp_hal::system::software_reset();
+                }
+                Some(Event::BadLine) => reply("ERR bad"),
+            }
+            rest = &rest[used..];
+        }
+    }
+}
