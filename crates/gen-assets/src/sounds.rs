@@ -66,37 +66,43 @@ fn render(notes: &[Note]) -> Vec<i16> {
 
 /// The start melody: a rising broken chord, then a turn and a ringing C major chord, in a soft
 /// bell sound (a sine with two quieter overtones that die away), not the square of the others.
+///
+/// Made with the speaker in mind (found with a recording of the board): the four notes of the
+/// final chord start 25 ms apart and each partial has its own phase, so the chord has no single
+/// huge peak (a first version had a crest factor of 6.8 and made the amplifier crackle at the
+/// chord), and the loudness is even over the melody.
 fn startup() -> Vec<i16> {
     let rate = f32::from(GAME_RATE);
-    // (start in ms, frequency in Hz, how fast it dies away in ms)
-    let notes: [(u32, f32, f32); 12] = [
-        (0, 392.0, 150.0),    // G4
-        (130, 523.25, 150.0), // C5
-        (260, 659.25, 150.0), // E5
-        (390, 783.99, 160.0), // G5
-        (520, 1046.5, 260.0), // C6
-        (880, 880.0, 160.0),  // A5
-        (1000, 783.99, 160.0), // G5
-        (1120, 659.25, 160.0), // E5
-        (1300, 523.25, 420.0), // C5, the chord
-        (1300, 659.25, 420.0), // E5
-        (1300, 783.99, 420.0), // G5
-        (1300, 1046.5, 420.0), // C6
+    // (start in ms, frequency in Hz, how fast it dies away in ms, level)
+    let notes: [(u32, f32, f32, f32); 12] = [
+        (0, 392.0, 150.0, 1.0),     // G4
+        (130, 523.25, 150.0, 1.0),  // C5
+        (260, 659.25, 150.0, 1.0),  // E5
+        (390, 783.99, 160.0, 1.0),  // G5
+        (520, 1046.5, 260.0, 1.0),  // C6
+        (880, 880.0, 160.0, 1.0),   // A5
+        (1000, 783.99, 160.0, 1.0), // G5
+        (1120, 659.25, 160.0, 1.0), // E5
+        (1300, 523.25, 420.0, 0.5), // the chord: C5, E5, G5, C6, rolled
+        (1325, 659.25, 420.0, 0.5),
+        (1350, 783.99, 420.0, 0.5),
+        (1375, 1046.5, 420.0, 0.5),
     ];
     let total_ms = 2300u32;
     let len = (rate * total_ms as f32 / 1000.0) as usize;
     let mut mix = vec![0.0f32; len];
-    for (start_ms, hz, decay_ms) in notes {
+    for (index, (start_ms, hz, decay_ms, level)) in notes.into_iter().enumerate() {
         let start = (rate * start_ms as f32 / 1000.0) as usize;
+        let phase = index as f32 * 2.399; // the golden angle: every note starts at another phase
         for (i, m) in mix.iter_mut().enumerate().skip(start) {
             let t = (i - start) as f32 / rate;
             let decay = (-t * 1000.0 / decay_ms).exp();
-            let attack = (t / 0.004).min(1.0);
+            let attack = (t / 0.008).min(1.0);
             let w = std::f32::consts::TAU * hz * t;
-            *m += attack * decay * (w.sin() + 0.30 * (2.0 * w).sin() * decay + 0.10 * (3.0 * w).sin() * decay * decay);
+            *m += level * attack * decay * ((w + phase).sin() + 0.30 * (2.0 * w + 2.0 * phase).sin() * decay + 0.10 * (3.0 * w + 3.0 * phase).sin() * decay * decay);
         }
     }
-    // a smooth end: the last 200 ms fade to nothing; the peak matches the other sounds
+    // a smooth end: the last 200 ms fade to nothing
     let fade = (rate * 0.2) as usize;
     for (i, m) in mix.iter_mut().enumerate() {
         if i + fade >= len {
@@ -104,7 +110,7 @@ fn startup() -> Vec<i16> {
         }
     }
     let peak = mix.iter().fold(0.0f32, |p, m| p.max(m.abs())).max(1e-6);
-    mix.iter().map(|m| (m / peak * 0.4 * 32767.0) as i16).collect()
+    mix.iter().map(|m| (m / peak * 9000.0) as i16).collect()
 }
 
 /// All sounds: name and samples.
@@ -158,6 +164,20 @@ mod tests {
             assert!(i32::from(samples[0]).abs() < 600, "{name} starts with a click");
             assert!(i32::from(*samples.last().unwrap()).abs() < 600, "{name} ends with a click");
         }
+    }
+
+    #[test]
+    fn the_start_melody_has_no_single_huge_peak_and_an_even_loudness() {
+        let s = all().into_iter().find(|x| x.0 == "startup").unwrap().1;
+        let peak = s.iter().map(|v| f32::from(*v).abs()).fold(0.0, f32::max);
+        let rms = (s.iter().map(|v| f32::from(*v).powi(2)).sum::<f32>() / s.len() as f32).sqrt();
+        assert!(peak / rms < 4.6, "crest factor {} (the first version had 6.8 and crackled)", peak / rms);
+        // the loudest 120 ms window is not more than 2.5 times the loudest of the first notes
+        let window_peak = |from_ms: usize| s[from_ms * 16..(from_ms + 120) * 16].iter().map(|v| f32::from(*v).abs()).fold(0.0, f32::max);
+        let first_notes = (0..5).map(|i| window_peak(i * 130)).fold(0.0, f32::max);
+        let chord = window_peak(1300);
+        assert!(chord < first_notes * 1.3, "the chord ({chord}) must not jump out over the notes ({first_notes})");
+        assert!(first_notes > 3000.0, "the notes are quiet: {first_notes}");
     }
 
     #[test]
