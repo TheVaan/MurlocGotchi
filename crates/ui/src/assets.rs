@@ -213,6 +213,11 @@ impl ImageDrawer {
                 _ => false,
             };
         }
+        // A run-length sprite is drawn straight from the file's bytes as well: transparent runs
+        // and everything outside the clip cost almost nothing, and nothing is decoded first.
+        if img.has_alpha() && img.encoding() == Encoding::Rle {
+            return fb.draw_rle(&img, frame, x, y).is_ok();
+        }
         if img.decode_frame(frame, &mut self.pixels, &mut self.alpha).is_err() {
             return false;
         }

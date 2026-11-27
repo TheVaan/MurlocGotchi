@@ -533,7 +533,7 @@ impl App {
         match self.scene {
             Scene::Egg | Scene::Hatch { .. } => Some(creature),
             Scene::Main => {
-                let mut r = creature;
+                let mut r = CREATURE_ANIM;
                 if g.needs.lowest() < SAD_BELOW {
                     // a low need blinks its icon at the top
                     r = bounds(r, Rect::new(need_icon(0).x, need_icon(0).y, need_icon(3).x + ICON - need_icon(0).x, ICON));

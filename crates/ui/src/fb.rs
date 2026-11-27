@@ -1,6 +1,8 @@
 //! The frame buffer: 466 x 466 RGB565 pixels.
 use alloc::vec;
 use alloc::vec::Vec;
+use murlocgotchi_assets_format::image::{Image, Span};
+use murlocgotchi_assets_format::FormatError;
 use murlocgotchi_hw_drivers::sprite::{blend565, blit, blit_be, Sprite};
 
 pub const W: usize = 466;
@@ -216,6 +218,64 @@ impl<'a> Framebuffer<'a> {
         }
     }
 
+    /// Draw one frame of a run-length sprite with transparency straight from its file bytes at
+    /// (x, y), clipped. Gives exactly the pixels of decoding the frame and calling
+    /// [`Self::draw_sprite`], but without the buffers: transparent runs and everything outside
+    /// the clip cost almost nothing.
+    pub fn draw_rle(&mut self, img: &Image, frame: u16, x: i32, y: i32) -> Result<(), FormatError> {
+        let w = usize::from(img.width());
+        let (clip, swap) = (self.clip, self.swap);
+        let px = self.px_mut();
+        let enc = |c: u16| if swap { c.swap_bytes() } else { c };
+        let mut pos = 0usize;
+        img.walk_spans(frame, |span| {
+            let len = match span {
+                Span::Clear(n) | Span::Solid(_, n) => n,
+                Span::Pixels(b) => b.len() / 2,
+                Span::Blended(b) => b.len() / 3,
+            };
+            if !matches!(span, Span::Clear(_)) {
+                let mut done = 0;
+                while done < len {
+                    let p = pos + done;
+                    let (row, col) = (p / w, p % w);
+                    let n = (len - done).min(w - col);
+                    let sy = y + row as i32;
+                    let (sx0, sx1) = (x + col as i32, x + (col + n) as i32);
+                    let (a, b) = (sx0.max(clip.0), sx1.min(clip.2));
+                    if sy >= clip.1 && sy < clip.3 && a < b {
+                        let skip = (a - sx0) as usize;
+                        let start = sy as usize * W + a as usize;
+                        let dst = &mut px[start..start + (b - a) as usize];
+                        match span {
+                            Span::Clear(_) => {}
+                            Span::Solid(c, _) => dst.fill(enc(c)),
+                            Span::Pixels(bytes) => {
+                                for (k, d) in dst.iter_mut().enumerate() {
+                                    let i = 2 * (done + skip + k);
+                                    let pair = [bytes[i], bytes[i + 1]];
+                                    // a swapped buffer holds big-endian values: the file's order
+                                    *d = if swap { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) };
+                                }
+                            }
+                            Span::Blended(bytes) => {
+                                for (k, d) in dst.iter_mut().enumerate() {
+                                    let i = 3 * (done + skip + k);
+                                    if bytes[i + 2] != 0 {
+                                        let c = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
+                                        *d = enc(blend565(enc(*d), c, bytes[i + 2]));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    done += n;
+                }
+            }
+            pos += len;
+        })
+    }
+
     /// 8-bit RGB bytes of the whole picture (for screenshots).
     pub fn to_rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(W * H * 3);
@@ -267,6 +327,33 @@ mod tests {
             // dim also stays inside
             fb.dim(1, 2);
             assert_eq!(fb.get(0, 0), 0);
+        }
+    }
+
+    #[test]
+    fn drawing_a_run_length_frame_directly_equals_decoding_and_blending_it() {
+        use murlocgotchi_gen_assets::generate_all;
+        let files = generate_all();
+        for name in ["spr/b0idle.mgi", "spr/a1eat.mgi", "spr/a0play.mgi", "spr/b1sleep.mgi", "spr/egg.mgi", "icons/heart.mgi", "spr/poop.mgi"] {
+            let bytes = &files.iter().find(|a| a.path == name).unwrap().bytes;
+            let img = Image::parse(bytes).unwrap();
+            let (w, h) = (usize::from(img.width()), usize::from(img.height()));
+            let (mut pixels, mut alpha) = (vec![0u16; w * h], vec![0u8; w * h]);
+            for swap in [false, true] {
+                for (x, y, clip) in [(113, 128, None), (113, 128, Some((143, 118, 201, 237))), (90, 100, Some((100, 110, 30, 25))), (-10, 440, None), (440, -20, Some((0, 0, 466, 466)))] {
+                    for frame in 0..img.frames().min(3) {
+                        img.decode_frame(frame, &mut pixels, &mut alpha).unwrap();
+                        let (mut a, mut b) = (Framebuffer::new(swap), Framebuffer::new(swap));
+                        for fb in [&mut a, &mut b] {
+                            fb.fill_rect(0, 0, 466, 466, rgb565(40, 90, 60)); // something to blend over
+                            fb.set_clip(clip);
+                        }
+                        a.draw_sprite(&pixels, &alpha, w, h, x, y);
+                        b.draw_rle(&img, frame, x, y).unwrap();
+                        assert!(a.pixels() == b.pixels(), "{name} frame {frame} at ({x}, {y}) clip {clip:?} swap {swap}");
+                    }
+                }
+            }
         }
     }
 
