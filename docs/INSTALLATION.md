@@ -7,7 +7,10 @@ Für Spieler (Web-Installer) und für Entwickler (Installer selbst bauen). Hinte
 Die Installer-Seite (`installer/index.html`, Deutsch und Englisch mit Umschalter oben rechts) macht zwei Dinge:
 
 1. **Firmware auf das Board spielen.** Chrome oder Edge am Computer, Board per USB-C (Datenkabel), Knopf **Installieren**, Board wählen, warten. Das Board startet danach von selbst. Der Dialog, der sich öffnet, ist auf Englisch (er kommt vom Werkzeug `esp-web-tools`).
-2. **Bilder und Töne auf die SD-Karte.** Karte mit **FAT32** formatieren (Karten bis 32 GB, „SDHC“; größere sind meist exFAT und gehen nicht), das ZIP von der Seite laden und so entpacken, dass die Ordner `bg`, `spr`, `icons`, `snd` und `font` **direkt im Hauptverzeichnis der Karte** liegen. Karte ins Board stecken und RESET drücken (die Karte wird nur beim Start gelesen). Ohne Karte läuft das Spiel mit einfachen Formen.
+2. **Bilder und Töne auf die SD-Karte.** Es gibt zwei Wege:
+   - **Per USB-Kabel, ohne die Karte herauszunehmen** (Knopf „Dateien per USB kopieren“): Die Karte steckt im Board und ist mit **FAT32** formatiert (Karten bis 32 GB, „SDHC“; größere sind meist exFAT und gehen nicht), das Spiel läuft auf dem Board. Knopf klicken, Board wählen: Das Board zeigt den Ladebildschirm mit einem Fortschrittsbalken, schreibt jede Datei auf die Karte, liest sie zurück und prüft sie, und startet am Ende neu. Alte Dateien gleichen Namens werden ersetzt.
+   - **Mit einem Kartenleser:** das ZIP von der Seite laden und so entpacken, dass die Ordner `bg`, `spr`, `icons`, `snd` und `font` **direkt im Hauptverzeichnis der Karte** liegen. Karte ins Board stecken und RESET drücken (die Karte wird nur beim Start gelesen).
+   Ohne Karte läuft das Spiel mit einfachen Formen.
 
 **Der Spielstand bleibt bei einem Update erhalten.** Das Abbild enthält Bootloader, Partitionstabelle und Programm und endet weit vor der Partition `mgsave` (ab 0x400000), in der das Spiel liegt. Nur das Kästchen „Erase device“ im Dialog löscht alles, auch den Spielstand; es ist standardmäßig aus.
 
@@ -40,7 +43,15 @@ Das Abbild lässt sich auch ohne Browser prüfen (schreibt wie der Browser ab Ad
 
 Die Uhr: `MG_BUILD_UNIX` (Bauzeit) ist der Startwert für eine stehende RTC (`firmware/build.rs`). Beim Installer ist das die Zeit des Bauens, nicht des Flashens; ist die RTC leer, fragt das Spiel beim ersten Start nach der Uhrzeit.
 
+## Kopieren über USB: Protokoll und Werkzeuge
+
+Das Protokoll steht in `crates/transfer` (Parser, am PC getestet) und im Kopf von `crates/transfer/src/lib.rs`: eine Begrüßungszeile `MGXFER1 <Dateien> <Bytes>`, dann je Datei `PUT <pfad> <größe>`, die Rohdaten und das CRC-32 (4 Byte, little endian); das Board antwortet nach jeder Datei mit `OK …` oder `ERR <grund>`, am Ende `DONE`. Pfade sind nur kleingeschriebene 8.3-Namen in `bg`, `spr`, `icons`, `snd` oder `font`, so kann eine Übertragung nie woanders auf die Karte schreiben.
+
+- **Firmware** (`firmware/src/usb_transfer.rs`): Die Spielschleife prüft in jedem Durchlauf, ob die Begrüßung angekommen ist (`UsbLink::poll_hello`), speichert dann das Spiel und übergibt an `usb_transfer::run`. Das schreibt jede Datei in 16-KB-Stücken (`SdFiles::create/write/finish`), liest sie von der Karte zurück und vergleicht das CRC (`crc_of`); ein Fehler löscht die Datei und wird mit `ERR` gemeldet. Nach `DONE` oder `ABORT` startet das Board neu, weil das Spiel die Karte nur beim Start liest; nach 30 s Stille ebenfalls. Ohne Karte antwortet es `MGNOCARD` und das Spiel läuft weiter. Der Bildschirm ist der Ladebildschirm mit dem pulsierenden Strudel und einem Balken (`ui::TransferScreen`).
+- **Computerseite:** `tools/installer/usb-copy.py` (Python, für Entwickler und Tests, in WSL mit `sudo python3 -I tools/installer/usb-copy.py assets/build`; Optionen `--only PREFIX` und `--chunk BYTES`) und `installer/usb-copy.js` (Web Serial, von der Installer-Seite benutzt; Tests: `node --test installer/test/`, ein Ersatz-Board prüft Müll vor dem Hallo, ein verlorenes Hallo, fehlende Karte, Fehler bei einer Datei und Verbindungsabbruch). `tools/installer/build.sh` legt die Dateien dafür einzeln nach `installer/dist/assets/` mit `files.json`.
+- **Geschwindigkeit:** Über WSL und `usbipd` kamen 38 bis 44 KB/s an (alle 69 Dateien, 6,6 MB: 167 s). Das Board meldet bei jeder Datei, wo die Zeit hinging (`OK total= sd= draw= verify=`, in ms): bei der 434-KB-Datei 9,6 s insgesamt, davon nur 3,7 s Arbeit (Karte 1,3, Zeichnen 1,8, Zurücklesen 0,6) und der Rest Warten auf die USB-Leitung; die Blockgröße der Computerseite ändert nichts. Wie schnell es am echten USB eines Windows-Rechners geht, zeigt der Browser-Test. Ideen, falls es zu langsam bleibt: den Empfang per Unterbrechung in einen Ringpuffer legen, damit die Leitung auch während des Schreibens auf die Karte weiterläuft, und das Pulsieren seltener zeichnen.
+
 ## Noch nicht gebaut
 
-- Dateien **über USB** auf die Karte schreiben (ohne die Karte herauszunehmen) und die Karte **nur bei einer Erstinstallation** formatieren (auf Wunsch, nie bei einem Update; braucht einen FAT-Formatierer in der Firmware und eine Bestätigung am Display, der Browser kann nicht formatieren)
+- Die Karte **nur bei einer Erstinstallation** formatieren (auf Wunsch, nie bei einem Update; braucht einen FAT-Formatierer in der Firmware und eine Bestätigung am Display, der Browser kann nicht formatieren)
 - Der Import eigener Kreaturen aus den WoW-Dateien (Phase 1b)

@@ -3,7 +3,8 @@
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   murlocgotchi-assets.zip     the placeholder assets, to be unpacked into the root of the SD card
 #   manifest.json               what esp-web-tools flashes
-#   index.html                  the page
+#   index.html, usb-copy.js     the page and its code for the copy over USB
+#   assets/                     the asset files one by one, with files.json, for the copy over USB
 # Usage: tools/installer/build.sh
 # The repository lives on the Windows disk; the path below is the WSL view of it.
 set -e
@@ -38,6 +39,21 @@ cd "$REPO"
 cargo run --release -q -p murlocgotchi-gen-assets -- assets/build
 (cd assets/build && python3 -m zipfile -c "$DIST/murlocgotchi-assets.zip" bg spr icons snd font)
 
+# The same files one by one, for the copy over USB (the page fetches them and sends them to the
+# board), with a list of their paths and sizes.
+mkdir -p "$DIST/assets"
+(cd assets/build && cp -r bg spr icons snd font "$DIST/assets/")
+python3 - "$DIST/assets" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+files = []
+for folder in ["bg", "spr", "icons", "snd", "font"]:
+    for name in sorted(os.listdir(os.path.join(root, folder))):
+        files.append({"path": f"{folder}/{name}", "size": os.path.getsize(os.path.join(root, folder, name))})
+json.dump(files, open(os.path.join(root, "files.json"), "w"))
+print(f"{len(files)} files in assets/files.json")
+PY
+
 VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')+$(git -C "$REPO" rev-parse --short HEAD)"
 cat > "$DIST/manifest.json" <<EOF
 {
@@ -52,6 +68,6 @@ cat > "$DIST/manifest.json" <<EOF
   ]
 }
 EOF
-cp "$REPO/installer/index.html" "$DIST/index.html"
+cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$DIST/"
 ls -l "$DIST"
 echo "Serve it with: tools/installer/serve.sh"
