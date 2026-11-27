@@ -14,8 +14,25 @@ use esp_hal::{
     time::Rate,
     Blocking,
 };
+use murlocgotchi_assets_format::sound::{Player, GAME_RATE};
 use murlocgotchi_hw_drivers::es8311::SAMPLE_RATE;
 use murlocgotchi_hw_drivers::tone::{note, Note, ToneSynth};
+use murlocgotchi_ui::Bytes;
+
+/// The bytes of a sound file from the asset cache, as the player wants them.
+pub struct SoundBytes(pub Bytes);
+
+impl AsRef<[u8]> for SoundBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+/// What plays next: a note sequence of the synthesizer or a sound file.
+enum Voice {
+    Notes(&'static [Note]),
+    Pcm(Player<SoundBytes>),
+}
 
 /// Size of the circular DMA buffer in bytes (stereo i16 = 4 bytes per frame): 64 ms.
 const BUF_BYTES: usize = 4096;
@@ -63,10 +80,12 @@ pub const JINGLE: &[Note] = &[
 pub struct Audio {
     transfer: DmaTransferTxCircular<'static, I2sTx<'static, Blocking>>,
     synth: ToneSynth,
+    /// The sound file that plays now (the synthesizer is silent then).
+    pcm: Option<Player<SoundBytes>>,
     pa: Output<'static>,
     pa_on: bool,
     /// A sound waiting for the amplifier to come up, and the time it may start.
-    pending: Option<&'static [Note]>,
+    pending: Option<Voice>,
     pending_at_us: u64,
     /// Time since which nothing has been playing (0 = playing or never started).
     idle_since_us: u64,
@@ -126,6 +145,7 @@ impl Audio {
         Ok(Self {
             transfer,
             synth: ToneSynth::new(SAMPLE_RATE, AMPLITUDE),
+            pcm: None,
             pa: Output::new(pa, Level::Low, OutputConfig::default()),
             pa_on: false,
             pending: None,
@@ -153,12 +173,14 @@ impl Audio {
         self.pa.set_low();
         self.pa_on = false;
         self.pending = None;
+        self.pcm = None;
+        self.synth.start(&[]);
         self.idle_since_us = 0;
     }
 
     /// True while a sound is playing or waiting for the amplifier.
     pub fn is_busy(&self) -> bool {
-        self.synth.busy() || self.pending.is_some()
+        self.synth.busy() || self.pcm.is_some() || self.pending.is_some()
     }
 
     /// Longest gap between refills (µs), the number of refills that came too late and the least
@@ -172,13 +194,30 @@ impl Audio {
         r
     }
 
-    /// Start a sound (replaces the current one). If the amplifier is off it is switched on and
-    /// the sound starts [`PA_STARTUP_US`] later, otherwise right away.
+    /// Start a note sequence (replaces the current sound). If the amplifier is off it is switched
+    /// on and the sound starts [`PA_STARTUP_US`] later, otherwise right away.
     pub fn play(&mut self, notes: &'static [Note], now_us: u64) {
+        self.start_voice(Voice::Notes(notes), now_us);
+    }
+
+    /// Start a sound file (replaces the current sound), `gain` scales it (256 = unchanged).
+    /// Returns false if the file is no sound the player can use (damaged, not 16 kHz); nothing
+    /// changes then and the caller can use the notes instead.
+    pub fn play_pcm(&mut self, file: Bytes, gain: u16, now_us: u64) -> bool {
+        match Player::new(SoundBytes(file), GAME_RATE, gain) {
+            Ok(player) => {
+                self.start_voice(Voice::Pcm(player), now_us);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn start_voice(&mut self, voice: Voice, now_us: u64) {
         self.played += 1;
         self.idle_since_us = 0;
         if self.pa_on && self.pending.is_none() {
-            self.synth.start(notes);
+            self.begin(voice);
             return;
         }
         if !self.pa_on {
@@ -186,7 +225,21 @@ impl Audio {
             self.pa_on = true;
             self.pending_at_us = now_us + PA_STARTUP_US;
         }
-        self.pending = Some(notes);
+        self.pending = Some(voice);
+    }
+
+    /// Let the voice sound from now on (the other kind goes quiet).
+    fn begin(&mut self, voice: Voice) {
+        match voice {
+            Voice::Notes(notes) => {
+                self.pcm = None;
+                self.synth.start(notes);
+            }
+            Voice::Pcm(player) => {
+                self.synth.start(&[]);
+                self.pcm = Some(player);
+            }
+        }
     }
 
     /// Keep the DMA buffer topped up; call at least every ~30 ms. Also switches the amplifier
@@ -200,10 +253,9 @@ impl Audio {
             }
         }
         self.last_service_us = now_us;
-        if let Some(notes) = self.pending {
-            if now_us >= self.pending_at_us {
-                self.synth.start(notes);
-                self.pending = None;
+        if self.pending.is_some() && now_us >= self.pending_at_us {
+            if let Some(voice) = self.pending.take() {
+                self.begin(voice);
             }
         }
         let free = match self.transfer.available() {
@@ -218,6 +270,7 @@ impl Audio {
         if free >= 4 {
             let mut want = free & !3;
             let synth = &mut self.synth;
+            let pcm = &mut self.pcm;
             let mut pushed_frames = 0u64;
             // The free space can wrap around the end of the ring, so it may take two pushes.
             for _ in 0..2 {
@@ -232,7 +285,14 @@ impl Audio {
                         let mut done = 0;
                         while done < frames {
                             let n = (frames - done).min(mono.len());
-                            synth.render(&mut mono[..n]);
+                            if let Some(p) = pcm.as_mut() {
+                                p.render(&mut mono[..n]);
+                                if p.finished() {
+                                    *pcm = None;
+                                }
+                            } else {
+                                synth.render(&mut mono[..n]);
+                            }
                             for (i, s) in mono[..n].iter().enumerate() {
                                 let b = s.to_le_bytes();
                                 let o = (done + i) * 4;
@@ -252,7 +312,7 @@ impl Audio {
             self.frames += pushed_frames;
         }
 
-        if self.synth.busy() || self.pending.is_some() {
+        if self.synth.busy() || self.pcm.is_some() || self.pending.is_some() {
             self.idle_since_us = 0;
         } else if self.pa_on {
             if self.idle_since_us == 0 {

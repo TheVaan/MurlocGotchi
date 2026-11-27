@@ -1,7 +1,8 @@
 //! The game's sounds as note sequences for the square-wave synthesizer. The names are the ones
-//! the UI reports in `Event::Sound`; they match the sound files of the asset set (`snd/<name>`),
-//! which the firmware cannot play yet (that needs PCM playback). Phase 0 measurements apply:
-//! nothing shorter than about 60 ms, rests between notes, tones below 600 Hz are weak.
+//! the UI reports in `Event::Sound`; they match the sound files of the asset set (`snd/<name>.mgs`),
+//! which are played when the card has them: these notes are the fallback, so the game has sound
+//! with an empty card, too. Phase 0 measurements apply: nothing shorter than about 60 ms, rests
+//! between notes, tones below 600 Hz are weak.
 use crate::audio;
 use murlocgotchi_hw_drivers::tone::{note, Note};
 

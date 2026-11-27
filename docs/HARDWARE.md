@@ -191,6 +191,11 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Falle: Zeichnen während des Ladens bremst das Laden.** Ein Bild des Ladebildschirms (264×264 mit zwei Mischvorgängen pro Pixel) kostete anfangs ca. 35 ms + 12 ms Senden nach jedem 16-KB-Stück; das Vorladen stieg von 1,4 auf 7,8 s. Mit einem Bit-Trick für das Mischen (`blend32`, ein Multiplizieren für alle drei Farbfelder) und höchstens 10 Bildern pro Sekunde sind es 2,7 s
 - **Karte befüllen:** `cargo run --release -p murlocgotchi-gen-assets -- assets/build` (in WSL), dann die Ordner `bg`, `spr`, `icons`, `snd`, `font` in das Hauptverzeichnis der Karte kopieren. Die Karte wird nur beim Start geöffnet: nach einem Kartenwechsel neu starten
 
+## Töne von der Karte (Phase 1, nach Aufgabe 12)
+- **Ablauf:** `Event::Sound(name)` sucht `snd/<name>.mgs` im Zwischenspeicher (die 15 Töne werden mit vorgeladen: 38 Dateien statt 23, 1203 KB, Vorladen 3,2 s mit Ladebildschirm). Ist die Datei da und passt (16 kHz, gültig), spielt `Audio::play_pcm` sie über denselben Ringpuffer wie den Synthesizer (`assets-format::sound::Player` liefert Blöcke, der Synthesizer schweigt dabei); sonst spielt der Rückfall die Notenfolge aus `sounds.rs`, das Spiel hat also auch mit leerer Karte Ton
+- **Lautstärke:** wirkt jetzt auf die Töne von der Karte (`sound_gain` in `game.rs`: Verstärkung 256 = unverändert, Lautstärke 70 entspricht dem Pegel der Rechteck-Noten, Spitze 3500, Lautstärke 100 ca. 1,4-fach). Die erzeugten Platzhalter-Töne haben eine Spitze von etwa 7900; andere Ton-Sätze brauchen eine eigene Eichung. Die Rechteck-Noten ignorieren die Lautstärke weiterhin
+- **Nicht geprüft:** das Knarzen am Tonende unter hoher CPU-Last (siehe Abschnitt Audio, weiterhin offen) bei den neuen Tönen im Vergleich zu den alten
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
