@@ -6,7 +6,7 @@ Aufgabe 6 aus `docs/auftraege/phase-1-mvp.md`. Alles hier ist **selbst gezeichne
 ```
 cargo run --release -p murlocgotchi-gen-assets -- assets/build
 ```
-(unter Windows in WSL ausführen, siehe `docs/HARDWARE.md`). Ergebnis: 69 Dateien, 6,6 MB, dazu `manifest.txt` und PNG-Vorschauen in `preview/`. `assets/build/` steht in `.gitignore`, die erzeugten Dateien werden **nicht** eingecheckt; der Installer (Aufgabe 12) erzeugt oder verteilt sie. Der Generator ist deterministisch (zwei Läufe ergeben dieselben Bytes, getestet).
+(unter Windows in WSL ausführen, siehe `docs/HARDWARE.md`). Ergebnis: 70 Dateien, 6,6 MB, dazu `manifest.txt` und PNG-Vorschauen in `preview/`. `assets/build/` steht in `.gitignore`, die erzeugten Dateien werden **nicht** eingecheckt; der Installer (Aufgabe 12) erzeugt oder verteilt sie. Der Generator ist deterministisch (zwei Läufe ergeben dieselben Bytes, getestet).
 
 ## Dateinamen: FAT 8.3
 Die Firmware liest die SD-Karte mit `embedded-sdmmc`, das nur **kurze Namen** (8 Zeichen plus 3 Zeichen Endung) kennt. Deshalb sind alle Namen klein geschrieben, höchstens 8 Zeichen lang und höchstens eine Verzeichnisebene tief; ein Test prüft das für jede erzeugte Datei.
@@ -19,7 +19,7 @@ Die Firmware liest die SD-Karte mit `embedded-sdmmc`, das nur **kurze Namen** (8
 | `spr/egg.mgi`, `egg1.mgi`, `egg2.mgi` | Ei: wackelnd (4), ein Riss, zwei Risse | 240 × 240, RLE |
 | `spr/poop.mgi` | Kot | 64 × 64, RLE |
 | `icons/<name>.mgi` | `nfood njoy nenergy nhygiene` (Bedürfnisse), `afeed aplay abath alight` (Aktionen), `heart settings evolve`, `food0 food1 food2 candy` (Futter) | 48 × 48, RLE |
-| `snd/<name>.mgs` | 15 Töne: `tap menu feed favorite candy play clean caress sleep wake hatch evolve sad hungry error`, 25 bis 780 ms | 16 kHz, mono, 16 Bit |
+| `snd/<name>.mgs` | 16 Töne: `tap menu feed favorite candy play clean caress sleep wake hatch evolve sad hungry error startup` (`startup` ist die Startmelodie, ein weicher Glockenklang aus Sinus und Obertönen, die anderen sind Rechtecke), 25 bis 780 ms | 16 kHz, mono, 16 Bit |
 | `font/default.mgf` | Zeichensatz 5 × 9, nur **Großbuchstaben**, Ziffern, ÄÖÜ und gängige Zeichen (ß als SS, Kleinbuchstaben als Großbuchstaben darstellen) | 58 Zeichen |
 
 Die Bildrate für Animationen steht im Dateikopf (`idle` 6, `eat` 8, `play` 10, `sleep` 3, `sad` 4, `hatch` 8 Bilder pro Sekunde) als Vorgabe für den Spieler; die Firmware darf davon abweichen.

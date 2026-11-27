@@ -346,15 +346,23 @@ fn brightness_and_volume_step_stay_in_range_and_report_the_new_value() {
     let mut r = Rig::start_hatched(0);
     open_settings(&mut r);
     let ev = r.tap(row_right(settings_row(1)));
-    assert!(ev.contains(&Event::BrightnessChanged(0xE0)));
+    // the default is 82 %: one step up is 90 %
+    assert!(ev.contains(&Event::BrightnessChanged(Settings::brightness_from_percent(90))));
     for _ in 0..40 {
         r.tap(row_right(settings_row(1)));
     }
     assert_eq!(r.app.settings.brightness, 255);
+    assert_eq!(Settings::brightness_percent(r.app.settings.brightness), 100);
+    let mut seen = Vec::new();
     for _ in 0..40 {
         r.tap(row_left(settings_row(1)));
+        let p = Settings::brightness_percent(r.app.settings.brightness);
+        if seen.last() != Some(&p) {
+            seen.push(p);
+        }
     }
-    assert_eq!(r.app.settings.brightness, 16, "never fully dark");
+    assert_eq!(seen, [90, 80, 70, 60, 50, 40, 30, 20, 10, 0], "steps of ten down to 0 %");
+    assert!(r.app.settings.brightness > 0, "0 % is not black, the screen can still be found");
 
     let ev = r.tap(row_left(settings_row(2)));
     assert!(ev.contains(&Event::VolumeChanged(60)));

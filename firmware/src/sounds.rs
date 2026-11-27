@@ -32,6 +32,26 @@ const EVOLVE: &[Note] = &[
 const SAD: &[Note] = &[note(740, 200), note(0, 30), note(622, 200), note(0, 30), note(523, 320)];
 const HUNGRY: &[Note] = &[note(880, 80), note(0, 60), note(880, 80)];
 const ERROR: &[Note] = &[note(523, 120), note(0, 30), note(415, 160)];
+/// The start melody as notes (the file `snd/startup.mgs` is a softer version of it).
+const STARTUP: &[Note] = &[
+    note(392, 100),
+    note(0, 20),
+    note(523, 100),
+    note(0, 20),
+    note(659, 100),
+    note(0, 20),
+    note(784, 100),
+    note(0, 20),
+    note(1047, 220),
+    note(0, 80),
+    note(880, 100),
+    note(0, 20),
+    note(784, 100),
+    note(0, 20),
+    note(659, 100),
+    note(0, 40),
+    note(1047, 400),
+];
 
 /// The notes for a sound name, or `None` for a name this firmware has no sound for.
 pub fn notes(name: &str) -> Option<&'static [Note]> {
@@ -51,6 +71,7 @@ pub fn notes(name: &str) -> Option<&'static [Note]> {
         "sad" => SAD,
         "hungry" => HUNGRY,
         "error" => ERROR,
+        "startup" => STARTUP,
         _ => return None,
     })
 }

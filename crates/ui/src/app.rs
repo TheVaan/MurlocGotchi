@@ -438,7 +438,10 @@ impl App {
                 self.settings.language = if self.settings.language == Language::De { Language::En } else { Language::De };
             }
             1 => {
-                let b = (i32::from(self.settings.brightness) + dir * 16).clamp(16, 255) as u8;
+                // percent, in steps of ten: from 82 % up gives 90 %, down 80 %, then 70 % ...
+                let now = i32::from(Settings::brightness_percent(self.settings.brightness));
+                let next = if dir > 0 { (now / 10 + 1) * 10 } else if now % 10 == 0 { now - 10 } else { now / 10 * 10 };
+                let b = Settings::brightness_from_percent(next.clamp(0, 100) as u8);
                 self.settings.brightness = b;
                 ev.push(Event::BrightnessChanged(b));
             }

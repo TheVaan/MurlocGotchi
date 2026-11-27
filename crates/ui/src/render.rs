@@ -8,7 +8,7 @@ use crate::text::{draw_label, draw_text_centered};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use murlocgotchi_core::{time, Game, Language, Stage};
+use murlocgotchi_core::{time, Game, Language, Settings, Stage};
 
 const WHITE: u16 = rgb565(250, 250, 250);
 const BUTTON: u16 = rgb565(38, 46, 82);
@@ -18,7 +18,7 @@ const BUTTON_EDGE: u16 = rgb565(120, 140, 205);
 const AREA_FALLBACK: [(u8, u8, u8); 6] = [(80, 150, 90), (200, 215, 235), (120, 90, 170), (200, 110, 70), (180, 190, 100), (80, 90, 80)];
 
 /// The sounds the UI asks for (`Event::Sound`), with a file `snd/<name>.mgs` each.
-pub const SOUNDS: [&str; 15] = ["tap", "menu", "feed", "favorite", "candy", "play", "clean", "caress", "sleep", "wake", "hatch", "evolve", "sad", "hungry", "error"];
+pub const SOUNDS: [&str; 16] = ["tap", "menu", "feed", "favorite", "candy", "play", "clean", "caress", "sleep", "wake", "hatch", "evolve", "sad", "hungry", "error", "startup"];
 
 /// The files a game is going to need right away: both backgrounds of its area, the animations of
 /// its current stage and skin (the egg and the hatching for an egg), poop and every icon. Load
@@ -305,7 +305,7 @@ impl Renderer {
         let tz = g.map_or(0, |g| g.tz_offset_min);
         let rows: [String; SETTINGS_ROWS] = [
             format!("{} {}", tr(lang, Key::SetLanguage), tr(s.language, Key::LanguageName)),
-            format!("{} {}", tr(lang, Key::SetBrightness), s.brightness),
+            format!("{} {}", tr(lang, Key::SetBrightness), Settings::brightness_percent(s.brightness)),
             format!("{} {}", tr(lang, Key::SetVolume), s.volume),
             format!("{} {}", tr(lang, Key::SetSound), tr(lang, if s.sound_on { Key::On } else { Key::Off })),
             format!("{} {}", tr(lang, Key::SetTimeZone), format_offset(tz)),
