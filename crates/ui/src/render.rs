@@ -74,6 +74,13 @@ impl Renderer {
     /// Draw the whole screen for the current state. `now_unix` is the clock (for day and night),
     /// `now_ms` a steadily running millisecond counter (for animations).
     pub fn render(&mut self, app: &App, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {
+        self.render_with(app, fb, assets, now_unix, now_ms, &mut || {});
+    }
+
+    /// The same, calling `tick` between the big steps of the main screen (background, creature,
+    /// the needs), so the caller can keep other work going during the 50 ms a whole screen takes:
+    /// the firmware tops up the sound buffer there.
+    pub fn render_with(&mut self, app: &App, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64, tick: &mut dyn FnMut()) {
         let lang = app.language();
         match app.scene() {
             Scene::LanguageSelect => self.language_select(fb, assets),
@@ -105,7 +112,7 @@ impl Renderer {
             }
             Scene::Main | Scene::Feed | Scene::Menu | Scene::Settings => {
                 if let Some(g) = &app.game {
-                    self.main_screen(app, g, fb, assets, now_unix, now_ms);
+                    self.main_screen(app, g, fb, assets, now_unix, now_ms, tick);
                 }
                 match app.scene() {
                     Scene::Feed => self.feed_picker(fb, assets, lang),
@@ -202,9 +209,11 @@ impl Renderer {
         }
     }
 
-    fn main_screen(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {
+    #[allow(clippy::too_many_arguments)]
+    fn main_screen(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64, tick: &mut dyn FnMut()) {
         let lang = app.language();
         self.background(fb, assets, g, now_unix);
+        tick();
 
         for (i, (x, y)) in POOPS.iter().enumerate().take(usize::from(g.poops)) {
             let _ = i;
@@ -213,6 +222,7 @@ impl Renderer {
             }
         }
         self.creature(app, g, fb, assets, now_ms);
+        tick();
 
         // needs: icon and bar; a low need blinks
         let values = [g.needs.food, g.needs.joy, g.needs.energy, g.needs.hygiene];
@@ -233,6 +243,8 @@ impl Renderer {
             fb.fill_rect(bar.x, bar.y, fill, bar.h, color);
             fb.rect_outline(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, 1, rgb565(10, 12, 24));
         }
+
+        tick();
 
         // stage and level
         let stage = match g.stage {
