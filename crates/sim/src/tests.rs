@@ -1,4 +1,5 @@
 use super::*;
+use murlocgotchi_ui::Bytes;
 use crate::script::{parse_duration, run, TOUR};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -12,7 +13,7 @@ fn assets() -> &'static MemAssets {
 fn sim() -> Sim {
     struct Shared;
     impl Assets for Shared {
-        fn get(&self, path: &str) -> Option<&[u8]> {
+        fn get(&self, path: &str) -> Option<Bytes> {
             assets().get(path)
         }
     }

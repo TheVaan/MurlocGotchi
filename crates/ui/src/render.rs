@@ -7,6 +7,7 @@ use crate::layout::*;
 use crate::text::{draw_label, draw_text_centered};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use murlocgotchi_core::{time, Game, Language, Stage};
 
 const WHITE: u16 = rgb565(250, 250, 250);
@@ -15,6 +16,38 @@ const BUTTON_EDGE: u16 = rgb565(120, 140, 205);
 
 /// Colors of the stand-ins drawn when an asset file is missing.
 const AREA_FALLBACK: [(u8, u8, u8); 6] = [(80, 150, 90), (200, 215, 235), (120, 90, 170), (200, 110, 70), (180, 190, 100), (80, 90, 80)];
+
+/// The files a game is going to need right away: both backgrounds of its area, the animations of
+/// its current stage and skin (the egg and the hatching for an egg), poop and every icon. Load
+/// them before the first drawing, so a slow source does not stall the game later. Without a game
+/// (area choice) just the first background.
+pub fn preload_paths(game: Option<&Game>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let Some(g) = game else {
+        v.push(String::from("bg/a0d.mgi"));
+        return v;
+    };
+    let area = g.area.index();
+    v.push(format!("bg/a{area}d.mgi"));
+    v.push(format!("bg/a{area}n.mgi"));
+    match g.stage {
+        Stage::Egg => {
+            v.extend(["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"].map(String::from));
+            v.push(format!("spr/b{}hatch.mgi", g.skin));
+        }
+        stage => {
+            let s = if stage == Stage::Baby { 'b' } else { 'a' };
+            for anim in ["idle", "eat", "play", "sleep", "sad"] {
+                v.push(format!("spr/{s}{}{anim}.mgi", g.skin));
+            }
+        }
+    }
+    v.push(String::from("spr/poop.mgi"));
+    for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "food0", "food1", "food2", "candy"] {
+        v.push(format!("icons/{icon}.mgi"));
+    }
+    v
+}
 
 pub struct Renderer {
     drawer: ImageDrawer,

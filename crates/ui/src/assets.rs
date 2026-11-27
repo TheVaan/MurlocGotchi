@@ -1,22 +1,28 @@
 //! Where the pictures come from, and drawing them.
 use crate::fb::{Framebuffer, H, W};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use murlocgotchi_assets_format::image::Image;
+
+/// The bytes of one asset file. Shared: the cache may drop its own copy (to make room) while a
+/// drawing that asked for the file a moment ago is still reading it.
+pub type Bytes = Arc<Vec<u8>>;
 
 /// A store of asset files. The firmware answers from the SD card (or from what it has built in),
 /// the simulator from a folder or from memory. `None` means the file is missing, and the caller
 /// draws a simple stand-in so the game keeps running.
 pub trait Assets {
-    fn get(&self, path: &str) -> Option<&[u8]>;
+    fn get(&self, path: &str) -> Option<Bytes>;
 }
 
 /// Assets held in memory, by path like `bg/a0d.mgi`.
 #[derive(Default)]
 pub struct MemAssets {
-    files: BTreeMap<String, Vec<u8>>,
+    files: BTreeMap<String, Bytes>,
 }
 
 impl MemAssets {
@@ -25,7 +31,7 @@ impl MemAssets {
     }
 
     pub fn insert(&mut self, path: &str, bytes: Vec<u8>) {
-        self.files.insert(String::from(path), bytes);
+        self.files.insert(String::from(path), Arc::new(bytes));
     }
 
     pub fn remove(&mut self, path: &str) {
@@ -42,14 +48,130 @@ impl MemAssets {
 }
 
 impl Assets for MemAssets {
-    fn get(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(path).map(Vec::as_slice)
+    fn get(&self, path: &str) -> Option<Bytes> {
+        self.files.get(path).cloned()
+    }
+}
+
+/// Where the files really live (the SD card). Only the firmware implements this.
+pub trait FileSource {
+    /// Read a whole file; `None` if it is missing or cannot be read.
+    fn load(&mut self, path: &str) -> Option<Vec<u8>>;
+}
+
+/// No card: nothing is ever found, so the UI draws its stand-ins.
+impl<S: FileSource> FileSource for Option<S> {
+    fn load(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.as_mut()?.load(path)
+    }
+}
+
+/// What the cache did so far (for the status log).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CacheStats {
+    /// Answered from memory.
+    pub hits: u32,
+    /// Files read from the source.
+    pub loads: u32,
+    /// Lookups of files that do not exist (each such file is asked for only once).
+    pub missing: u32,
+    /// Files thrown out to make room.
+    pub evictions: u32,
+}
+
+struct Slot {
+    data: Bytes,
+    used_at: u64,
+}
+
+struct Cache<S> {
+    source: S,
+    budget: usize,
+    used: usize,
+    tick: u64,
+    files: BTreeMap<String, Slot>,
+    absent: BTreeSet<String>,
+    stats: CacheStats,
+}
+
+/// Files read from a slow source on first use and kept in memory, up to `budget` bytes. When the
+/// room runs out the file that was used longest ago goes first. A file that does not exist is
+/// remembered as missing, so the card is not asked again on every frame.
+pub struct CachedAssets<S: FileSource> {
+    cache: RefCell<Cache<S>>,
+}
+
+impl<S: FileSource> CachedAssets<S> {
+    pub fn new(source: S, budget: usize) -> Self {
+        let cache = Cache { source, budget, used: 0, tick: 0, files: BTreeMap::new(), absent: BTreeSet::new(), stats: CacheStats::default() };
+        Self { cache: RefCell::new(cache) }
+    }
+
+    /// Load these files now (to have them ready before the first drawing).
+    pub fn prefetch<'a>(&self, paths: impl IntoIterator<Item = &'a str>) {
+        for p in paths {
+            let _ = self.get(p);
+        }
+    }
+
+    pub fn stats(&self) -> CacheStats {
+        self.cache.borrow().stats
+    }
+
+    /// Bytes held in memory right now.
+    pub fn used(&self) -> usize {
+        self.cache.borrow().used
+    }
+
+    /// Look at or change the source (for its own statistics).
+    pub fn with_source<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
+        f(&mut self.cache.borrow_mut().source)
+    }
+}
+
+impl<S: FileSource> Assets for CachedAssets<S> {
+    fn get(&self, path: &str) -> Option<Bytes> {
+        let mut c = self.cache.borrow_mut();
+        c.tick += 1;
+        let tick = c.tick;
+        if let Some(slot) = c.files.get_mut(path) {
+            slot.used_at = tick;
+            let data = slot.data.clone();
+            c.stats.hits += 1;
+            return Some(data);
+        }
+        if c.absent.contains(path) {
+            return None;
+        }
+        let Some(bytes) = c.source.load(path) else {
+            c.stats.missing += 1;
+            c.absent.insert(String::from(path));
+            return None;
+        };
+        c.stats.loads += 1;
+        let data: Bytes = Arc::new(bytes);
+        let len = data.len();
+        if len > c.budget {
+            return Some(data); // too big to keep: hand it out, but do not cache it
+        }
+        while c.used + len > c.budget {
+            let oldest = c.files.iter().min_by_key(|(_, s)| s.used_at).map(|(k, _)| k.clone());
+            let Some(k) = oldest else { break };
+            if let Some(slot) = c.files.remove(&k) {
+                c.used -= slot.data.len();
+                c.stats.evictions += 1;
+            }
+        }
+        c.used += len;
+        c.files.insert(String::from(path), Slot { data: data.clone(), used_at: tick });
+        Some(data)
     }
 }
 
 /// Frames and speed of an animation file, if it exists and is valid.
 pub fn anim_info(assets: &dyn Assets, path: &str) -> Option<(u16, u8)> {
-    let img = Image::parse(assets.get(path)?).ok()?;
+    let bytes = assets.get(path)?;
+    let img = Image::parse(bytes.as_slice()).ok()?;
     Some((img.frames(), img.fps()))
 }
 
@@ -70,7 +192,7 @@ impl ImageDrawer {
     /// file is missing or damaged (nothing is drawn then).
     pub fn draw(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, path: &str, frame: u16, x: i32, y: i32) -> bool {
         let Some(bytes) = assets.get(path) else { return false };
-        let Ok(img) = Image::parse(bytes) else { return false };
+        let Ok(img) = Image::parse(bytes.as_slice()) else { return false };
         let (w, h) = (usize::from(img.width()), usize::from(img.height()));
         if w * h > self.pixels.len() || frame >= img.frames() {
             return false;
@@ -84,5 +206,89 @@ impl ImageDrawer {
             fb.copy_opaque(&self.pixels, w, h, x, y);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    /// A source with a few files of given sizes (filled with the size's low byte).
+    struct Fake(BTreeMap<String, usize>);
+
+    impl Fake {
+        fn new(files: &[(&str, usize)]) -> Self {
+            Self(files.iter().map(|(p, n)| (String::from(*p), *n)).collect())
+        }
+    }
+
+    impl FileSource for Fake {
+        fn load(&mut self, path: &str) -> Option<Vec<u8>> {
+            self.0.get(path).map(|n| vec![*n as u8; *n])
+        }
+    }
+
+    #[test]
+    fn a_file_is_read_once_and_then_answered_from_memory() {
+        let a = CachedAssets::new(Fake::new(&[("x", 10)]), 100);
+        assert_eq!(a.get("x").unwrap().len(), 10);
+        assert_eq!(a.get("x").unwrap().len(), 10);
+        assert_eq!(a.stats(), CacheStats { hits: 1, loads: 1, missing: 0, evictions: 0 });
+        assert_eq!(a.used(), 10);
+    }
+
+    #[test]
+    fn a_missing_file_is_asked_for_only_once() {
+        let a = CachedAssets::new(Fake::new(&[]), 100);
+        assert!(a.get("nope").is_none());
+        assert!(a.get("nope").is_none());
+        assert_eq!(a.stats().missing, 1);
+    }
+
+    #[test]
+    fn without_a_source_nothing_is_found() {
+        let a = CachedAssets::new(None::<Fake>, 100);
+        assert!(a.get("x").is_none());
+    }
+
+    #[test]
+    fn the_file_used_longest_ago_makes_room() {
+        let a = CachedAssets::new(Fake::new(&[("a", 40), ("b", 40), ("c", 40)]), 100);
+        a.get("a");
+        a.get("b");
+        a.get("a"); // b is now the oldest
+        a.get("c"); // 120 > 100: b goes
+        assert_eq!(a.stats().evictions, 1);
+        assert_eq!(a.used(), 80);
+        let before = a.stats().loads;
+        a.get("a");
+        assert_eq!(a.stats().loads, before, "a is still in memory");
+        a.get("b");
+        assert_eq!(a.stats().loads, before + 1, "b has to be read again");
+    }
+
+    #[test]
+    fn a_file_in_use_survives_being_thrown_out() {
+        let a = CachedAssets::new(Fake::new(&[("a", 60), ("b", 60)]), 100);
+        let held = a.get("a").unwrap();
+        a.get("b"); // a is evicted
+        assert_eq!(a.stats().evictions, 1);
+        assert!(held.iter().all(|&v| v == 60) && held.len() == 60);
+    }
+
+    #[test]
+    fn a_file_bigger_than_the_whole_budget_is_handed_out_but_not_kept() {
+        let a = CachedAssets::new(Fake::new(&[("big", 200)]), 100);
+        assert_eq!(a.get("big").unwrap().len(), 200);
+        assert_eq!(a.used(), 0);
+        a.get("big");
+        assert_eq!(a.stats().loads, 2);
+    }
+
+    #[test]
+    fn prefetch_loads_the_files_ahead() {
+        let a = CachedAssets::new(Fake::new(&[("a", 10), ("b", 10)]), 100);
+        a.prefetch(["a", "b", "zzz"]);
+        assert_eq!(a.stats(), CacheStats { hits: 0, loads: 2, missing: 1, evictions: 0 });
     }
 }

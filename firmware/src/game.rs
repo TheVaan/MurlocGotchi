@@ -20,9 +20,13 @@
 //! board off. After 30 s without a touch the panel is dimmed to 25 % (burn-in); the touch that
 //! brings the light back, and the touch that wakes the screen, are not game actions.
 //!
-//! Not in here yet (see docs/planung/05..08 and the phase 1 order): loading assets from the SD
-//! card (the UI draws plain stand-ins without them) and playing sound files (the sounds are note
-//! sequences, see `sounds.rs`).
+//! Assets: pictures come from the SD card through a cache in PSRAM (`CachedAssets` over `SdFiles`).
+//! What a game needs right away is loaded before drawing (at the start and whenever the area, the
+//! stage or the skin changes); anything else is read on first use. Without a card, or without a
+//! file, the UI draws plain stand-ins and the game runs as before.
+//!
+//! Not in here yet (see docs/planung/05..08 and the phase 1 order): playing sound files (the
+//! sounds are note sequences, see `sounds.rs`).
 use crate::audio::Audio;
 use crate::display::{Display, Rect};
 use crate::sleep;
@@ -42,16 +46,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{App, Assets, Event, Framebuffer, Renderer};
-
-/// No asset files yet: every picture the UI asks for is missing, so it draws its stand-ins.
-struct NoAssets;
-
-impl Assets for NoAssets {
-    fn get(&self, _path: &str) -> Option<&[u8]> {
-        None
-    }
-}
+use murlocgotchi_ui::{preload_paths, App, CachedAssets, Event, Framebuffer, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -72,6 +67,10 @@ pub struct Board<I2C> {
     pub flash: esp_hal::peripherals::FLASH<'static>,
     /// The chip's sleep controller, for the light sleep.
     pub lpwr: esp_hal::rtc_cntl::Rtc<'static>,
+    /// The SD card with the asset files, if one could be opened.
+    pub sd: Option<crate::sd::SdFiles>,
+    /// What the card start said (card type and size, or why there is none).
+    pub sd_note: alloc::string::String,
 }
 
 /// One pass of the main loop: 30 per second.
@@ -90,6 +89,9 @@ const SAVE_EVERY_MS: u64 = 300_000;
 /// Run the power-loss self test of the store once after the start (it also reports in the log).
 const SAVE_SELFTEST: bool = false;
 const LOG_MS: u64 = 10_000;
+/// The asset cache holds at most this many bytes in PSRAM (a background is 0.43 MB, a creature
+/// set about 0.3 MB; the frame buffer and the drawing buffers take about 1.1 MB besides).
+const CACHE_BYTES: usize = 3 * 1024 * 1024;
 /// In light sleep the chip naps this long at a time, then looks at the PWR button and the touch
 /// controller. Reaction time of the wake-up is at most this long (plus the panel start).
 const NAP_MS: u64 = 100;
@@ -112,7 +114,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
 
     let (mut store, found) = Store::open(b.flash);
     let mut renderer = Renderer::new();
-    let assets = NoAssets;
+    let assets = CachedAssets::new(b.sd.take(), CACHE_BYTES);
+    let sd_note = core::mem::take(&mut b.sd_note);
     let mut touch_test = TouchTest::gestures_only();
     let mut seen_edges = b.seen_edges;
     let mut rng = XorShift32::new((b.boot_unix as u32) ^ (now_us() as u32));
@@ -127,6 +130,13 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let mut app = match found {
         Ok(l) => App::with_game(l.data.game, l.data.settings),
         Err(_) => App::new(Settings::default()),
+    };
+    // Load what the game needs right away (a stall of about a second, before the first picture).
+    let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
+    let mut preload_ms = {
+        let t = Instant::now();
+        assets.prefetch(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str));
+        t.elapsed().as_millis()
     };
     let start_events = {
         let ms = now_ms();
@@ -398,6 +408,16 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         }
 
         // --- the picture ---
+        // A new area, stage or skin needs other files: load them first, not in the middle of the
+        // drawing (one stall instead of many).
+        let key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
+        if key != preload_key {
+            preload_key = key;
+            let t = Instant::now();
+            assets.prefetch(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str));
+            preload_ms = t.elapsed().as_millis();
+            last_sig = None;
+        }
         let unix = unix_at(base_unix, base_ms, ms);
         let sig = app.visual_signature(unix);
         if last_sig != Some(sig) {
@@ -472,6 +492,28 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 load_note,
                 selftest_note,
             );
+            line.emit();
+            delay.delay_millis(20);
+            let cs = assets.stats();
+            let (files, kb, read_ms, fails) = assets.with_source(|s| s.as_ref().map_or((0, 0, 0, 0), |f| (f.files_read, f.bytes_read / 1024, f.read_us / 1000, f.failures)));
+            let mut line = Line::new();
+            let _ = write!(
+                line,
+                "assets cache: hits={} loads={} missing={} evicted={} held={}KB | card: {} files {}KB in {}ms, failures {}, last preload {}ms | {}",
+                cs.hits,
+                cs.loads,
+                cs.missing,
+                cs.evictions,
+                assets.used() / 1024,
+                files,
+                kb,
+                read_ms,
+                fails,
+                preload_ms,
+                sd_note,
+            );
+            let _ = line.write_str("
+");
             line.emit();
             delay.delay_millis(20);
             (full_frames, part_frames, render_us, flush_us, part_render_us, part_flush_us) = (0, 0, 0, 0, 0, 0);

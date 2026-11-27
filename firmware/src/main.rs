@@ -381,7 +381,21 @@ fn main() -> ! {
     let local = rtc_now.unwrap_or(build_time).shifted(DISPLAY_OFFSET_S);
     let stamp = Timestamp::from_calendar(local.year, local.month, local.day, local.hour, local.minute, local.second)
         .unwrap_or(Timestamp::from_calendar(2026, 1, 1, 0, 0, 0).unwrap());
+    let mut game_sd: Option<sd::SdFiles> = None;
     let (sd_lines, anim_src) = match DEMO {
+        // the game reads its asset files from the card
+        Demo::Game => {
+            let (files, lines) = sd::open_assets(
+                peripherals.SPI3,
+                peripherals.GPIO2,
+                peripherals.GPIO1,
+                peripherals.GPIO3,
+                peripherals.GPIO41,
+                stamp,
+            );
+            game_sd = files;
+            (lines, None)
+        }
         Demo::Anim => match sd::open_anim(
             peripherals.SPI3,
             peripherals.GPIO2,
@@ -569,6 +583,8 @@ fn main() -> ! {
             seen_edges,
             flash: peripherals.FLASH,
             lpwr,
+            sd: game_sd,
+            sd_note: sd_lines.join("; "),
         });
     }
 
