@@ -20,7 +20,9 @@ mkdir -p "$DIST"
 # first-start dialog lets the player correct it.
 export MG_BUILD_UNIX=$(date +%s)
 cd "$REPO/firmware"
-cargo build --release
+# The production variant: --no-default-features leaves out the periodic status log (feature
+# "status-log"), which would stall the main loop for a moment every 10 s. Nobody reads it there.
+cargo build --release --no-default-features
 ELF="$CARGO_TARGET_DIR/xtensa-esp32s3-none-elf/release/murlocgotchi-firmware"
 # One image from offset 0 up to the end of the program. Without --skip-padding it would be padded
 # to the full 16 MB and overwrite the saved game (partition "mgsave" at 0x400000); this way an

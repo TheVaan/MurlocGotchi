@@ -18,4 +18,6 @@ Ablauf für einen Test am Board:
 2. `wsl -d Ubuntu -- bash ~/bin/mg-flash.sh`
 3. Log mitlesen: `wsl -d Ubuntu -- bash -c "sudo chmod 666 /dev/ttyACM0; sudo python3 -I ~/bin/mg-read.py 20 'game'"`
 
+Status-Log: `mg-flash.sh` baut die **Entwicklungs-Variante** mit dem Status-Log der Spiel-Firmware (Cargo-Feature `status-log`, standardmäßig an); `mg-read.py` braucht es. Das **Installer-Abbild** (`tools/installer/build.sh`) wird ohne das Log gebaut, damit die Animation alle 10 s nicht kurz hängt. Ein Produktionsabbild von Hand: `wsl -d Ubuntu -- bash ~/bin/mg-cargo.sh build --release --no-default-features`. Wer so ein Abbild flasht, sieht im Log nichts vom Spiel (nur die Antworten des USB-Kopierprotokolls).
+
 Stolperfallen: Nach dem Leichtschlaf (alte Phase-0-Demo) ist die USB-Schnittstelle des Chips tot, dann zeigt `usbipd list` „Fehler beim Festlegen der Adresse“; **RESET drücken**, dann geht es wieder. Die Host-Tests (`cargo test --workspace`) laufen in WSL, weil Windows selbst gebaute Programme blockiert.

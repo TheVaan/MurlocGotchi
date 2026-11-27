@@ -7,6 +7,12 @@ license = "MIT"
 # Built separately from the host workspace (needs the Xtensa toolchain via espup).
 [workspace]
 
+[features]
+# The periodic status log of the game (src/game.rs). On for development builds (mg-flash.sh); the
+# installer image is built with --no-default-features, so the log costs nothing there.
+default = ["status-log"]
+status-log = []
+
 [dependencies]
 esp-hal = { version = "1.0", features = ["esp32s3", "unstable", "psram"] }
 esp-bootloader-esp-idf = { version = "0.4", features = ["esp32s3"] }
