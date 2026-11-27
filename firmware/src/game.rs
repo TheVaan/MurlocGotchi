@@ -6,18 +6,26 @@
 //! animation changes (`visual_signature`), the whole screen is drawn and sent; otherwise only the
 //! animated area is drawn (with a clip rectangle) and sent, about ten times a second.
 //!
+//! Saving: the game and the settings are written to a ring of flash sectors (`store.rs`) a few
+//! seconds after something changed, every five minutes, before the screen goes off and before the
+//! board switches itself off. At the start the newest valid save is loaded and the time that
+//! passed meanwhile (the RTC chip runs while the board is off) is played through with the rules
+//! for a device that was off.
+//!
 //! Not in here yet (see docs/planung/05..08 and the phase 1 order): loading assets from the SD
-//! card (the UI draws plain stand-ins without them), saving, the light-sleep power handling, and
-//! playing sound files (the sounds are note sequences, see `sounds.rs`).
+//! card (the UI draws plain stand-ins without them), the light-sleep power handling, and playing
+//! sound files (the sounds are note sequences, see `sounds.rs`).
 use crate::audio::Audio;
 use crate::display::{Display, Rect};
 use crate::sounds;
+use crate::store::Store;
 use crate::touch::{self, TouchTest};
 use crate::Line;
 use core::fmt::Write;
 use embedded_hal::i2c::I2c;
 use esp_hal::{delay::Delay, time::Instant};
-use murlocgotchi_core::{Settings, XorShift32};
+use murlocgotchi_core::save::SaveData;
+use murlocgotchi_core::{LoadError, Settings, XorShift32};
 use murlocgotchi_hw_drivers::axp2101::Axp2101;
 use murlocgotchi_hw_drivers::cst9217::{self, Cst9217};
 use murlocgotchi_hw_drivers::gesture::Gesture;
@@ -50,6 +58,8 @@ pub struct Board<I2C> {
     pub boot_unix: u64,
     /// Touch interrupts counted so far (the touch driver reads only after a new edge).
     pub seen_edges: u32,
+    /// The flash chip, for the saved game.
+    pub flash: esp_hal::peripherals::FLASH<'static>,
 }
 
 /// One pass of the main loop: 30 per second.
@@ -60,6 +70,13 @@ const ANIM_MS: u64 = 100;
 const CLOCK_TICK_MS: u64 = 1000;
 /// The RTC chip is read again this often (the clock in between runs on the CPU timer).
 const RTC_SYNC_MS: u64 = 60_000;
+/// After something changed, wait this long before writing to flash (several actions in a row
+/// become one write; a write stalls the loop for a moment).
+const SAVE_DEBOUNCE_MS: u64 = 10_000;
+/// A save is made at least this often while a game exists.
+const SAVE_EVERY_MS: u64 = 300_000;
+/// Run the power-loss self test of the store once after the start (it also reports in the log).
+const SAVE_SELFTEST: bool = false;
 const LOG_MS: u64 = 10_000;
 
 fn unix_at(base_unix: u64, base_ms: u64, ms: u64) -> u64 {
@@ -71,12 +88,30 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let now_us = || Instant::now().duration_since_epoch().as_micros();
     let now_ms = || now_us() / 1000;
 
-    let mut app = App::new(Settings::default());
+    let (mut store, found) = Store::open(b.flash);
     let mut renderer = Renderer::new();
     let assets = NoAssets;
     let mut touch_test = TouchTest::gestures_only();
     let mut seen_edges = b.seen_edges;
     let mut rng = XorShift32::new((b.boot_unix as u32) ^ (now_us() as u32));
+
+    // Continue the saved game, or start a new one. The time since the save is played through with
+    // the rules for a device that was off; the board counts as awake again afterwards.
+    let load_note = match &found {
+        Ok(l) => alloc::format!("loaded seq {} from slot {}", l.seq, l.slot),
+        Err(LoadError::Empty) => alloc::string::String::from("nothing saved: new game"),
+        Err(e) => alloc::format!("save not usable ({e:?}): new game"),
+    };
+    let mut app = match found {
+        Ok(l) => App::with_game(l.data.game, l.data.settings),
+        Err(_) => App::new(Settings::default()),
+    };
+    let start_events = {
+        let ms = now_ms();
+        let events = app.resume(b.boot_unix, ms, &mut rng);
+        app.set_screen_off(false);
+        events
+    };
     let _ = b.disp.set_brightness(app.settings.brightness);
 
     // The clock: the RTC chip's time at a known moment of the CPU timer.
@@ -98,8 +133,16 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     // Statistics for the log line.
     let (mut full_frames, mut part_frames, mut render_us, mut flush_us) = (0u32, 0u32, 0u64, 0u64);
     let (mut part_render_us, mut part_flush_us) = (0u64, 0u64);
-    let (mut loops, mut overruns, mut max_loop_us, mut saves, mut gestures) = (0u32, 0u32, 0u64, 0u32, 0u32);
+    let (mut loops, mut overruns, mut max_loop_us, mut gestures) = (0u32, 0u32, 0u64, 0u32);
     let mut last_log_ms = base_ms;
+    let (mut save_pending, mut last_save_ms, mut save_us, mut save_max_us) = (false, base_ms, 0u64, 0u64);
+    let mut last_save_err = "-";
+    {
+        let mut line = Line::new();
+        let _ = write!(line, "game start: {} (store: {} slots from {}, writable {})\r\n", load_note, store.slots(), store.source, store.writable());
+        line.emit();
+        delay.delay_millis(20);
+    }
     // Diagnosis of the band at the top of the panel: what the frame buffer holds in its top rows,
     // and whether sending to the panel ever failed.
     let mut top_samples = [0u16; 6];
@@ -116,7 +159,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                             a.play(n, now_us());
                         }
                     }
-                    Event::Save => saves += 1,
+                    Event::Save => save_pending = true,
                     Event::BrightnessChanged(v) => {
                         let _ = b.disp.set_brightness(v);
                     }
@@ -128,6 +171,44 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         rtc_synced_ms = base_ms;
                     }
                 }
+            }
+        }};
+    }
+
+    apply!(start_events);
+
+    // Diagnosis: simulate power losses in the middle of a write on the real flash.
+    let selftest_note = if SAVE_SELFTEST {
+        match app.game.as_ref() {
+            Some(g) => {
+                let data = SaveData { game: g.clone(), settings: app.settings };
+                let (ok, bad) = store.selftest(&data);
+                alloc::format!("selftest {ok} cuts survived, {bad} failed (seq now {})", store.sequence())
+            }
+            None => alloc::string::String::from("selftest skipped (no game)"),
+        }
+    } else {
+        alloc::string::String::from("-")
+    };
+
+    // Write the game to flash now (not while a sound plays: the write blocks for a moment).
+    macro_rules! save_now {
+        () => {{
+            if let Some(game) = app.game.as_ref() {
+                let data = SaveData { game: game.clone(), settings: app.settings };
+                let t = Instant::now();
+                match store.save(&data) {
+                    Ok(()) => last_save_err = "-",
+                    Err(e) => {
+                        store.errors += 1;
+                        last_save_err = e;
+                    }
+                }
+                let us = t.elapsed().as_micros();
+                save_us += us;
+                save_max_us = save_max_us.max(us);
+                save_pending = false;
+                last_save_ms = now_ms();
             }
         }};
     }
@@ -147,15 +228,23 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 match pwr.update(ms as u32, tca9554::pwr_pressed(input)) {
                     Some(PowerEvent::Short) => {
                         screen_off = !screen_off;
+                        if screen_off {
+                            app.set_screen_off(true);
+                            save_now!();
+                        }
                         let _ = b.disp.display_on(!screen_off);
                         app.set_screen_off(screen_off);
                         last_sig = None; // draw everything again when the screen comes back
                     }
                     Some(PowerEvent::Long) => {
+                        // The night rule must know the screen is off while the board is off.
+                        app.set_screen_off(true);
+                        save_now!();
                         let _ = b.disp.display_on(false);
                         let _ = b.pmu.shutdown();
                         delay.delay_millis(1500);
                         // still running (USB power): carry on
+                        app.set_screen_off(screen_off);
                         let _ = b.disp.display_on(!screen_off);
                     }
                     None => {}
@@ -201,6 +290,13 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             }
             let events = app.update(unix_at(base_unix, base_ms, ms), ms, &mut rng);
             apply!(events);
+        }
+
+        // --- saving: a few seconds after a change, and at least every five minutes ---
+        let idle_audio = b.audio.as_ref().is_none_or(|a| !a.is_busy());
+        let due = (save_pending && ms.saturating_sub(last_save_ms) >= SAVE_DEBOUNCE_MS) || ms.saturating_sub(last_save_ms) >= SAVE_EVERY_MS;
+        if due && idle_audio && app.game.is_some() {
+            save_now!();
         }
 
         // --- the picture ---
@@ -253,7 +349,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let mut line = Line::new();
             let _ = write!(
                 line,
-                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} saves={} fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({})\r\n",
+                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} saved={} (write {}us, longest {}us, errors {}, last {}, seq {}) fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({}) start=[{}] {}\r\n",
                 app.scene(),
                 unix_at(base_unix, base_ms, ms),
                 full_frames,
@@ -266,10 +362,17 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 overruns,
                 max_loop_us,
                 gestures,
-                saves,
+                store.saves,
+                save_us / u64::from(store.saves.max(1)),
+                save_max_us,
+                store.errors,
+                last_save_err,
+                store.sequence(),
                 top_samples,
                 flush_errors,
                 last_flush_err,
+                load_note,
+                selftest_note,
             );
             line.emit();
             delay.delay_millis(20);

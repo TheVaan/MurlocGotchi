@@ -1,0 +1,9 @@
+# Partition table of the MurlocGotchi firmware (flash with `espflash flash --partition-table partitions.csv`).
+# The game is saved in "mgsave": 16 sectors of 4 KB used as a ring (see crates/core/src/save.rs
+# and firmware/src/store.rs). It lies behind the app, so flashing a new program leaves the saved
+# game alone.
+# Name,    Type, SubType,   Offset,   Size
+nvs,       data, nvs,       0x9000,   0x6000
+phy_init,  data, phy,       0xf000,   0x1000
+factory,   app,  factory,   0x10000,  0x3F0000
+mgsave,    data, undefined, 0x400000, 0x10000

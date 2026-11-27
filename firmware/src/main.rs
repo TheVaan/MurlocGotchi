@@ -18,6 +18,7 @@ mod sd;
 mod scene;
 mod sleep;
 mod sounds;
+mod store;
 mod touch;
 
 use alloc::vec::Vec;
@@ -131,13 +132,13 @@ const LOG_EVERY_MS: u64 = 10_000;
 /// Over USB/IP the USB-Serial-JTAG FIFO is drained slowly and fragmented
 /// `println!` output loses bytes; one `write_str` per line survives.
 struct Line {
-    buf: [u8; 360],
+    buf: [u8; 520],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
-        Self { buf: [0; 360], len: 0 }
+        Self { buf: [0; 520], len: 0 }
     }
 
     fn emit(&self) {
@@ -566,6 +567,7 @@ fn main() -> ! {
             audio_ok: codec_init,
             boot_unix: rtc_now.map_or(BUILD_UNIX, |d| d.to_unix()),
             seen_edges,
+            flash: peripherals.FLASH,
         });
     }
 

@@ -171,6 +171,11 @@ Bus-Scan am 2026-11-26 (400 kHz, GPIO 15/14): `18 20 34 40 51 5A 6B`. Die Zuordn
 - **Geprüft am Board:** Gebietswahl, Uhr-Dialog, Ei (3× tippen), Hauptansicht mit allen Aktionen und Tönen, Menü, Einstellungen, PWR kurz (Display aus/an), PWR 3 s (Aus), die Uhr überlebt RESET und Aus (Dialog startet mit der Zeit des RTC-Chips)
 - **Noch nicht in Aufgabe 8:** Assets von der SD-Karte (Aufgabe 11; bis dahin zeichnet die UI Ersatzformen), Speichern und Nachholen nach dem Ausschalten (Aufgabe 9), Leichtschlaf (Aufgabe 10), Lautstärke (der Synthesizer hat einen festen Pegel)
 
+## Flash-Partitionen und Speichern (Phase 1, Aufgabe 9)
+- Die Firmware kommt mit eigener Partitionstabelle (`firmware/partitions.csv`): App ab `0x10000`, dahinter die Datenpartition `mgsave` ab `0x400000` (64 KB) für den Spielstand. Flashen: `espflash flash --partition-table firmware/partitions.csv …`. Ohne diese Tabelle rechnet die Firmware mit demselben Offset weiter
+- `esp-storage` 0.8 passt zu esp-hal 1.0 (0.9 und 0.10 verlangen eine neuere Rust-Version). Löschen und Schreiben im laufenden Betrieb stört die Touch-Abfrage und den Ton nicht spürbar (2,2 ms)
+- Einzelheiten zu Ring, Wartezeiten und Messungen: `docs/planung/06-speicherformat.md`
+
 ## Entwicklung unter Windows (WSL2 + usbipd) – geprüft am 2026-11-26
 Smart App Control blockiert unter Windows die heruntergeladenen Binaries (`espup`, `espflash`) und alles, was Cargo baut. Deshalb läuft die Toolchain in WSL2 (Ubuntu); das Repo bleibt unter Windows, `target/` liegt in WSL (`CARGO_TARGET_DIR=~/murlocgotchi-target`).
 - Einmalig (Admin): `winget install dorssel.usbipd-win`, `usbipd bind --busid <BUSID>` (Board: VID `303a:1001`)
