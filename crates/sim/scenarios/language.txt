@@ -1,0 +1,4 @@
+first-start
+shot 00_language
+press lang-en
+shot 01_area_english

@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::{ClockEdit, HATCH_MS, SETTINGS_ROWS};
 use crate::fb::{rgb565, H, W};
-use crate::i18n::{area_name, tr, Key};
+use crate::i18n::area_name;
 use crate::layout::*;
 use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Stage, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
@@ -329,33 +329,69 @@ fn open_settings(r: &mut Rig) {
 }
 
 #[test]
-fn settings_change_the_language_and_the_texts_follow() {
+fn the_language_is_chosen_once_at_the_first_start_and_not_in_the_settings() {
+    for (button, language) in [(LANG_DE, Language::De), (LANG_EN, Language::En)] {
+        let mut r = Rig::new();
+        r.app = App::first_start(Settings { language: Language::De, ..Settings::default() });
+        assert_eq!(r.app.scene(), Scene::LanguageSelect);
+        // a swipe or a tap beside the buttons does nothing
+        r.gesture(Gesture::SwipeLeft);
+        r.tap(Rect::new(5, 5, 10, 10));
+        assert_eq!(r.app.scene(), Scene::LanguageSelect);
+        r.tap(button);
+        assert_eq!(r.app.language(), language);
+        assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 }, "the area comes next");
+    }
+    // later there is no way to change it: no row of the settings has a language
     let mut r = Rig::start_hatched(0);
     open_settings(&mut r);
-    assert_eq!(r.app.language(), Language::De);
-    let ev = r.tap(settings_row(0));
-    assert_eq!(r.app.language(), Language::En);
-    assert!(ev.contains(&Event::Save));
-    assert_eq!(tr(r.app.language(), Key::Back), "Back");
-    r.tap(row_left(settings_row(0)));
-    assert_eq!(r.app.language(), Language::De);
+    let before = r.app.language();
+    for i in 0..SETTINGS_ROWS - 1 {
+        r.tap(settings_row(i));
+        r.tap(row_left(settings_row(i)));
+        assert_eq!(r.app.language(), before, "row {i}");
+    }
+}
+
+#[test]
+fn the_area_cannot_be_changed_in_the_settings() {
+    let mut r = Rig::start_hatched(2);
+    open_settings(&mut r);
+    let area = r.game().area;
+    for i in 0..SETTINGS_ROWS - 1 {
+        r.tap(row_right(settings_row(i)));
+        r.tap(row_left(settings_row(i)));
+        assert_eq!(r.game().area, area, "row {i}");
+    }
+    assert_eq!(SETTINGS_ROWS, 5, "brightness, volume, sound, time zone, back");
+}
+
+#[test]
+fn the_first_screen_draws_both_languages_and_stays_in_the_circle() {
+    let mut r = Rig::new();
+    r.app = App::first_start(Settings::default());
+    let fb = r.render(true);
+    // both buttons are drawn: their edge color is on the edge of each
+    for b in [LANG_DE, LANG_EN] {
+        assert_eq!(fb.get(b.x + b.w / 2, b.y), rgb565(120, 140, 205), "{b:?}");
+    }
 }
 
 #[test]
 fn brightness_and_volume_step_stay_in_range_and_report_the_new_value() {
     let mut r = Rig::start_hatched(0);
     open_settings(&mut r);
-    let ev = r.tap(row_right(settings_row(1)));
+    let ev = r.tap(row_right(settings_row(0)));
     // the default is 82 %: one step up is 90 %
     assert!(ev.contains(&Event::BrightnessChanged(Settings::brightness_from_percent(90))));
     for _ in 0..40 {
-        r.tap(row_right(settings_row(1)));
+        r.tap(row_right(settings_row(0)));
     }
     assert_eq!(r.app.settings.brightness, 255);
     assert_eq!(Settings::brightness_percent(r.app.settings.brightness), 100);
     let mut seen = Vec::new();
     for _ in 0..40 {
-        r.tap(row_left(settings_row(1)));
+        r.tap(row_left(settings_row(0)));
         let p = Settings::brightness_percent(r.app.settings.brightness);
         if seen.last() != Some(&p) {
             seen.push(p);
@@ -364,44 +400,38 @@ fn brightness_and_volume_step_stay_in_range_and_report_the_new_value() {
     assert_eq!(seen, [90, 80, 70, 60, 50, 40, 30, 20, 10, 0], "steps of ten down to 0 %");
     assert!(r.app.settings.brightness > 0, "0 % is not black, the screen can still be found");
 
-    let ev = r.tap(row_left(settings_row(2)));
+    let ev = r.tap(row_left(settings_row(1)));
     assert!(ev.contains(&Event::VolumeChanged(60)));
     for _ in 0..20 {
-        r.tap(row_left(settings_row(2)));
+        r.tap(row_left(settings_row(1)));
     }
     assert_eq!(r.app.settings.volume, 0);
     for _ in 0..20 {
-        r.tap(row_right(settings_row(2)));
+        r.tap(row_right(settings_row(1)));
     }
     assert_eq!(r.app.settings.volume, 100);
 }
 
 #[test]
-fn sound_time_zone_and_area_can_be_changed() {
+fn sound_and_time_zone_can_be_changed() {
     let mut r = Rig::start_hatched(0);
     open_settings(&mut r);
-    r.tap(settings_row(3));
+    r.tap(settings_row(2));
     assert!(!r.app.settings.sound_on);
-    r.tap(settings_row(3));
+    r.tap(settings_row(2));
     assert!(r.app.settings.sound_on);
 
-    r.tap(row_right(settings_row(4)));
-    r.tap(row_right(settings_row(4)));
+    r.tap(row_right(settings_row(3)));
+    r.tap(row_right(settings_row(3)));
     assert_eq!(r.game().tz_offset_min, 120);
     for _ in 0..30 {
-        r.tap(row_right(settings_row(4)));
+        r.tap(row_right(settings_row(3)));
     }
     assert_eq!(r.game().tz_offset_min, 840, "stops at +14 h");
     for _ in 0..40 {
-        r.tap(row_left(settings_row(4)));
+        r.tap(row_left(settings_row(3)));
     }
     assert_eq!(r.game().tz_offset_min, -720, "stops at -12 h");
-
-    r.tap(row_right(settings_row(5)));
-    assert_eq!(r.game().area, Area::DunMorogh);
-    r.tap(row_left(settings_row(5)));
-    r.tap(row_left(settings_row(5)));
-    assert_eq!(r.game().area, Area::Tirisfal, "wraps around");
 }
 
 #[test]

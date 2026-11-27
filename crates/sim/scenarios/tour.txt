@@ -77,8 +77,6 @@ press menu-settings
 expect scene settings
 shot 20_settings
 lang en
-press rowright4
-press rowright4
 shot 21_settings_english
 swipe down
 expect scene main

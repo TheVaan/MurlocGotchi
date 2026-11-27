@@ -76,6 +76,7 @@ impl Renderer {
     pub fn render(&mut self, app: &App, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64) {
         let lang = app.language();
         match app.scene() {
+            Scene::LanguageSelect => self.language_select(fb, assets),
             Scene::AreaSelect { choice } => self.area_select(fb, assets, lang, choice),
             Scene::Egg => {
                 if let Some(g) = &app.game {
@@ -135,6 +136,15 @@ impl Renderer {
         if !self.drawer.draw(fb, assets, &path, 0, r.x, r.y) {
             fb.fill_rect(r.x + 8, r.y + 8, r.w - 16, r.h - 16, rgb565(200, 200, 90));
         }
+    }
+
+    /// The language choice at the very first start: both languages in their own words, so
+    /// nobody has to read a language they do not know.
+    fn language_select(&mut self, fb: &mut Framebuffer, assets: &dyn Assets) {
+        self.background_for(fb, assets, 0, false);
+        draw_label(fb, CENTER_X, 92, "Sprache / Language", 3, WHITE);
+        button(fb, LANG_DE, tr(Language::De, Key::LanguageName), 4);
+        button(fb, LANG_EN, tr(Language::En, Key::LanguageName), 4);
     }
 
     fn area_select(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, choice: u8) {
@@ -301,23 +311,20 @@ impl Renderer {
     fn settings(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
         fb.dim(1, 4);
         let s = &app.settings;
-        let g = app.game.as_ref();
-        let tz = g.map_or(0, |g| g.tz_offset_min);
+        let tz = app.game.as_ref().map_or(0, |g| g.tz_offset_min);
         let rows: [String; SETTINGS_ROWS] = [
-            format!("{} {}", tr(lang, Key::SetLanguage), tr(s.language, Key::LanguageName)),
             format!("{} {}", tr(lang, Key::SetBrightness), Settings::brightness_percent(s.brightness)),
             format!("{} {}", tr(lang, Key::SetVolume), s.volume),
             format!("{} {}", tr(lang, Key::SetSound), tr(lang, if s.sound_on { Key::On } else { Key::Off })),
             format!("{} {}", tr(lang, Key::SetTimeZone), format_offset(tz)),
-            format!("{} {}", tr(lang, Key::SetArea), area_name(lang, g.map_or(0, |g| g.area.index()))),
             String::from(tr(lang, Key::Back)),
         ];
         for (i, text) in rows.iter().enumerate() {
             let r = settings_row(i);
             button(fb, r, text, 2);
             if i < SETTINGS_ROWS - 1 {
-                draw_text_centered(fb, r.x + 15, r.y + r.h / 2 - 9, "<", 2, WHITE);
-                draw_text_centered(fb, r.x + r.w - 15, r.y + r.h / 2 - 9, ">", 2, WHITE);
+                draw_text_centered(fb, r.x + 24, r.y + r.h / 2 - 12, "<", 3, WHITE);
+                draw_text_centered(fb, r.x + r.w - 24, r.y + r.h / 2 - 12, ">", 3, WHITE);
             }
         }
     }
