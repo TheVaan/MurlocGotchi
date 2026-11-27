@@ -85,7 +85,7 @@ const RTC_SYNC_MS: u64 = 60_000;
 /// become one write; a write stalls the loop for a moment).
 const SAVE_DEBOUNCE_MS: u64 = 10_000;
 /// While loading, the pulsing rune is redrawn at most this often.
-const LOADING_FRAME_MS: u64 = 40;
+const LOADING_FRAME_MS: u64 = 100;
 /// A save is made at least this often while a game exists.
 const SAVE_EVERY_MS: u64 = 300_000;
 /// Run the power-loss self test of the store once after the start (it also reports in the log).

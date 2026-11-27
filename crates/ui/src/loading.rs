@@ -8,7 +8,6 @@ use crate::fb::{rgb565, Framebuffer, H, W};
 use crate::layout::Rect;
 use alloc::vec;
 use alloc::vec::Vec;
-use murlocgotchi_hw_drivers::sprite::blend565;
 
 /// One breath (dark, bright, dark) takes this long.
 pub const PULSE_MS: u64 = 2400;
@@ -155,6 +154,17 @@ fn blur(src: &[u8], radius: usize) -> Vec<u8> {
     pass(&pass(&a, true), false)
 }
 
+/// `dst` towards `src` by `a / 32` (`a` from 0 to 32), for RGB565: the three color fields are
+/// spread apart in one 32-bit word, so one multiplication mixes all of them.
+#[inline]
+fn blend32(dst: u16, src: u16, a: u32) -> u16 {
+    const MASK: u32 = 0x07E0_F81F;
+    let d = (u32::from(dst) | u32::from(dst) << 16) & MASK;
+    let s = (u32::from(src) | u32::from(src) << 16) & MASK;
+    let r = (d.wrapping_add(s.wrapping_sub(d).wrapping_mul(a) >> 5)) & MASK;
+    (r | r >> 16) as u16
+}
+
 fn mix_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: u8) -> u16 {
     let m = |x: u8, y: u8| ((u16::from(x) * (255 - u16::from(t)) + u16::from(y) * u16::from(t)) / 255) as u8;
     rgb565(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
@@ -207,16 +217,16 @@ impl LoadingScreen {
         let s = pulse(now_ms);
         let rune = mix_rgb(RUNE_DARK, RUNE_LIGHT, s);
         let glow = rgb565(GLOW.0, GLOW.1, GLOW.2);
-        // the glow gets stronger with the pulse as well
+        // the glow gets stronger with the pulse as well (in steps of 1/32)
         let glow_gain = 50 + u32::from(s) * 110 / 255;
         for i in 0..SIDE * SIDE {
             let (m, h) = (self.mask[i], self.halo[i]);
             let mut p = self.base[i];
             if h > 0 {
-                p = blend565(p, glow, ((u32::from(h) * glow_gain) / 255) as u8);
+                p = blend32(p, glow, u32::from(h) * glow_gain / 2040);
             }
             if m > 0 {
-                p = blend565(p, rune, m);
+                p = blend32(p, rune, (u32::from(m) + 4) / 8);
             }
             self.frame[i] = p;
         }
@@ -240,6 +250,23 @@ mod tests {
             let (s, c) = sin_cos(a);
             assert!((s - a.sin()).abs() < 1e-3 && (c - a.cos()).abs() < 1e-3, "angle {a}");
             a += 0.013;
+        }
+    }
+
+    #[test]
+    fn the_quick_blend_mixes_like_the_exact_one_within_a_rounding_step() {
+        use murlocgotchi_hw_drivers::sprite::blend565;
+        let colors = [0x0000u16, 0xFFFF, 0xF800, 0x07E0, 0x001F, 0x8410, 0x1234, 0xABCD];
+        for &d in &colors {
+            for &s in &colors {
+                assert_eq!(blend32(d, s, 0), d);
+                assert_eq!(blend32(d, s, 32), s);
+                for a in 0..=32u32 {
+                    let (q, e) = (blend32(d, s, a), blend565(d, s, (a * 255 / 32) as u8));
+                    let diff = |x: u16, y: u16, sh: u32, m: u16| ((x >> sh) & m).abs_diff((y >> sh) & m);
+                    assert!(diff(q, e, 11, 31) <= 1 && diff(q, e, 5, 63) <= 2 && diff(q, e, 0, 31) <= 1, "{d:04x} {s:04x} a={a}: {q:04x} vs {e:04x}");
+                }
+            }
         }
     }
 
