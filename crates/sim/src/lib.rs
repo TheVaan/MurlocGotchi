@@ -8,7 +8,7 @@ use murlocgotchi_gen_assets::{generate_all, png};
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::fb::{H, W};
-use murlocgotchi_ui::{App, Assets, Event, Framebuffer, LoadingScreen, MemAssets, Renderer};
+use murlocgotchi_ui::{draw_transfer, App, Assets, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferView};
 use std::path::Path;
 
 pub mod script;
@@ -132,6 +132,16 @@ impl Sim {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, png::encode_rgb(W, H, &rgb))
+    }
+
+    /// Write the USB transfer screen with the given state as a PNG file.
+    pub fn screenshot_transfer(&mut self, path: &Path, view: &TransferView) -> std::io::Result<()> {
+        let mut fb = Framebuffer::new(false);
+        draw_transfer(&mut fb, self.app.language(), view);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, png::encode_rgb(W, H, &fb.to_rgb()))
     }
 
     /// Write the loading screen as it looks `at_ms` milliseconds into its pulse as a PNG file.

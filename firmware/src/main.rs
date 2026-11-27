@@ -20,6 +20,7 @@ mod sleep;
 mod sounds;
 mod store;
 mod touch;
+mod usb_transfer;
 
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -584,6 +585,7 @@ fn main() -> ! {
             flash: peripherals.FLASH,
             lpwr,
             sd: game_sd,
+            usb: usb_transfer::UsbLink::new(peripherals.USB_DEVICE),
             sd_note: sd_lines.join("; "),
         });
     }
