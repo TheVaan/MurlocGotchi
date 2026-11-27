@@ -1,0 +1,2 @@
+# Shell and Python helper scripts run in WSL: they must keep LF line endings
+tools/dev-wsl/* text eol=lf

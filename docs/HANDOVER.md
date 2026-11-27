@@ -1,3 +1,34 @@
+# Übergabe (Stand 2026-11-27: Phase 0 abgeschlossen, Phase 1 läuft)
+
+## Phase 1: Stand und Wiedereinstieg
+Auftrag: `docs/auftraege/phase-1-mvp.md`. Dazu die Planungsdokumente `docs/planung/05-spielwerte-phase-1.md` (abgenommene Spielwerte), `06-speicherformat.md`, `07-platzhalter-assets.md`, `08-ui-und-simulator.md`. Die Ergebnisse am Board stehen in `docs/HARDWARE.md` (Abschnitte „Spiel-Firmware“, „Flash-Partitionen und Speichern“, „Ein-/Ausschalten per PWR-Taste“).
+
+**Erledigt: Aufgaben 1 bis 9** (alle auf dem PC getestet, 8 und 9 zusätzlich am Board abgenommen):
+| Aufgabe | Branch | Inhalt |
+|---|---|---|
+| 1 Spielwerte | `docs/phase-1-values` | Tabelle aus TamaPoke, vom Auftraggeber abgenommen (Entwicklung Baby→Murloc schon in Phase 1, kein Weglaufen/Abschied, Dimmen nach 30 s auf 25 %, Tag 6–20 Uhr) |
+| 2 Zustand und Tick | `feat/core-state-and-tick` | `crates/core`: `Game`, `advance` live und offline, Entwicklung |
+| 3 Aktionen | `feat/core-actions` | füttern, spielen, baden, streicheln, schlafen, Ei antippen, Bindung/Serie |
+| 4 Nacht, Zeitzone, Gebiete | `feat/core-night-and-areas` | Nachtschlaf, `set_screen_off`, 15-Minuten-Zeitzonen |
+| 5 Speicherformat | `feat/core-save-format` | Version, CRC, Ring aus Slots (in Aufgabe 9 auf beliebig viele erweitert) |
+| 6 Platzhalter-Assets | `feat/assets-format` | `crates/assets-format` (Bild/Ton/Schrift, RLE), `crates/gen-assets` (erzeugt 69 Dateien, FAT-8.3-Namen) |
+| 7 UI und Simulator | `feat/ui-and-sim` | `crates/ui`, `crates/sim` (Skripte, PNG, SDL-Fenster) |
+| 8 Firmware-Schleife | `feat/firmware-game-loop` | `firmware/src/game.rs`, Uhr-Dialog, Teil-Neuzeichnen, Fix für das kaputte Band oben (Bounce-Puffer im internen RAM) |
+| 9 Speichern | `feat/firmware-game-loop` | `firmware/src/store.rs`, Partition `mgsave` (16 Sektoren), Laden und Nachholen beim Start |
+
+Die Branches sind **gestapelt** (jeder baut auf dem vorigen auf, Reihenfolge wie in der Tabelle, darunter `docs/phase-1-order` und `feat/phase-0-hardware-spike`; der Phase-0-Branch zweigt von `main` ab). Die PRs sind entsprechend gestapelt (jeweils gegen den Vorgänger), siehe die PR-Liste auf GitHub. 276 Host-Tests (`cargo test --workspace` in WSL), Clippy sauber.
+
+**Offen (nächste Schritte in dieser Reihenfolge):**
+1. **Aufgabe 10 Strom:** In `game.rs` gibt es nur eine einfache PWR-Behandlung (kurz = Display aus/an ohne Schlaf, 3 s = PMU aus, beides mit Speichern). Zu übernehmen aus `Demo::Sleep` in `main.rs`: Leichtschlaf in Naps von 100 ms mit Abfrage von PWR-Taste und Touch-Controller (`sleep.rs`, Falle: Touch-INT allein reicht nicht, den Controller lesen), danach `App::resume`. Dazu Dimmen nach 30 s Stillstand auf 25 % (Burn-in-Schutz, Vorschlag aus Dokument 05), Nachtschlaf mit Display aus (Kern kann es, die Firmware muss `set_screen_off` aufrufen). Stromaufnahme nur messen, wenn ein Messgerät da ist
+2. **Aufgabe 11 Assets von SD:** Die UI fragt `Assets::get(path) -> Option<&[u8]>`; die Firmware liefert bisher nichts (`NoAssets`), die UI zeichnet Ersatzformen. Auf dem Board braucht es einen Zwischenspeicher mit Nachladen (Speicherbudget im PSRAM: Bildpuffer 0,43 MB und UI-Arbeitspuffer 0,65 MB sind schon belegt, ein Hintergrund 0,43 MB, ein Murloc-Satz etwa 0,3 MB); dafür wird das Trait voraussichtlich auf `Rc<Vec<u8>>`/Laden mit Mutation umgestellt. Dateien und Namen: Dokument 07. SD im SPI-Modus mit `embedded-sdmmc` (`firmware/src/sd.rs`, nur 8.3-Namen). Danach messen, ob Dekodieren und 12 fps reichen; Ideen: dekodierten Hintergrund zwischenspeichern, Bounce-Kopie schneller machen (Vollbild-Senden kostet 36 ms)
+3. **Aufgabe 12 Installer** (Web-Seite zum Flashen), und die offenen Punkte aus dem Auftrag: Audio-Knarzen, Stromaufnahme, Abspielen der `.mgs`-Töne (PCM), Lautstärke, Meldung bei Spielstand neuerer Version, Minispiel „Fische fangen“ (nur die einfache Spielen-Form ist gebaut)
+
+**Arbeitsumgebung:** Windows mit WSL2 (Ubuntu) und usbipd. Skripte zum Bauen, Flashen und Mitlesen: `tools/dev-wsl/` (nach `~/bin` in WSL kopieren, siehe README dort). Host-Tests und der Simulator laufen **nur in WSL** (Smart App Control blockiert selbst gebaute Programme unter Windows). Vor jedem Flashen muss das Board per USB hängen und `usbipd attach --wsl Ubuntu --busid 4-8 --auto-attach` laufen; nach einem Leichtschlaf RESET drücken. `gh` ist installiert und angemeldet. Das Spielfeld ist rund (466 px), die Oberfläche muss im Kreis bleiben (Test in `layout.rs`).
+
+**Arbeitsweise mit dem Auftraggeber:** Nach jeder Aufgabe berichtet der Agent, was fertig ist, was geprüft und was nicht geprüft wurde; Pushen und Weitermachen werden jeweils bestätigt. Am Board prüft der Auftraggeber nach Anweisung (ja/nein je Punkt); der Agent liest zusätzlich das Log mit.
+
+---
+
 # Übergabe Phase 0 (Stand 2026-11-26, alle 12 Aufgaben auf dem Board bearbeitet)
 
 ## Wichtigster Hinweis
