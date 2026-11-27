@@ -7,12 +7,12 @@
 <style>
   :root {
     --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0;
-    --accent: #1a8ccf; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn-line: #e3c36b;
+    --accent: #1a8ccf; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn-line: #e3c36b; --danger: #b3261e;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842;
-      --accent: #3aa7e8; --accent-text: #0b1a24; --warn-bg: #3a3320; --warn-line: #8a7634;
+      --accent: #3aa7e8; --accent-text: #0b1a24; --warn-bg: #3a3320; --warn-line: #8a7634; --danger: #f2877f;
     }
   }
   * { box-sizing: border-box; }
@@ -44,6 +44,12 @@
     text-decoration: none; cursor: pointer;
   }
   .row { margin: .9rem 0 .2rem; }
+  h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+  button.primary { display: inline-block; background: var(--accent); color: var(--accent-text); border: 0;
+    border-radius: 8px; padding: .65rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { opacity: .55; cursor: default; }
+  progress { width: 100%; height: .8rem; margin-top: .8rem; }
+  .fail { color: var(--danger); }
   code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
   small, .muted { color: var(--muted); }
 </style>
@@ -83,6 +89,16 @@
   <section>
     <h2 data-i18n="s2_title"></h2>
     <p data-i18n="s2_intro"></p>
+    <h3 data-i18n="usb_title"></h3>
+    <p data-i18n="usb_intro"></p>
+    <div class="row">
+      <button id="usb-copy" type="button" class="primary" data-i18n="usb_button"></button>
+      <p id="usb-cannot" hidden data-i18n-html="unsupported"></p>
+    </div>
+    <progress id="usb-bar" max="100" value="0" hidden></progress>
+    <p id="usb-status" role="status"></p>
+    <p class="muted"><small data-i18n="usb_note"></small></p>
+    <h3 data-i18n="card_title"></h3>
     <ol>
       <li data-i18n-html="s2_a"></li>
       <li data-i18n-html="s2_b"></li>
@@ -116,6 +132,21 @@
       dialog_english: "The installer dialog that opens is in English.",
       save_note: "<strong>Your saved game is kept.</strong> An update only replaces the program. Tick “Erase device” in the dialog only if you want to start from scratch: the saved game is gone then, too.",
       s2_title: "2. Pictures and sounds on the SD card",
+      usb_title: "Over the USB cable (without taking the card out)",
+      usb_intro: "The card must be in the board, formatted as FAT32. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
+      usb_button: "Copy files via USB",
+      usb_note: "Every file is checked on the card after it was written. This can take a few minutes: keep this page open and the cable plugged in.",
+      card_title: "Or with a card reader",
+      usb_waiting: "Waiting for the game on the board\u2026",
+      usb_copying: "Copying {index} / {count}: {path}",
+      usb_done: "Done: {count} files are on the card. The board restarts now.",
+      usb_fail_no_answer: "The board does not answer. It must be running the game: press RESET, wait until the game shows, and try again.",
+      usb_fail_no_card: "The board has no usable SD card. Insert a FAT32 card, press RESET and try again.",
+      usb_fail_board: "The board reported a problem with {path} ({reason}). Press RESET and try again; if it happens again, try another card.",
+      usb_fail_lost: "The connection to the board was lost.",
+      usb_fail_open: "The board could not be opened: {message}",
+      usb_fail_fetch: "A file could not be loaded from this page: {message}",
+      usb_fail_other: "Something went wrong: {message}",
       s2_intro: "Without an SD card the game runs with plain shapes. With a card it looks the way it is meant to.",
       s2_a: "Format the card on a computer as <strong>FAT32</strong> (cards up to 32 GB, “SDHC”; larger cards are usually exFAT and do not work).",
       s2_b: "Download the ZIP and unpack it <strong>so that the folders</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> and <code>font</code> <strong>sit directly in the root of the card</strong>.",
@@ -141,6 +172,21 @@
       dialog_english: "Der Installationsdialog, der sich öffnet, ist auf Englisch.",
       save_note: "<strong>Dein Spielstand bleibt erhalten.</strong> Ein Update überschreibt nur das Programm. Das Kästchen „Erase device“ im Dialog nur ankreuzen, wenn du bei null anfangen willst: dann ist auch der Spielstand weg.",
       s2_title: "2. Bilder und Töne auf die SD-Karte",
+      usb_title: "Per USB-Kabel (ohne die Karte herauszunehmen)",
+      usb_intro: "Die Karte muss im Board stecken und als FAT32 formatiert sein. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
+      usb_button: "Dateien per USB kopieren",
+      usb_note: "Jede Datei wird nach dem Schreiben auf der Karte geprüft. Das kann einige Minuten dauern: Diese Seite offen lassen und das Kabel stecken lassen.",
+      card_title: "Oder mit einem Kartenleser",
+      usb_waiting: "Warte auf das Spiel auf dem Board\u2026",
+      usb_copying: "Kopiere {index} / {count}: {path}",
+      usb_done: "Fertig: {count} Dateien liegen auf der Karte. Das Board startet jetzt neu.",
+      usb_fail_no_answer: "Das Board antwortet nicht. Das Spiel muss laufen: RESET drücken, warten bis das Spiel erscheint, und noch einmal versuchen.",
+      usb_fail_no_card: "Das Board hat keine nutzbare SD-Karte. Eine FAT32-Karte einlegen, RESET drücken und noch einmal versuchen.",
+      usb_fail_board: "Das Board meldet ein Problem bei {path} ({reason}). RESET drücken und noch einmal versuchen; wenn es wieder passiert, eine andere Karte probieren.",
+      usb_fail_lost: "Die Verbindung zum Board ist abgebrochen.",
+      usb_fail_open: "Das Board konnte nicht geöffnet werden: {message}",
+      usb_fail_fetch: "Eine Datei konnte von dieser Seite nicht geladen werden: {message}",
+      usb_fail_other: "Etwas ist schiefgegangen: {message}",
       s2_intro: "Ohne SD-Karte läuft das Spiel mit einfachen Formen. Mit Karte sieht es so aus, wie es gedacht ist.",
       s2_a: "Karte am Computer mit <strong>FAT32</strong> formatieren (Karten bis 32 GB, „SDHC“; größere Karten sind meist exFAT und gehen nicht).",
       s2_b: "ZIP laden und <strong>so entpacken, dass die Ordner</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> und <code>font</code> <strong>direkt im Hauptverzeichnis der Karte</strong> liegen.",
@@ -172,13 +218,107 @@
     document.querySelectorAll(".lang button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
     document.getElementById("version").textContent = version === null ? t.unknown : version;
     try { localStorage.setItem("mg-installer-lang", lang); } catch (e) { /* ignore */ }
+    document.dispatchEvent(new Event("mg-language"));
   }
+
+  // for the module below: a text in the current language, with {name} placeholders filled in
+  window.mgT = (key, vars = {}) => TEXT[document.documentElement.lang][key].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 
   document.querySelectorAll(".lang button").forEach(b => b.addEventListener("click", () => apply(b.dataset.lang)));
   apply(pick());
 
   fetch("manifest.json").then(r => r.json()).then(m => { version = m.version; }).catch(() => { version = null; })
     .then(() => apply(document.documentElement.lang));
+</script>
+<script type="module">
+  import { copyFiles, TransferError } from "./usb-copy.js";
+
+  const $ = id => document.getElementById(id);
+  const button = $("usb-copy");
+  const canUse = "serial" in navigator && window.isSecureContext;
+  button.hidden = !canUse;
+  $("usb-cannot").hidden = canUse;
+  $("usb-cannot").dataset.i18nHtml = "serial" in navigator ? "not_allowed" : "unsupported";
+  document.dispatchEvent(new Event("mg-language"));
+
+  // what the status line says now; kept so it follows a change of the language
+  let state = { kind: "idle" };
+
+  function render() {
+    const t = window.mgT;
+    const status = $("usb-status");
+    const bar = $("usb-bar");
+    status.className = "";
+    bar.hidden = state.kind !== "copying" && state.kind !== "done";
+    if (state.kind === "idle") {
+      status.textContent = "";
+    } else if (state.kind === "waiting") {
+      status.textContent = t("usb_waiting");
+    } else if (state.kind === "copying") {
+      status.textContent = t("usb_copying", { index: Math.min(state.index + 1, state.count), count: state.count, path: state.path });
+      bar.value = state.pct;
+    } else if (state.kind === "done") {
+      status.textContent = t("usb_done", { count: state.count });
+      bar.value = 100;
+    } else {
+      status.className = "fail";
+      status.textContent = t("usb_fail_" + state.code, state.details);
+    }
+  }
+  document.addEventListener("mg-language", render);
+
+  function failure(e) {
+    if (e instanceof TransferError) {
+      const known = ["no_answer", "no_card", "board", "lost", "fetch"];
+      return { kind: "failed", code: known.includes(e.code) ? e.code : "other", details: { ...e.details, message: e.message } };
+    }
+    return { kind: "failed", code: "other", details: { message: e.message || String(e) } };
+  }
+
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      let port;
+      try {
+        port = await navigator.serial.requestPort();
+      } catch (e) {
+        if (e.name === "NotFoundError") { state = { kind: "idle" }; render(); return; } // nothing picked
+        throw e;
+      }
+      try {
+        await port.open({ baudRate: 115200, bufferSize: 65536 });
+      } catch (e) {
+        state = { kind: "failed", code: "open", details: { message: e.message } };
+        render();
+        return;
+      }
+      const list = await (await fetch("assets/files.json")).json();
+      const files = list.map(f => ({
+        path: f.path,
+        size: f.size,
+        load: async () => {
+          const response = await fetch("assets/" + f.path);
+          if (!response.ok) throw new TransferError("fetch", { message: `${f.path}: ${response.status}` });
+          return new Uint8Array(await response.arrayBuffer());
+        },
+      }));
+      state = { kind: "waiting" };
+      render();
+      await copyFiles(port, files, {
+        waiting: () => { state = { kind: "waiting" }; render(); },
+        progress: p => {
+          state = { kind: "copying", index: p.index, count: p.count, path: p.path, pct: Math.round(100 * p.bytesDone / p.bytesTotal) };
+          render();
+        },
+      });
+      state = { kind: "done", count: files.length };
+    } catch (e) {
+      state = failure(e);
+    } finally {
+      button.disabled = false;
+      render();
+    }
+  });
 </script>
 </body>
 </html>
