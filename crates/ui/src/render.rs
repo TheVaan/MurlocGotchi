@@ -1,7 +1,8 @@
 //! Drawing the scenes into a frame buffer.
 use crate::app::{App, Pose, Scene, SETTINGS_ROWS};
 use crate::assets::{anim_info, Assets, ImageDrawer};
-use crate::fb::{fill_circle, rgb565, Framebuffer};
+use crate::fb::{fill_circle, rgb565, Framebuffer, H, W};
+use crate::fishing::{FishGame, MAX_MISSES, TIME_BAR, WATER_Y};
 use crate::i18n::{area_name, tr, Key};
 use crate::layout::*;
 use crate::text::{draw_label, draw_text_centered};
@@ -101,6 +102,11 @@ impl Renderer {
                     if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
                         fill_circle(fb, CENTER_X, 290, 50, rgb565(120, 190, 85));
                     }
+                }
+            }
+            Scene::Fishing => {
+                if let (Some(g), Some(f)) = (&app.game, app.fishing()) {
+                    self.fishing(f, g, fb, assets, lang, now_unix);
                 }
             }
             Scene::SetClock { .. } => {
@@ -281,6 +287,42 @@ impl Renderer {
                 fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 5, rgb565(90, 90, 160));
             }
             self.icon(fb, assets, name, r);
+        }
+    }
+
+    /// The fishing game: the background, the fish (the picture of the first food), the water over
+    /// its lower part, the heart of a catch and, on top, the score, the time bar and the misses. When the
+    /// game is over the same picture is darkened and the result is written over it.
+    fn fishing(&mut self, f: &FishGame, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, now_unix: u64) {
+        self.background(fb, assets, g, now_unix);
+        if let Some(fish) = f.fish() {
+            self.icon(fb, assets, "food0", fish.icon_rect());
+        }
+        let w = W as i32;
+        fb.fill_rect(0, WATER_Y, w, H as i32 - WATER_Y, rgb565(36, 96, 168));
+        fb.fill_rect(0, WATER_Y, w, 4, rgb565(140, 200, 240));
+        if let Some(c) = f.catch() {
+            self.icon(fb, assets, "heart", c.icon_rect());
+        }
+
+        if !f.is_over() {
+            draw_label(fb, CENTER_X, 34, &format!("{}", f.score()), 5, WHITE);
+            let track = rgb565(30, 34, 50);
+            fb.fill_rect(TIME_BAR.x, TIME_BAR.y, TIME_BAR.w, TIME_BAR.h, track);
+            let left = f.time_left_permille() as i32;
+            let color = if left < 250 { rgb565(230, 70, 60) } else { rgb565(90, 200, 100) };
+            fb.fill_rect(TIME_BAR.x, TIME_BAR.y, TIME_BAR.w * left / 1000, TIME_BAR.h, color);
+            fb.rect_outline(TIME_BAR.x - 1, TIME_BAR.y - 1, TIME_BAR.w + 2, TIME_BAR.h + 2, 1, rgb565(10, 12, 24));
+            for i in 0..MAX_MISSES {
+                let c = if i < f.misses() { rgb565(230, 70, 60) } else { track };
+                fill_circle(fb, CENTER_X - 28 + i32::from(i) * 28, 114, 7, c);
+            }
+        }
+
+        if f.is_over() {
+            fb.dim(2, 5);
+            draw_label(fb, CENTER_X, 140, tr(lang, Key::Caught), 4, WHITE);
+            draw_label(fb, CENTER_X, 196, &format!("{}", f.score()), 10, WHITE);
         }
     }
 

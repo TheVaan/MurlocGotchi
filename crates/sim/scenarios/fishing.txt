@@ -1,0 +1,34 @@
+# The mini game "catch fish": start it from the play icon, catch two fish, miss the rest and
+# look at the results. Run: sim --script crates/sim/scenarios/fishing.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+# the game starts with an empty pond; the first fish jumps after a moment
+press play
+expect scene fishing
+shot fish_01_start
+wait 0.9
+shot fish_02_first_fish
+press fish
+wait 0.2
+shot fish_03_caught
+wait 0.5
+press fish
+wait 0.4
+shot fish_04_second
+
+# let the others get away: three misses end the game
+wait 9
+shot fish_05_results
+expect scene fishing
+
+# a tap on the results goes back to the murloc, who has played
+press egg
+expect scene main
+shot fish_06_back

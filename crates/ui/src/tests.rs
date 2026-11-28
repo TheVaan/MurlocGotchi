@@ -67,6 +67,39 @@ impl Rig {
         self.app.game.as_mut().unwrap()
     }
 
+    /// Let `ms` milliseconds pass in steps of 33 ms like the main loop of the firmware, moving the
+    /// mini game on; `tap_fish` taps every fish the moment it shows. Returns what was asked of the host.
+    fn run_fishing(&mut self, ms: u64, tap_fish: bool) -> Vec<Event> {
+        let mut events = Vec::new();
+        let end = self.now_ms + ms;
+        while self.now_ms < end {
+            self.now_ms += 33;
+            events.extend(self.app.tick(self.now_ms, &mut self.rng));
+            if tap_fish {
+                if let Some(f) = self.app.fishing().and_then(|f| f.fish()).map(|f| f.icon_rect()) {
+                    events.extend(self.tap(f));
+                }
+            }
+        }
+        events
+    }
+
+    /// Play the mini game from the main screen: catch `fish` fish, then leave with a swipe down.
+    fn play_fish(&mut self, fish: u32) {
+        self.tap(action_icon(1));
+        assert_eq!(self.app.scene(), Scene::Fishing);
+        for _ in 0..600 {
+            if self.app.fishing().is_none_or(|f| f.score() >= fish) {
+                break;
+            }
+            self.run_fishing(33, true);
+        }
+        if self.app.scene() == Scene::Fishing {
+            self.gesture(Gesture::SwipeDown);
+        }
+        assert_eq!(self.app.scene(), Scene::Main);
+    }
+
     /// Choose the area `choice` and hatch the egg by tapping, then wait for the animation.
     fn start_hatched(choice: u8) -> Rig {
         let mut r = Rig::new();
@@ -246,13 +279,175 @@ fn the_bath_clears_the_poops_and_shows_bubbles() {
 }
 
 #[test]
-fn playing_costs_energy_and_shows_the_play_animation() {
+fn the_play_icon_starts_the_fishing_game_and_nothing_is_given_before_it_ends() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
     let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "menu"));
+    assert_eq!(r.app.scene(), Scene::Fishing);
+    assert_eq!(r.game().needs, Needs { food: 80, joy: 40, energy: 80, hygiene: 80 });
+    assert!(r.app.fishing().is_some_and(|f| f.score() == 0));
+}
+
+#[test]
+fn a_tap_that_catches_a_fish_scores_and_a_tap_beside_it_does_nothing() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    r.run_fishing(1500, false);
+    let f = r.app.fishing().and_then(|f| f.fish()).map(|f| f.icon_rect()).expect("a fish should be in the air");
+    let ev = r.gesture(tap_at(f.x + f.w / 2 + 150, f.y + f.h / 2));
+    assert!(ev.is_empty() && r.app.fishing().unwrap().score() == 0);
+    let ev = r.tap(f);
     assert!(has_sound(&ev, "play"));
-    assert_eq!(r.game().needs.joy, 65);
+    assert_eq!(r.app.fishing().unwrap().score(), 1);
+}
+
+#[test]
+fn swiping_down_leaves_the_game_and_what_was_caught_counts() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
+    r.tap(action_icon(1));
+    while r.app.fishing().is_some_and(|f| f.score() < 5) {
+        r.run_fishing(33, true);
+    }
+    let ev = r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(has_sound(&ev, "favorite") && ev.contains(&Event::Save));
+    // 5 fish: joy 5 + 10, energy 10 + 2, food 5
+    assert_eq!(r.game().needs, Needs { food: 75, joy: 55, energy: 68, hygiene: 80 });
     assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
+    assert!(r.app.heart_active(r.now_ms).is_some(), "5 fish earn a heart");
+}
+
+#[test]
+fn leaving_at_once_still_gives_the_base_of_the_result() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
+    r.tap(action_icon(1));
+    r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.game().needs, Needs { food: 75, joy: 45, energy: 70, hygiene: 80 });
+    assert!(r.app.heart_active(r.now_ms).is_none());
+}
+
+#[test]
+fn a_game_that_runs_to_its_end_pays_once_and_shows_the_results_first() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 100, joy: 0, energy: 100, hygiene: 100 };
+    r.tap(action_icon(1));
+    let events = r.run_fishing(20_100, true);
+    assert!(r.app.fishing().is_some_and(|f| f.is_over()), "the clock should have ended it");
+    assert_eq!(r.app.scene(), Scene::Fishing, "the results show");
+    let saves = events.iter().filter(|e| **e == Event::Save).count();
+    assert_eq!(saves, 1, "the result is given once");
+    let score = r.app.fishing().unwrap().score();
+    assert!(score >= 16, "tapping every fish should reach the cap: {score}");
+    assert_eq!(r.game().needs.joy, 35, "the most a game gives");
+    let after = r.game().needs;
+    // a tap right away is the one that caught the last fish: it does not skip the results
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Fishing);
+    r.run_fishing(1000, false);
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().needs, after, "nothing more is given when leaving");
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
+}
+
+#[test]
+fn the_results_go_away_by_themselves() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    r.run_fishing(40_000, false);
+    assert_eq!(r.app.scene(), Scene::Main);
+}
+
+#[test]
+fn three_fish_that_get_away_end_the_game_with_a_sad_sound_each() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    let ev = r.run_fishing(8_000, false);
+    assert_eq!(ev.iter().filter(|e| matches!(e, Event::Sound("sad"))).count(), 3);
+    let f = r.app.fishing().unwrap();
+    assert!(f.is_over() && f.score() == 0 && f.misses() == 3);
+}
+
+#[test]
+fn the_fishing_game_ends_when_the_murloc_is_put_to_bed_by_the_night() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    r.game_mut().sleeping = true;
+    r.pass(1);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(r.app.fishing().is_none());
+}
+
+/// The firmware draws only the small area around the fish while the game runs. What is on the
+/// "panel" must be exactly what a full drawing gives, through a whole game.
+#[test]
+fn drawing_only_the_fishing_area_gives_the_same_picture_as_drawing_everything() {
+    let mut r = Rig::start_hatched(1);
+    r.tap(action_icon(1));
+    let mut panel = Framebuffer::new(true);
+    let mut renderer = Renderer::new();
+    let mut last_sig = None;
+    let (mut partial, mut full, mut catches) = (0, 0, 0);
+    for step in 0..900u64 {
+        r.now_ms += 33;
+        r.app.tick(r.now_ms, &mut r.rng);
+        // catch every third fish
+        if step % 3 == 0 {
+            if let Some(f) = r.app.fishing().and_then(|f| f.fish()).map(|f| f.icon_rect()) {
+                r.tap(f);
+                catches += 1;
+            }
+        }
+        if r.app.scene() != Scene::Fishing {
+            break;
+        }
+        let sig = r.app.visual_signature(r.now_unix);
+        if last_sig != Some(sig) {
+            panel.set_clip(None);
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            last_sig = Some(sig);
+            full += 1;
+            r.app.mark_drawn();
+        } else if let Some(a) = r.app.animated_area(r.now_ms) {
+            panel.set_clip(Some((a.x, a.y, a.w, a.h)));
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            panel.set_clip(None);
+            r.app.mark_drawn();
+            partial += 1;
+        }
+        let mut reference = Framebuffer::new(true);
+        Renderer::new().render(&r.app, &mut reference, assets(), r.now_unix, r.now_ms);
+        assert!(panel.pixels() == reference.pixels(), "step {step}: the panel differs from a full drawing");
+    }
+    assert!(partial > 300 && full >= 2 && catches > 3, "{partial} partial, {full} full, {catches} catches");
+}
+
+#[test]
+fn the_fishing_area_stays_small_and_the_game_asks_for_a_fast_redraw() {
+    let mut r = Rig::start_hatched(0);
+    assert_eq!(r.app.animation_interval_ms(), 100);
+    r.tap(action_icon(1));
+    assert_eq!(r.app.animation_interval_ms(), 33);
+    r.app.mark_drawn();
+    let (mut total, mut frames, mut drawn) = (0, 0, 0);
+    for _ in 0..300 {
+        r.run_fishing(33, false);
+        frames += 1;
+        if let Some(a) = r.app.animated_area(r.now_ms) {
+            total += a.w * a.h;
+            drawn += 1;
+        }
+        r.app.mark_drawn();
+    }
+    // on average a small part of the panel (the fish, now and then the score and the bar):
+    // that is what lets the board draw and send it thirty times a second
+    let average = total / frames;
+    assert!(drawn > 100 && average < 466 * 466 / 6, "{drawn} of {frames} frames drawn, {average} px on average");
+    r.run_fishing(20_000, false);
+    assert_eq!(r.app.animation_interval_ms(), 100, "back to the main screen");
 }
 
 #[test]
@@ -604,7 +799,7 @@ fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves
             continue;
         }
         if r.game().needs.joy < 70 {
-            r.tap(action_icon(1));
+            r.play_fish(5);
         }
         if r.game().evolution_offered() {
             r.tap(EVOLVE_BUTTON);
@@ -742,6 +937,7 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
         let ev = r.pass(if step % 7 == 0 { 600 } else { 3 });
         let _ = ev;
         r.now_ms += 250; // animations keep running between the clock ticks
+        r.app.tick(r.now_ms, &mut r.rng);
 
         let sig = r.app.visual_signature(r.now_unix);
         if last_sig != Some(sig) {
@@ -749,10 +945,12 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
             renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
             last_sig = Some(sig);
             full += 1;
+            r.app.mark_drawn();
         } else if let Some((x, y, w, h)) = r.app.animated_area(r.now_ms).map(|a| (a.x, a.y, a.w, a.h)) {
             panel.set_clip(Some((x, y, w, h)));
             renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
             panel.set_clip(None);
+            r.app.mark_drawn();
             partial += 1;
         }
         let mut reference = Framebuffer::new(true);

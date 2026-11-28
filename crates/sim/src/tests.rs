@@ -37,6 +37,29 @@ fn run_err(sim: &mut Sim, text: &str) -> script::ScriptError {
     run(sim, text, &temp_dir("err")).expect_err("the script should fail")
 }
 
+// ---- the fishing game ----
+
+#[test]
+fn the_fishing_scenario_plays_a_game_and_writes_its_pictures() {
+    let out = temp_dir("fishing");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/fishing.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 6);
+    let log = s.log.join("\n");
+    for needle in ["Sound(\"play\")", "Sound(\"sad\")", "Save"] {
+        assert!(log.contains(needle), "no {needle} in the log:\n{log}");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn press_fish_needs_a_fish_in_the_air() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2\npress play");
+    let e = run_err(&mut s, "press fish");
+    assert!(e.message.contains("no fish"), "{e}");
+}
+
 // ---- the tour ----
 
 #[test]

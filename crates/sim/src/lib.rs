@@ -74,7 +74,13 @@ impl Sim {
 
     /// Let `ms` milliseconds pass (game and animations) and bring the game up to date.
     pub fn wait_ms(&mut self, ms: u64) {
-        self.ms += ms;
+        // in pieces of at most 250 ms, so a mini game that needs steady ticks plays through the wait
+        let end = self.ms + ms;
+        while self.ms < end {
+            self.ms = (self.ms + 250).min(end);
+            let ev = self.app.tick(self.ms, &mut self.rng);
+            self.note(ev);
+        }
         let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);
         self.note(ev);
     }
@@ -106,6 +112,14 @@ impl Sim {
 
     pub fn tap(&mut self, x: u16, y: u16) {
         self.gesture(Gesture::Tap(Point { x, y }));
+    }
+
+    /// Tap the fish that is in the air now (the middle of it); false if there is none.
+    pub fn tap_fish(&mut self) -> bool {
+        let Some(f) = self.app.fishing().and_then(|f| f.fish()) else { return false };
+        let r = f.icon_rect();
+        self.tap((r.x + r.w / 2) as u16, (r.y + r.h / 2) as u16);
+        true
     }
 
     pub fn set_screen_off(&mut self, off: bool) {

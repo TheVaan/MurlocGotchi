@@ -14,6 +14,7 @@ extern crate alloc;
 pub mod app;
 pub mod assets;
 pub mod fb;
+pub mod fishing;
 pub mod i18n;
 pub mod layout;
 pub mod loading;

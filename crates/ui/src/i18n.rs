@@ -29,6 +29,8 @@ pub enum Key {
     ClockZone,
     UsbDone,
     UsbFailed,
+    /// The result of the fishing game: the number of fish caught.
+    Caught,
 }
 
 pub fn tr(lang: Language, key: Key) -> &'static str {
@@ -59,6 +61,7 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::ClockZone => if de { "Zeitzone" } else { "Time zone" },
         Key::UsbDone => if de { "Fertig!" } else { "Done!" },
         Key::UsbFailed => if de { "Fehler" } else { "Error" },
+        Key::Caught => if de { "Gefangen" } else { "Caught" },
     }
 }
 
