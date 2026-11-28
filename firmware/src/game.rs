@@ -70,6 +70,8 @@ pub struct Board<I2C> {
     pub lpwr: esp_hal::rtc_cntl::Rtc<'static>,
     /// The SD card with the asset files, if one could be opened.
     pub sd: Option<crate::sd::SdFiles>,
+    /// A card that answers but has no file system: the player is asked whether to format it.
+    pub unformatted: Option<crate::sd::UnformattedCard>,
     /// What the card start said (card type and size, or why there is none).
     pub sd_note: alloc::string::String,
     /// The receiving end of the USB line: files are copied to the card over it.
@@ -123,7 +125,7 @@ fn sound_gain(volume: u8) -> u16 {
 
 /// Send the whole picture in strips and top up the sound buffer in between: sent in one piece it
 /// takes 36 ms, and the sound ring holds only 64 ms.
-fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Result<(), &'static str> {
+pub(crate) fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Result<(), &'static str> {
     const STRIP: i32 = 118; // rows per strip, an even number (the panel wants even starts)
     let mut y = 0;
     while y < 466 {
@@ -169,10 +171,19 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
 
     let (mut store, found) = Store::open(b.flash);
     let mut renderer = Renderer::new();
-    let assets = CachedAssets::new(b.sd.take(), CACHE_BYTES);
-    let sd_note = core::mem::take(&mut b.sd_note);
     let mut touch_test = TouchTest::gestures_only();
     let mut seen_edges = b.seen_edges;
+    let mut sd_note = core::mem::take(&mut b.sd_note);
+    // A card without a file system: ask whether to format it (never without the player's yes).
+    if let Some(card) = b.unformatted.take() {
+        let volume_id = (b.boot_unix as u32) ^ (now_us() as u32);
+        let (files, note) = crate::format_card::offer(&mut b.disp, &mut b.touch, &mut touch_test, &mut seen_edges, &mut b.audio, card, volume_id);
+        b.sd = files;
+        sd_note.push_str("; ");
+        sd_note.push_str(&note);
+        let _ = b.disp.flush();
+    }
+    let assets = CachedAssets::new(b.sd.take(), CACHE_BYTES);
     let mut rng = XorShift32::new((b.boot_unix as u32) ^ (now_us() as u32));
 
     // Continue the saved game, or start a new one. The time since the save is played through with

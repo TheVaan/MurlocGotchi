@@ -12,8 +12,8 @@ use core::ops::ControlFlow;
 use embedded_hal::spi::SpiBus;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use embedded_sdmmc::{
-    sdcard::spi::AcquireOpts, Mode, RawDirectory, RawFile, RawVolume, SdCard, TimeSource, Timestamp,
-    VolumeIdx, VolumeManager,
+    sdcard::spi::AcquireOpts, Block, BlockDevice, BlockIdx, Mode, RawDirectory, RawFile, RawVolume, SdCard,
+    TimeSource, Timestamp, VolumeIdx, VolumeManager,
 };
 use esp_hal::{
     delay::Delay,
@@ -379,8 +379,18 @@ pub struct SdFiles {
     pub failures: u32,
 }
 
-/// Open the card for assets. Without a usable card (none inserted, no FAT volume) this returns
-/// `None` and the report lines say why; the game then runs with its stand-ins.
+/// What the start of the card found.
+pub enum CardStart {
+    /// A card with a FAT volume, ready for files.
+    Ready(SdFiles),
+    /// A card that answers but has no FAT volume in its first partition (new from the shop, exFAT,
+    /// wiped): the player may have it formatted.
+    Unformatted(UnformattedCard),
+    /// No card, or one that does not answer. The game runs with its stand-ins.
+    Missing,
+}
+
+/// Open the card for assets; the report lines say what was found.
 pub fn open_assets(
     spi3: SPI3<'static>,
     sck: GPIO2<'static>,
@@ -388,20 +398,90 @@ pub fn open_assets(
     miso: GPIO3<'static>,
     cs: GPIO41<'static>,
     time: Timestamp,
-) -> (Option<SdFiles>, Vec<String>) {
+) -> (CardStart, Vec<String>) {
     let mut out = Vec::new();
-    let opened = open_card(&mut out, spi3, sck, mosi, miso, cs).and_then(|card| {
-        let manager = VolumeManager::new(card, FixedTime(time));
-        let volume = manager.open_raw_volume(VolumeIdx(0)).map_err(dbg)?;
-        let root = manager.open_root_dir(volume).map_err(dbg)?;
-        Ok(SdFiles { manager, root, files_read: 0, bytes_read: 0, read_us: 0, failures: 0 })
-    });
-    match opened {
-        Ok(files) => (Some(files), out),
+    let card = match open_card(&mut out, spi3, sck, mosi, miso, cs) {
+        Ok(card) => card,
         Err(e) => {
             out.push(format!("no usable card: {e}"));
-            (None, out)
+            return (CardStart::Missing, out);
         }
+    };
+    let manager = VolumeManager::new(card, FixedTime(time));
+    match manager.open_raw_volume(VolumeIdx(0)) {
+        Ok(volume) => match manager.open_root_dir(volume) {
+            Ok(root) => (CardStart::Ready(SdFiles { manager, root, files_read: 0, bytes_read: 0, read_us: 0, failures: 0 }), out),
+            Err(e) => {
+                out.push(format!("no usable card: {}", dbg(e)));
+                (CardStart::Missing, out)
+            }
+        },
+        // the card answers but has no (readable) FAT volume: only this may be formatted
+        Err(embedded_sdmmc::Error::FormatError(why)) => {
+            out.push(format!("card has no usable file system: {why}"));
+            let (card, _) = manager.free();
+            (CardStart::Unformatted(UnformattedCard { card, time }), out)
+        }
+        Err(e) => {
+            out.push(format!("no usable card: {}", dbg(e)));
+            (CardStart::Missing, out)
+        }
+    }
+}
+
+/// Why a format did not work.
+pub enum FormatFailure {
+    /// Under 64 MB there is no FAT32.
+    TooSmall,
+    /// The card refused a write or does not tell its size.
+    Card(String),
+}
+
+/// A card that answers but has no usable file system.
+pub struct UnformattedCard {
+    card: Card,
+    time: Timestamp,
+}
+
+/// The card's sectors for the formatter.
+struct CardSectors<'a>(&'a Card);
+
+impl murlocgotchi_fatfmt::SectorWriter for CardSectors<'_> {
+    type Error = <Card as BlockDevice>::Error;
+
+    fn write(&mut self, first: u32, data: &[u8]) -> Result<(), Self::Error> {
+        let blocks: Vec<Block> = data
+            .chunks(Block::LEN)
+            .map(|c| {
+                let mut b = Block::new();
+                b.contents.copy_from_slice(c);
+                b
+            })
+            .collect();
+        BlockDevice::write(self.0, &blocks, BlockIdx(first))
+    }
+}
+
+impl UnformattedCard {
+    /// The size of the card in MB (0 if it does not say).
+    pub fn megabytes(&self) -> u32 {
+        self.card.num_bytes().map_or(0, |b| (b / 1_000_000) as u32)
+    }
+
+    /// Write an MBR and an empty FAT32 volume; `progress(done, total)` follows every write. On
+    /// success the card is open for files, empty.
+    pub fn format(self, volume_id: u32, progress: &mut dyn FnMut(u32, u32)) -> Result<SdFiles, FormatFailure> {
+        let sectors = self.card.num_bytes().map_err(|e| FormatFailure::Card(format!("size: {e:?}")))? / Block::LEN as u64;
+        let sectors = sectors.min(u64::from(u32::MAX)) as u32;
+        murlocgotchi_fatfmt::format(&mut CardSectors(&self.card), sectors, volume_id, progress).map_err(|e| match e {
+            murlocgotchi_fatfmt::Error::TooSmall | murlocgotchi_fatfmt::Error::TooBig => FormatFailure::TooSmall,
+            murlocgotchi_fatfmt::Error::Device(e) => FormatFailure::Card(format!("write: {e:?}")),
+        })?;
+        // mount what was written, the way every start does
+        let manager = VolumeManager::new(self.card, FixedTime(self.time));
+        let volume = manager.open_raw_volume(VolumeIdx(0)).map_err(|e| FormatFailure::Card(format!("mount: {e:?}")))?;
+        let root = manager.open_root_dir(volume).map_err(|e| FormatFailure::Card(format!("root: {e:?}")))?;
+        Ok(SdFiles { manager, root, files_read: 0, bytes_read: 0, read_us: 0, failures: 0 })
     }
 }
 

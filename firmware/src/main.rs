@@ -13,6 +13,7 @@ mod anim;
 mod audio;
 mod clock;
 mod display;
+mod format_card;
 mod game;
 mod sd;
 mod scene;
@@ -384,10 +385,11 @@ fn main() -> ! {
     let stamp = Timestamp::from_calendar(local.year, local.month, local.day, local.hour, local.minute, local.second)
         .unwrap_or(Timestamp::from_calendar(2026, 1, 1, 0, 0, 0).unwrap());
     let mut game_sd: Option<sd::SdFiles> = None;
+    let mut game_unformatted: Option<sd::UnformattedCard> = None;
     let (sd_lines, anim_src) = match DEMO {
         // the game reads its asset files from the card
         Demo::Game => {
-            let (files, lines) = sd::open_assets(
+            let (start, lines) = sd::open_assets(
                 peripherals.SPI3,
                 peripherals.GPIO2,
                 peripherals.GPIO1,
@@ -395,7 +397,11 @@ fn main() -> ! {
                 peripherals.GPIO41,
                 stamp,
             );
-            game_sd = files;
+            match start {
+                sd::CardStart::Ready(files) => game_sd = Some(files),
+                sd::CardStart::Unformatted(card) => game_unformatted = Some(card),
+                sd::CardStart::Missing => {}
+            }
             (lines, None)
         }
         Demo::Anim => match sd::open_anim(
@@ -586,6 +592,7 @@ fn main() -> ! {
             flash: peripherals.FLASH,
             lpwr,
             sd: game_sd,
+            unformatted: game_unformatted,
             usb: usb_transfer::UsbLink::new(peripherals.USB_DEVICE),
             sd_note: sd_lines.join("; "),
         });
