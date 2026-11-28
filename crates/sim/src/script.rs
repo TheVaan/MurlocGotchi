@@ -18,9 +18,11 @@
 //! time HH:MM                 set the clock (UTC) to the next such time
 //! screen on|off              the screen goes on or off (night sleep needs it off)
 //! first-start                the device as at its very first start (the language choice comes first)
+//! newer-save                 the device at the start with a saved game of a newer version
+//! press notice-top|notice-bottom   the two buttons of that notice and its question
 //! lang de|en
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
-//! expect scene area|clock|egg|hatch|main|feed|menu|settings|fishing
+//! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|newer-save|erase-question
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
 //! ```
@@ -95,6 +97,8 @@ fn target(name: &str) -> Option<Rect> {
         "zone-plus" => CLOCK_TZ_PLUS,
         "lang-de" => LANG_DE,
         "lang-en" => LANG_EN,
+        "notice-top" => NOTICE_TOP,
+        "notice-bottom" => NOTICE_BOTTOM,
         _ => {
             if let Some(i) = index("up", CLOCK_FIELDS) {
                 clock_up(i)
@@ -125,6 +129,8 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::Settings => "settings",
         Scene::SetClock { .. } => "clock",
         Scene::Fishing => "fishing",
+        Scene::NewerSave { confirm: false } => "newer-save",
+        Scene::NewerSave { confirm: true } => "erase-question",
     }
 }
 
@@ -214,6 +220,7 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 sim.set_unix(target);
             }
+            ["newer-save"] => sim.app = murlocgotchi_ui::App::newer_save_start(sim.app.settings),
             ["first-start"] => sim.app = murlocgotchi_ui::App::first_start(sim.app.settings),
             ["screen", state @ ("on" | "off")] => sim.set_screen_off(*state == "off"),
             ["lang", l @ ("de" | "en")] => sim.app.settings.language = if *l == "de" { Language::De } else { Language::En },

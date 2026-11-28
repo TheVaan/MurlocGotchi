@@ -111,6 +111,10 @@ pub fn row_right(r: Rect) -> Rect {
 pub const LANG_DE: Rect = Rect::new(103, 150, 260, 80);
 pub const LANG_EN: Rect = Rect::new(103, 250, 260, 80);
 
+/// The two big buttons of the "newer save" notice (and of its question), one above the other.
+pub const NOTICE_TOP: Rect = Rect::new(83, 222, 300, 70);
+pub const NOTICE_BOTTOM: Rect = Rect::new(83, 310, 300, 70);
+
 /// The clock dialog: five fields (year, month, day, hour, minute), each with an arrow above and
 /// below, a time zone line on top and the OK button.
 pub const CLOCK_FIELDS: usize = 5;
@@ -155,7 +159,7 @@ mod tests {
 
     #[test]
     fn everything_stays_inside_the_round_panel() {
-        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK, LANG_DE, LANG_EN];
+        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK, LANG_DE, LANG_EN, NOTICE_TOP, NOTICE_BOTTOM];
         for i in 0..CLOCK_FIELDS {
             rects.extend([clock_up(i), clock_value(i), clock_down(i)]);
         }

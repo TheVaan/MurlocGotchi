@@ -31,6 +31,16 @@ pub enum Key {
     UsbFailed,
     /// The result of the fishing game: the number of fish caught.
     Caught,
+    /// The notice at the start: the saved game is from a newer version (lines split by `\n`).
+    NewerTitle,
+    NewerBody,
+    NewerPlay,
+    NewerErase,
+    /// The question before the old save is erased.
+    EraseTitle,
+    EraseBody,
+    EraseYes,
+    EraseNo,
 }
 
 pub fn tr(lang: Language, key: Key) -> &'static str {
@@ -62,6 +72,14 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::UsbDone => if de { "Fertig!" } else { "Done!" },
         Key::UsbFailed => if de { "Fehler" } else { "Error" },
         Key::Caught => if de { "Gefangen" } else { "Caught" },
+        Key::NewerTitle => if de { "Neuer Spielstand" } else { "Newer save" },
+        Key::NewerBody => if de { "Auf dem Gerät liegt ein\nSpielstand einer neueren\nVersion des Spiels." } else { "The device holds a save\nfrom a newer version\nof the game." },
+        Key::NewerPlay => if de { "Ohne Speichern spielen" } else { "Play without saving" },
+        Key::NewerErase => if de { "Alten Stand löschen" } else { "Erase the old save" },
+        Key::EraseTitle => if de { "Wirklich löschen?" } else { "Really erase?" },
+        Key::EraseBody => if de { "Der alte Spielstand ist\ndann für immer weg." } else { "The old save will be\ngone for good." },
+        Key::EraseYes => if de { "Ja, löschen" } else { "Yes, erase" },
+        Key::EraseNo => if de { "Abbrechen" } else { "Cancel" },
     }
 }
 

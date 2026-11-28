@@ -38,6 +38,9 @@ pub enum Scene {
     Fishing,
     /// The clock dialog. `first` = the first start, after it the egg shows.
     SetClock { first: bool },
+    /// The saved game is from a newer version of the game: play without saving (it stays on the
+    /// device) or erase it and start anew. With `confirm` the question "really erase?" shows.
+    NewerSave { confirm: bool },
 }
 
 /// What the host should do after an input or an update.
@@ -51,6 +54,9 @@ pub enum Event {
     ClockSet(u64),
     BrightnessChanged(u8),
     VolumeChanged(u8),
+    /// The player chose to erase the saved game of a newer version: the host wipes the storage so
+    /// that the new game can be saved from now on.
+    EraseSave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +161,8 @@ pub struct App {
     fishing_settled: bool,
     /// The game earned a heart (a score of 5 or more); it shows when the murloc is back on screen.
     fishing_heart: bool,
+    /// The saved game is from a newer version: the notice comes after the language choice.
+    newer_save: bool,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -169,17 +177,26 @@ impl App {
         app
     }
 
+    /// The start with a saved game of a newer version that this firmware cannot read: the language
+    /// is asked first (its own settings cannot be read), then the notice. Nothing is saved until
+    /// the player chooses to erase it ([`Event::EraseSave`]).
+    pub fn newer_save_start(settings: Settings) -> Self {
+        let mut app = Self::first_start(settings);
+        app.newer_save = true;
+        app
+    }
+
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false }
     }
 
     /// Continue a saved game.
     pub fn with_game(game: Game, settings: Settings) -> Self {
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false }
     }
 
     pub fn scene(&self) -> Scene {
@@ -311,8 +328,37 @@ impl App {
             Scene::Settings => self.settings_screen(gesture, &mut ev),
             Scene::Fishing => self.fishing_screen(gesture, now_ms, &mut ev),
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
+            Scene::NewerSave { confirm } => self.newer_save_screen(gesture, confirm, &mut ev),
         }
         ev
+    }
+
+    /// The notice about a saved game of a newer version. First screen: the top button plays on
+    /// without saving (the old save stays on the device), the bottom one asks whether to erase it.
+    /// The question has the erasing button on top and "cancel" at the bottom, so a second tap in
+    /// the same place cannot erase by mistake.
+    fn newer_save_screen(&mut self, g: Gesture, confirm: bool, ev: &mut Vec<Event>) {
+        let Gesture::Tap(p) = g else { return };
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        let top = NOTICE_TOP.inflate(4).contains(x, y);
+        let bottom = NOTICE_BOTTOM.inflate(4).contains(x, y);
+        if !top && !bottom {
+            return;
+        }
+        ev.push(Event::Sound("menu"));
+        match (confirm, top) {
+            (false, true) => {
+                self.newer_save = false;
+                self.scene = Scene::AreaSelect { choice: 0 };
+            }
+            (false, false) => self.scene = Scene::NewerSave { confirm: true },
+            (true, true) => {
+                self.newer_save = false;
+                self.scene = Scene::AreaSelect { choice: 0 };
+                ev.push(Event::EraseSave);
+            }
+            (true, false) => self.scene = Scene::NewerSave { confirm: false },
+        }
     }
 
     fn language_select(&mut self, g: Gesture, ev: &mut Vec<Event>) {
@@ -326,7 +372,7 @@ impl App {
             return;
         };
         self.settings.language = language;
-        self.scene = Scene::AreaSelect { choice: 0 };
+        self.scene = if self.newer_save { Scene::NewerSave { confirm: false } } else { Scene::AreaSelect { choice: 0 } };
         ev.push(Event::Sound("menu"));
     }
 
@@ -707,6 +753,10 @@ impl App {
             Scene::SetClock { first } => {
                 mix(8);
                 mix(u64::from(first));
+            }
+            Scene::NewerSave { confirm } => {
+                mix(30);
+                mix(u64::from(confirm));
             }
         }
         let s = &self.settings;

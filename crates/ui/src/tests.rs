@@ -1107,3 +1107,96 @@ fn the_animated_area_covers_every_pixel_the_creature_and_its_effects_can_touch()
         }
     }
 }
+
+
+// ---- the saved game of a newer version ----
+
+/// An app at the start with a save of a newer version, the language chosen.
+fn newer_save_rig(language_button: Rect) -> Rig {
+    let mut r = Rig::new();
+    r.app = App::newer_save_start(Settings::default());
+    assert_eq!(r.app.scene(), Scene::LanguageSelect, "the language is asked first");
+    r.tap(language_button);
+    r
+}
+
+#[test]
+fn a_save_of_a_newer_version_shows_a_notice_after_the_language_choice() {
+    let r = newer_save_rig(LANG_EN);
+    assert_eq!(r.app.language(), Language::En);
+    assert_eq!(r.app.scene(), Scene::NewerSave { confirm: false });
+    assert!(r.app.game.is_none());
+    // a normal first start goes to the area choice as before
+    let mut r = Rig::new();
+    r.app = App::first_start(Settings::default());
+    r.tap(LANG_DE);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+}
+
+#[test]
+fn playing_without_saving_starts_a_new_game_and_does_not_erase_anything() {
+    let mut r = newer_save_rig(LANG_DE);
+    let ev = r.tap(NOTICE_TOP);
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+    // the game goes on as a new one
+    r.tap(AREA_OK);
+    assert!(r.app.game.is_some());
+}
+
+#[test]
+fn erasing_asks_first_and_cancelling_leaves_everything_as_it_was() {
+    let mut r = newer_save_rig(LANG_DE);
+    let ev = r.tap(NOTICE_BOTTOM);
+    assert_eq!(r.app.scene(), Scene::NewerSave { confirm: true });
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+    // the question has "cancel" where the erase button was
+    let ev = r.tap(NOTICE_BOTTOM);
+    assert_eq!(r.app.scene(), Scene::NewerSave { confirm: false });
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+    // a tap beside the buttons and a swipe change nothing, on either screen
+    for confirm in [false, true] {
+        let mut ev = r.tap(Rect::new(20, 230, 20, 20));
+        ev.extend(r.gesture(Gesture::SwipeLeft));
+        ev.extend(r.gesture(Gesture::SwipeUp));
+        assert!(ev.is_empty(), "{ev:?}");
+        assert_eq!(r.app.scene(), Scene::NewerSave { confirm });
+        r.tap(NOTICE_BOTTOM);
+    }
+}
+
+#[test]
+fn the_yes_of_the_question_erases_once_and_starts_a_new_game() {
+    let mut r = newer_save_rig(LANG_EN);
+    r.tap(NOTICE_BOTTOM);
+    let ev = r.tap(NOTICE_TOP);
+    assert_eq!(ev.iter().filter(|e| **e == Event::EraseSave).count(), 1, "{ev:?}");
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+    // from here on it is a normal new game that saves
+    let ev = r.tap(AREA_OK);
+    assert!(ev.contains(&Event::Save), "{ev:?}");
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+}
+
+#[test]
+fn the_notice_and_the_question_draw_in_both_languages_with_a_red_erase_button() {
+    for button in [LANG_DE, LANG_EN] {
+        let mut r = newer_save_rig(button);
+        let edge = |fb: &Framebuffer, b: Rect| fb.get(b.x + b.w / 2, b.y);
+        let fb = r.render(true);
+        assert_eq!(edge(&fb, NOTICE_TOP), rgb565(120, 140, 205), "the play button is a normal one");
+        assert_eq!(edge(&fb, NOTICE_BOTTOM), rgb565(220, 110, 110), "the erase button is red");
+        r.tap(NOTICE_BOTTOM);
+        let fb = r.render(true);
+        assert_eq!(edge(&fb, NOTICE_TOP), rgb565(220, 110, 110), "the yes of the question is red");
+        assert_eq!(edge(&fb, NOTICE_BOTTOM), rgb565(120, 140, 205), "cancel is a normal button");
+    }
+}
+
+#[test]
+fn the_two_screens_of_the_notice_look_different_to_the_host() {
+    let mut r = newer_save_rig(LANG_DE);
+    let first = r.app.visual_signature(T0);
+    r.tap(NOTICE_BOTTOM);
+    assert_ne!(r.app.visual_signature(T0), first, "the host must redraw for the question");
+}
