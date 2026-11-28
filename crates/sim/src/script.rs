@@ -10,6 +10,7 @@
 //!                            lang-de lang-en (the language choice at the first start)
 //!                            clock-ok zone-minus zone-plus up0..up4 down0..down4 (clock dialog)
 //! tap X Y                    tap a pixel
+//! press fish                tap the middle of the fish that is in the air (an error if there is none)
 //! swipe left|right|up|down
 //! wait SECONDS               let time pass (fractions allowed), animations move on
 //! advance DURATION           let time pass while the device runs: 90s 30m 24h 2d
@@ -19,7 +20,7 @@
 //! first-start                the device as at its very first start (the language choice comes first)
 //! lang de|en
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
-//! expect scene area|clock|egg|hatch|main|feed|menu|settings
+//! expect scene area|clock|egg|hatch|main|feed|menu|settings|fishing
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
 //! ```
@@ -123,6 +124,7 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::Menu => "menu",
         Scene::Settings => "settings",
         Scene::SetClock { .. } => "clock",
+        Scene::Fishing => "fishing",
     }
 }
 
@@ -169,6 +171,11 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                     return err(line, format!("cannot write {}: {e}", path.display()));
                 }
                 report.screenshots.push(path);
+            }
+            ["press", "fish"] => {
+                if !sim.tap_fish() {
+                    return err(line, "there is no fish in the air");
+                }
             }
             ["press", name] => match target(name) {
                 Some(r) => sim.tap((r.x + r.w / 2) as u16, (r.y + r.h / 2) as u16),

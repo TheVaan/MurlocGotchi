@@ -1,5 +1,6 @@
 //! The state of the screens and what a touch does. No pixels in here (see `render`), and no game
 //! rules (see `murlocgotchi_core`): this connects the two.
+use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
 use alloc::vec::Vec;
 use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings};
@@ -12,6 +13,9 @@ const EAT_MS: u64 = 1500;
 const PLAY_MS: u64 = 1200;
 const HEART_MS: u64 = 1500;
 const BUBBLES_MS: u64 = 900;
+/// How often the animated area is redrawn, usually and while the fishing game runs.
+const ANIM_MS: u64 = 100;
+const FISHING_ANIM_MS: u64 = 33;
 
 /// A need below this makes the creature sad.
 pub const SAD_BELOW: u8 = 30;
@@ -30,6 +34,8 @@ pub enum Scene {
     Feed,
     Menu,
     Settings,
+    /// The mini game "catch fish" (its state is in [`App::fishing`]).
+    Fishing,
     /// The clock dialog. `first` = the first start, after it the egg shows.
     SetClock { first: bool },
 }
@@ -143,6 +149,12 @@ pub struct App {
     transient: Option<(Transient, u64)>,
     heart_until: u64,
     bubbles_until: u64,
+    /// The fishing game that runs (or shows its results) while the scene is `Fishing`.
+    fishing: Option<FishGame>,
+    /// The result of the fishing game has been given to the game (needs, bond) already.
+    fishing_settled: bool,
+    /// The game earned a heart (a score of 5 or more); it shows when the murloc is back on screen.
+    fishing_heart: bool,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -160,14 +172,14 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0 }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false }
     }
 
     /// Continue a saved game.
     pub fn with_game(game: Game, settings: Settings) -> Self {
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0 }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false }
     }
 
     pub fn scene(&self) -> Scene {
@@ -176,6 +188,28 @@ impl App {
 
     pub fn language(&self) -> Language {
         self.settings.language
+    }
+
+    /// The fishing game, while there is one.
+    pub fn fishing(&self) -> Option<&FishGame> {
+        self.fishing.as_ref()
+    }
+
+    /// How often the host should redraw the animated area now.
+    pub fn animation_interval_ms(&self) -> u64 {
+        if self.scene == Scene::Fishing {
+            FISHING_ANIM_MS
+        } else {
+            ANIM_MS
+        }
+    }
+
+    /// The host has drawn the screen (all of it or the animated area): from here on only what has
+    /// moved since needs to be drawn again.
+    pub fn mark_drawn(&mut self) {
+        if let Some(f) = self.fishing.as_mut() {
+            f.mark_drawn();
+        }
     }
 
     /// The animation to show for the creature now.
@@ -246,6 +280,11 @@ impl App {
                 ev.push(Event::Sound("hungry"));
             }
         }
+        // the night rule put the murloc to bed in the middle of the game: it is over, nothing to give
+        if self.scene == Scene::Fishing && self.game.as_ref().is_some_and(|g| g.sleeping) {
+            self.fishing = None;
+            self.scene = Scene::Main;
+        }
         if let Scene::Hatch { start_ms } = self.scene {
             if now_ms.saturating_sub(start_ms) >= HATCH_MS {
                 self.scene = Scene::Main;
@@ -270,6 +309,7 @@ impl App {
             Scene::Feed => self.feed_picker(gesture, now_ms, &mut ev),
             Scene::Menu => self.menu(gesture, now_unix, &mut ev),
             Scene::Settings => self.settings_screen(gesture, &mut ev),
+            Scene::Fishing => self.fishing_screen(gesture, now_ms, &mut ev),
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
         }
         ev
@@ -338,7 +378,7 @@ impl App {
             _ => return,
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
-        let App { game, scene, transient, heart_until, bubbles_until, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, fishing, fishing_settled, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
         if game.evolution_offered() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
@@ -359,12 +399,15 @@ impl App {
             }
             match i {
                 0 => *scene = Scene::Feed,
-                1 => {
-                    let r = game.play();
-                    if finish(heart_until, r, "play", now_ms, ev).is_some() {
-                        *transient = Some((Transient::Play, now_ms));
+                1 => match game.can_play() {
+                    Ok(()) => {
+                        *fishing = Some(FishGame::new(now_ms));
+                        *fishing_settled = false;
+                        *scene = Scene::Fishing;
+                        ev.push(Event::Sound("menu"));
                     }
-                }
+                    Err(_) => ev.push(Event::Sound("error")),
+                },
                 2 => {
                     let r = game.clean();
                     if finish(heart_until, r, "clean", now_ms, ev).is_some() {
@@ -383,6 +426,82 @@ impl App {
             let r = game.caress();
             finish(heart_until, r, "caress", now_ms, ev);
         }
+    }
+
+    /// What a touch does in the fishing game: a tap tries to catch the fish, a swipe down leaves
+    /// (what is caught so far counts), and on the results a tap goes back to the murloc.
+    fn fishing_screen(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+        let Some(f) = self.fishing.as_mut() else {
+            self.scene = Scene::Main;
+            return;
+        };
+        match (f.phase(), g) {
+            (Phase::Playing, Gesture::Tap(p)) => {
+                if f.tap(i32::from(p.x), i32::from(p.y)) {
+                    ev.push(Event::Sound("play"));
+                }
+            }
+            (Phase::Playing, Gesture::SwipeDown) => {
+                f.finish(now_ms);
+                self.settle_fishing(ev);
+                self.leave_fishing(now_ms);
+            }
+            (Phase::Over { since_ms }, Gesture::Tap(_) | Gesture::SwipeDown) if now_ms.saturating_sub(since_ms) >= RESULT_GUARD_MS => {
+                self.leave_fishing(now_ms);
+            }
+            _ => {}
+        }
+    }
+
+    /// Give the result of the fishing game to the game, once: needs, weight, bond.
+    fn settle_fishing(&mut self, ev: &mut Vec<Event>) {
+        if self.fishing_settled {
+            return;
+        }
+        let (Some(f), Some(game)) = (self.fishing.as_ref(), self.game.as_mut()) else { return };
+        self.fishing_settled = true;
+        if let Ok(out) = game.play_result(f.score()) {
+            self.fishing_heart = out.heart;
+            ev.push(Event::Sound(if out.heart { "favorite" } else { "menu" }));
+            ev.push(Event::Save);
+        }
+    }
+
+    /// Back to the murloc: it shows the play animation, and a heart for a good score.
+    fn leave_fishing(&mut self, now_ms: u64) {
+        self.fishing = None;
+        self.scene = Scene::Main;
+        self.transient = Some((Transient::Play, now_ms));
+        if core::mem::take(&mut self.fishing_heart) {
+            self.heart_until = now_ms + HEART_MS;
+        }
+    }
+
+    /// Move the fishing game on to `now_ms` (the host calls this every pass of its loop; it does
+    /// nothing in any other scene).
+    pub fn tick<R: Rng + ?Sized>(&mut self, now_ms: u64, rng: &mut R) -> Vec<Event> {
+        let mut ev = Vec::new();
+        if self.scene != Scene::Fishing {
+            return ev;
+        }
+        let Some(f) = self.fishing.as_mut() else { return ev };
+        match f.phase() {
+            Phase::Playing => {
+                let steps = f.step(now_ms, rng);
+                if steps.missed {
+                    ev.push(Event::Sound("sad"));
+                }
+                if steps.finished {
+                    self.settle_fishing(&mut ev);
+                }
+            }
+            Phase::Over { since_ms } => {
+                if now_ms.saturating_sub(since_ms) >= RESULT_MS {
+                    self.leave_fishing(now_ms);
+                }
+            }
+        }
+        ev
     }
 
     fn feed_picker(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
@@ -555,6 +674,7 @@ impl App {
                 }
                 Some(r)
             }
+            Scene::Fishing => self.fishing.as_ref().filter(|f| !f.is_over()).and_then(FishGame::dirty_area),
             _ => None,
         }
     }
@@ -580,6 +700,10 @@ impl App {
             Scene::Feed => mix(5),
             Scene::Menu => mix(6),
             Scene::Settings => mix(7),
+            Scene::Fishing => {
+                mix(20);
+                mix(u64::from(self.fishing.as_ref().is_some_and(FishGame::is_over)));
+            }
             Scene::SetClock { first } => {
                 mix(8);
                 mix(u64::from(first));

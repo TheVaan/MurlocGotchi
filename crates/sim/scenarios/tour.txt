@@ -49,6 +49,9 @@ press bath
 wait 0.3
 shot 13_bath
 press play
+expect scene fishing
+swipe down
+expect scene main
 wait 0.4
 shot 14_play
 press creature
