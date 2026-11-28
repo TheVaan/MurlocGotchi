@@ -4,7 +4,8 @@
 //!
 //! Drawing: the UI draws straight into the display's frame buffer. When anything but the
 //! animation changes (`visual_signature`), the whole screen is drawn and sent; otherwise only the
-//! animated area is drawn (with a clip rectangle) and sent, about ten times a second.
+//! animated area is drawn (with a clip rectangle) and sent, about ten times a second (thirty times
+//! while the fishing game runs, which asks for a small area around the fish).
 //!
 //! Saving: the game and the settings are written to a ring of flash sectors (`store.rs`) a few
 //! seconds after something changed, every five minutes, before the screen goes off and before the
@@ -77,8 +78,6 @@ pub struct Board<I2C> {
 
 /// One pass of the main loop: 30 per second.
 const FRAME_US: u64 = 33_333;
-/// The animated area is redrawn this often.
-const ANIM_MS: u64 = 100;
 /// The game catches up with the clock this often.
 const CLOCK_TICK_MS: u64 = 1000;
 /// The RTC chip is read again this often (the clock in between runs on the CPU timer).
@@ -477,6 +476,10 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let _ = b.disp.set_brightness(co5300::dimmed_level(app.settings.brightness, DIM_PERCENT));
         }
 
+        // --- the mini game moves on (does nothing in any other scene) ---
+        let events = app.tick(ms, &mut rng);
+        apply!(events);
+
         // --- the game catches up with the clock ---
         if ms.saturating_sub(last_clock_ms) >= CLOCK_TICK_MS {
             last_clock_ms = ms;
@@ -539,7 +542,8 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             }
             last_sig = Some(sig);
             last_anim_ms = ms;
-        } else if ms.saturating_sub(last_anim_ms) >= ANIM_MS {
+            app.mark_drawn();
+        } else if ms.saturating_sub(last_anim_ms) >= app.animation_interval_ms() {
             if let Some(area) = app.animated_area(ms) {
                 let t0 = Instant::now();
                 {
@@ -558,6 +562,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                     part_frames += 1;
                 }
                 last_anim_ms = ms;
+                app.mark_drawn();
             }
         }
 
