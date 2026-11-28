@@ -180,10 +180,13 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let load_note = match &found {
         Ok(l) => alloc::format!("loaded seq {} from slot {}", l.seq, l.slot),
         Err(LoadError::Empty) => alloc::string::String::from("nothing saved: new game"),
+        Err(LoadError::NewerVersion(v)) => alloc::format!("save of a newer version ({v}): notice, nothing is written unless the player erases it"),
         Err(e) => alloc::format!("save not usable ({e:?}): new game"),
     };
     let mut app = match found {
         Ok(l) => App::with_game(l.data.game, l.data.settings),
+        // a save of a newer version: language, then the choice to play without saving or erase it
+        Err(LoadError::NewerVersion(_)) => App::newer_save_start(Settings::default()),
         // nothing saved: the very first start, the language is asked first
         Err(_) => App::first_start(Settings::default()),
     };
@@ -276,6 +279,18 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         }
                     }
                     Event::Save => save_pending = true,
+                    Event::EraseSave => {
+                        // the player chose it: the sectors are erased (about a second), then the
+                        // new game saves like any other
+                        let note = match store.erase_all() {
+                            Ok(()) => "-",
+                            Err(e) => e,
+                        };
+                        if note != "-" {
+                            store.errors += 1;
+                        }
+                        last_save_err = note;
+                    }
                     Event::BrightnessChanged(v) => {
                         let _ = b.disp.set_brightness(v);
                     }
@@ -312,7 +327,11 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     // Write the game to flash now (not while a sound plays: the write blocks for a moment).
     macro_rules! save_now {
         () => {{
-            if let Some(game) = app.game.as_ref() {
+            if !store.writable() {
+                // a save of a newer version stays untouched: playing without saving
+                save_pending = false;
+                last_save_ms = now_ms();
+            } else if let Some(game) = app.game.as_ref() {
                 let data = SaveData { game: game.clone(), settings: app.settings };
                 let t = Instant::now();
                 match store.save(&data) {
