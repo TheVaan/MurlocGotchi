@@ -225,3 +225,21 @@ fn playing_without_saving_never_asks_the_host_to_erase() {
     run_ok(&mut s, "newer-save\npress lang-en\npress notice-top\nexpect scene area");
     assert!(!s.log.join("\n").contains("EraseSave"));
 }
+
+// ---- formatting the SD card ----
+
+#[test]
+fn the_format_scenario_writes_six_pictures() {
+    let out = temp_dir("format");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/format.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 6);
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn an_unknown_format_state_is_an_error() {
+    let mut s = sim();
+    let e = run_err(&mut s, "format x sideways");
+    assert!(e.message.contains("unknown format state"), "{e}");
+}

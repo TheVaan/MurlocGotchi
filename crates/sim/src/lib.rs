@@ -158,6 +158,16 @@ impl Sim {
         std::fs::write(path, png::encode_rgb(W, H, &fb.to_rgb()))
     }
 
+    /// Write the question about formatting the SD card (or its progress) as a PNG file.
+    pub fn screenshot_format(&mut self, path: &Path, state: murlocgotchi_ui::FormatState, card_mb: u32) -> std::io::Result<()> {
+        let mut fb = Framebuffer::new(false);
+        murlocgotchi_ui::format::draw(&mut fb, state, card_mb);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, png::encode_rgb(W, H, &fb.to_rgb()))
+    }
+
     /// Write the loading screen as it looks `at_ms` milliseconds into its pulse as a PNG file.
     pub fn screenshot_loading(&mut self, path: &Path, at_ms: u64) -> std::io::Result<()> {
         let mut fb = Framebuffer::new(false);
