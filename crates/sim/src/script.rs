@@ -9,6 +9,7 @@
 //!                            row0..row3 rowleft0..rowleft3 rowright0..rowright3 (settings)
 //!                            lang-de lang-en (the language choice at the first start)
 //!                            clock-ok zone-minus zone-plus up0..up4 down0..down4 (clock dialog)
+//! format NAME ask|working|done|failed|toosmall [PERCENT]   write NAME.png: the SD card format question or its progress
 //! tap X Y                    tap a pixel
 //! press fish                tap the middle of the fish that is in the air (an error if there is none)
 //! swipe left|right|up|down
@@ -174,6 +175,23 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 let view = murlocgotchi_ui::TransferView { status, files_done: fd, files_total: ft, bytes_done: bd, bytes_total: bt, text: &text };
                 let path = out_dir.join(format!("{name}.png"));
                 if let Err(e) = sim.screenshot_transfer(&path, &view, ms) {
+                    return err(line, format!("cannot write {}: {e}", path.display()));
+                }
+                report.screenshots.push(path);
+            }
+            ["format", name, state, rest @ ..] => {
+                use murlocgotchi_ui::FormatState;
+                let percent = rest.first().and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
+                let state = match *state {
+                    "ask" => FormatState::Ask,
+                    "working" => FormatState::Working { permille: percent.min(100) * 10 },
+                    "done" => FormatState::Done,
+                    "failed" => FormatState::Failed,
+                    "toosmall" => FormatState::TooSmall,
+                    other => return err(line, format!("unknown format state {other}")),
+                };
+                let path = out_dir.join(format!("{name}.png"));
+                if let Err(e) = sim.screenshot_format(&path, state, 7580) {
                     return err(line, format!("cannot write {}: {e}", path.display()));
                 }
                 report.screenshots.push(path);

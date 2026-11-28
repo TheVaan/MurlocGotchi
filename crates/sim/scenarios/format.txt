@@ -1,0 +1,9 @@
+# The question when the SD card has no usable file system, and the format's progress.
+# Run: sim --script crates/sim/scenarios/format.txt --out assets/shots
+
+format format_01_ask ask
+format format_02_working working 0
+format format_03_working working 64
+format format_04_done done
+format format_05_failed failed
+format format_06_toosmall toosmall

@@ -408,12 +408,12 @@ pub fn format_offset(minutes: i16) -> String {
     format!("{sign}{}:{:02}", m / 60, m % 60)
 }
 
-fn button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
+pub(crate) fn button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
     button_colored(fb, r, text, scale, BUTTON, BUTTON_EDGE);
 }
 
 /// A button for something that cannot be undone: reddish.
-fn danger_button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
+pub(crate) fn danger_button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
     button_colored(fb, r, text, scale, rgb565(104, 34, 38), rgb565(220, 110, 110));
 }
 
