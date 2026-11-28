@@ -109,6 +109,7 @@ impl Renderer {
                     self.fishing(f, g, fb, assets, lang, now_unix);
                 }
             }
+            Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm),
             Scene::SetClock { .. } => {
                 if let Some(g) = &app.game {
                     self.background(fb, assets, g, now_unix);
@@ -158,6 +159,24 @@ impl Renderer {
         draw_label(fb, CENTER_X, 92, "Sprache / Language", 3, WHITE);
         button(fb, LANG_DE, tr(Language::De, Key::LanguageName), 4);
         button(fb, LANG_EN, tr(Language::En, Key::LanguageName), 4);
+    }
+
+    /// The notice about a saved game of a newer version, and the question before it is erased.
+    fn newer_save(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, confirm: bool) {
+        self.background_for(fb, assets, 0, false);
+        fb.dim(1, 3);
+        let (title, body) = if confirm { (Key::EraseTitle, Key::EraseBody) } else { (Key::NewerTitle, Key::NewerBody) };
+        draw_label(fb, CENTER_X, 86, tr(lang, title), 3, WHITE);
+        for (i, line) in tr(lang, body).lines().enumerate() {
+            draw_label(fb, CENTER_X, 132 + i as i32 * 26, line, 2, WHITE);
+        }
+        if confirm {
+            danger_button(fb, NOTICE_TOP, tr(lang, Key::EraseYes), 2);
+            button(fb, NOTICE_BOTTOM, tr(lang, Key::EraseNo), 2);
+        } else {
+            button(fb, NOTICE_TOP, tr(lang, Key::NewerPlay), 2);
+            danger_button(fb, NOTICE_BOTTOM, tr(lang, Key::NewerErase), 2);
+        }
     }
 
     fn area_select(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, choice: u8) {
@@ -390,8 +409,17 @@ pub fn format_offset(minutes: i16) -> String {
 }
 
 fn button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
-    fb.fill_rect(r.x, r.y, r.w, r.h, BUTTON);
-    fb.rect_outline(r.x, r.y, r.w, r.h, 2, BUTTON_EDGE);
+    button_colored(fb, r, text, scale, BUTTON, BUTTON_EDGE);
+}
+
+/// A button for something that cannot be undone: reddish.
+fn danger_button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
+    button_colored(fb, r, text, scale, rgb565(104, 34, 38), rgb565(220, 110, 110));
+}
+
+fn button_colored(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32, fill: u16, edge: u16) {
+    fb.fill_rect(r.x, r.y, r.w, r.h, fill);
+    fb.rect_outline(r.x, r.y, r.w, r.h, 2, edge);
     draw_text_centered(fb, r.x + r.w / 2, r.y + (r.h - 9 * scale) / 2, text, scale, WHITE);
 }
 

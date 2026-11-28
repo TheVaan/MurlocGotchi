@@ -1,0 +1,26 @@
+# The start with a saved game of a newer version: the language, the notice and the question
+# before it is erased. Run: sim --script crates/sim/scenarios/newer_save.txt --out assets/shots
+
+newer-save
+expect scene language
+press lang-de
+expect scene newer-save
+shot newer_01_notice
+
+# the question; "cancel" is at the bottom, where the erase button was
+press notice-bottom
+expect scene erase-question
+shot newer_02_question
+press notice-bottom
+expect scene newer-save
+
+# the same in English
+lang en
+shot newer_03_notice_english
+press notice-bottom
+shot newer_04_question_english
+
+# yes: the old save is erased and a new game starts with the area choice
+press notice-top
+expect scene area
+shot newer_05_area

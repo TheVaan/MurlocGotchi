@@ -204,3 +204,24 @@ fn the_clock_dialog_sets_the_clock_of_the_simulated_device() {
     // the game was not aged by the jump of two hours
     assert_eq!(s.app.game.as_ref().unwrap().age_min, 0);
 }
+
+
+// ---- the saved game of a newer version ----
+
+#[test]
+fn the_newer_save_scenario_ends_with_one_erase_request_and_five_pictures() {
+    let out = temp_dir("newer-save");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/newer_save.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 5);
+    let log = s.log.join("\n");
+    assert_eq!(log.matches("EraseSave").count(), 1, "{log}");
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn playing_without_saving_never_asks_the_host_to_erase() {
+    let mut s = sim();
+    run_ok(&mut s, "newer-save\npress lang-en\npress notice-top\nexpect scene area");
+    assert!(!s.log.join("\n").contains("EraseSave"));
+}
