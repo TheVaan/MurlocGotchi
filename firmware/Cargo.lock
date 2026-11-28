@@ -989,6 +989,10 @@ name = "murlocgotchi-core"
 version = "0.1.0"
 
 [[package]]
+name = "murlocgotchi-fatfmt"
+version = "0.1.0"
+
+[[package]]
 name = "murlocgotchi-firmware"
 version = "0.1.0"
 dependencies = [
@@ -1006,6 +1010,7 @@ dependencies = [
  "log",
  "murlocgotchi-assets-format",
  "murlocgotchi-core",
+ "murlocgotchi-fatfmt",
  "murlocgotchi-hw-drivers",
  "murlocgotchi-transfer",
  "murlocgotchi-ui",
