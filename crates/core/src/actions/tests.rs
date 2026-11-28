@@ -185,6 +185,7 @@ fn an_egg_refuses_every_care_action_and_changes_nothing() {
     assert_eq!(g.feed_candy(), Err(ActionError::IsEgg));
     assert_eq!(g.play(), Err(ActionError::IsEgg));
     assert_eq!(g.play_result(10), Err(ActionError::IsEgg));
+    assert_eq!(g.can_play(), Err(ActionError::IsEgg));
     assert_eq!(g.caress(), Err(ActionError::IsEgg));
     assert_eq!(g.clean(), Err(ActionError::IsEgg));
     assert_eq!(g.toggle_light(), Err(ActionError::IsEgg));
@@ -200,6 +201,7 @@ fn a_sleeping_murloc_refuses_feeding_playing_and_stroking() {
     assert_eq!(g.feed_candy(), Err(ActionError::Asleep));
     assert_eq!(g.play(), Err(ActionError::Asleep));
     assert_eq!(g.play_result(10), Err(ActionError::Asleep));
+    assert_eq!(g.can_play(), Err(ActionError::Asleep));
     assert_eq!(g.caress(), Err(ActionError::Asleep));
     assert_eq!(g, before);
 }

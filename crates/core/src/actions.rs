@@ -114,7 +114,13 @@ impl Game {
         Ok(Outcome::default())
     }
 
-    /// Play without the mini game (a fixed gain), used until the mini game exists.
+    /// Whether the mini game may be started now (not in the egg, not asleep): the same check
+    /// [`play_result`](Self::play_result) makes, so the game is not entered only to be refused at the end.
+    pub fn can_play(&self) -> Result<(), ActionError> {
+        self.require_awake_baby()
+    }
+
+    /// Play without the mini game (a fixed gain); the screens use the mini game instead.
     pub fn play(&mut self) -> Result<Outcome, ActionError> {
         self.require_awake_baby()?;
         self.needs.joy = gain(self.needs.joy, PLAY_JOY_GAIN);
