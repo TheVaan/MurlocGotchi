@@ -110,6 +110,16 @@ impl Store {
         (ok, bad)
     }
 
+    /// Erase every sector of the ring (the saved game of a newer version is gone for good) and
+    /// make the store writable again. Blocks for the time of the erase (about a second).
+    pub fn erase_all(&mut self) -> Result<(), &'static str> {
+        let end = self.base + self.slots as u32 * SECTOR;
+        self.flash.erase(self.base, end).map_err(|_| "erase failed")?;
+        self.latest = None;
+        self.writable = true;
+        Ok(())
+    }
+
     pub fn slots(&self) -> usize {
         self.slots
     }
