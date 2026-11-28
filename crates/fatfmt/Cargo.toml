@@ -1,0 +1,12 @@
+[package]
+name = "murlocgotchi-fatfmt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Formats an SD card as FAT32 (one MBR partition), for a card that has no usable file system. No hardware in here: the sectors go out through a trait."
+
+[dependencies]
+
+[dev-dependencies]
+# mounts what the formatter wrote, the way the firmware does
+embedded-sdmmc = { version = "0.10", default-features = false }
