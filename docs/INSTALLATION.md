@@ -11,6 +11,7 @@ Die Installer-Seite (`installer/index.html`, Deutsch und Englisch mit Umschalter
    - **Per USB-Kabel, ohne die Karte herauszunehmen** (Knopf „Dateien per USB kopieren“): Die Karte steckt im Board und ist mit **FAT32** formatiert (Karten bis 32 GB, „SDHC“; größere sind meist exFAT und gehen nicht), das Spiel läuft auf dem Board. Knopf klicken, Board wählen: Das Board zeigt den Ladebildschirm mit einem Fortschrittsbalken, schreibt jede Datei auf die Karte, liest sie zurück und prüft sie, und startet am Ende neu. Alte Dateien gleichen Namens werden ersetzt.
    - **Mit einem Kartenleser:** das ZIP von der Seite laden und so entpacken, dass die Ordner `bg`, `spr`, `icons`, `snd` und `font` **direkt im Hauptverzeichnis der Karte** liegen. Karte ins Board stecken und RESET drücken (die Karte wird nur beim Start gelesen).
    Ohne Karte läuft das Spiel mit einfachen Formen.
+   **Neue Karte, kein Kartenleser nötig:** Hat die Karte kein lesbares Dateisystem (neu aus dem Laden, exFAT, gelöscht), fragt das Board beim Start auf dem Display „SD-Karte: Kein lesbares Dateisystem. Formatieren löscht alles.“ mit den Knöpfen **Überspringen** und **Formatieren** (zweisprachig, weil noch keine Sprache gewählt ist). Erst ein Tipp auf „Formatieren“ schreibt etwas; „Überspringen“ lässt die Karte, wie sie ist. Nach dem Formatieren (je nach Größe einige Sekunden bis eine halbe Minute, mit Fortschrittsbalken) ist die Karte leer: danach Schritt 2 mit dem Knopf „Dateien per USB kopieren“. Eine Karte mit lesbarem Dateisystem wird **nie** gefragt oder formatiert, auch bei einem Update der Firmware nicht.
 
 **Der Spielstand bleibt bei einem Update erhalten.** Das Abbild enthält Bootloader, Partitionstabelle und Programm und endet weit vor der Partition `mgsave` (ab 0x400000), in der das Spiel liegt. Nur das Kästchen „Erase device“ im Dialog löscht alles, auch den Spielstand; es ist standardmäßig aus.
 
@@ -53,5 +54,4 @@ Das Protokoll steht in `crates/transfer` (Parser, am PC getestet) und im Kopf vo
 
 ## Noch nicht gebaut
 
-- Die Karte **nur bei einer Erstinstallation** formatieren (auf Wunsch, nie bei einem Update; braucht einen FAT-Formatierer in der Firmware und eine Bestätigung am Display, der Browser kann nicht formatieren)
 - Der Import eigener Kreaturen aus den WoW-Dateien (Phase 1b)
