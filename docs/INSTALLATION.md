@@ -26,7 +26,7 @@ tools/installer/build.sh      # baut nach installer/dist/ (steht in .gitignore)
 tools/installer/serve.sh      # http://localhost:8080
 ```
 
-**Achtung, `installer/dist/` veraltet:** Der Ordner liegt nicht in Git und wird nur von Hand gebaut. Wer nach neuen Commits `serve.sh` startet, ohne vorher `build.sh` zu laufen, flasht den alten Stand (so geschehen am 2026-11-29: ein Build vom 27.11. ohne Angelspiel und mit der alten Sprachwahl in den Einstellungen). Die Seite zeigt unter dem Titel die Version `0.1.0+<Commit>` (mit `-dirty`, wenn es uncommittete Änderungen gab); `serve.sh` warnt beim Start, wenn dieser Commit nicht der ausgecheckte ist.
+**Achtung, `installer/dist/` veraltet:** Der Ordner liegt nicht in Git und wird nur von Hand gebaut. Wer nach neuen Commits `serve.sh` startet, ohne vorher `build.sh` zu laufen, flasht den alten Stand (so geschehen am 2026-11-29: ein Build vom 27.11. ohne Angelspiel und mit der alten Sprachwahl in den Einstellungen). Die Seite zeigt unter dem Titel die Version aus `Cargo.toml` (`0.1.0-alpha.N`, die Nummer wird von Hand hochgezählt). Den Commit des Builds (mit `-dirty` bei uncommitteten Änderungen) legt `build.sh` in `installer/dist/build-commit.txt`; `serve.sh` warnt beim Start, wenn er nicht der ausgecheckte ist.
 
 `build.sh` erzeugt:
 
