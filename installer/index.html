@@ -98,14 +98,6 @@
     <progress id="usb-bar" max="100" value="0" hidden></progress>
     <p id="usb-status" role="status"></p>
     <p class="muted"><small data-i18n="usb_note"></small></p>
-    <h3 data-i18n="card_title"></h3>
-    <ol>
-      <li data-i18n-html="s2_a"></li>
-      <li data-i18n-html="s2_b"></li>
-      <li data-i18n="s2_c"></li>
-    </ol>
-    <div class="row"><a class="button" href="murlocgotchi-assets.zip" download data-i18n="zip"></a></div>
-    <p class="muted"><small data-i18n="card_hint"></small></p>
   </section>
 
   <section>
@@ -132,11 +124,10 @@
       dialog_english: "The installer dialog that opens is in English.",
       save_note: "<strong>Your saved game is kept.</strong> An update only replaces the program. Tick “Erase device” in the dialog only if you want to start from scratch: the saved game is gone then, too.",
       s2_title: "2. Pictures and sounds on the SD card",
-      usb_title: "Over the USB cable (without taking the card out)",
-      usb_intro: "The card must be in the board, formatted as FAT32. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
+      usb_title: "Over the USB cable",
+      usb_intro: "The SD card stays in the board. A new card without a file system is formatted when the game asks for it on the display. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
       usb_button: "Copy files via USB",
       usb_note: "Every file is checked on the card after it was written. This can take a few minutes: keep this page open and the cable plugged in.",
-      card_title: "Or with a card reader",
       usb_waiting: "Waiting for the game on the board\u2026",
       usb_copying: "Copying {index} / {count}: {path}",
       usb_done: "Done: {count} files are on the card. The board restarts now.",
@@ -147,12 +138,7 @@
       usb_fail_open: "The board could not be opened: {message}",
       usb_fail_fetch: "A file could not be loaded from this page: {message}",
       usb_fail_other: "Something went wrong: {message}",
-      s2_intro: "Without an SD card the game runs with plain shapes. With a card it looks the way it is meant to.",
-      s2_a: "Format the card on a computer as <strong>FAT32</strong> (cards up to 32 GB, “SDHC”; larger cards are usually exFAT and do not work).",
-      s2_b: "Download the ZIP and unpack it <strong>so that the folders</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> and <code>font</code> <strong>sit directly in the root of the card</strong>.",
-      s2_c: "Put the card into the board and press RESET (the card is only read at start).",
-      zip: "Files for the card (ZIP)",
-      card_hint: "Not every card works: if the game does not recognise the card, please try another one.",
+      s2_intro: "The pictures and sounds live on the SD card in the board. They are always copied over the USB cable; the card never has to come out. Without them the game runs with plain shapes.",
       s3_title: "Trouble?",
       s3_a: "The board is not in the list: try another cable or another USB port; no other program (terminal, development environment) may hold the serial port open.",
       s3_b: "The installation stops: unplug the cable, plug it in again, press RESET and try once more.",
@@ -172,11 +158,10 @@
       dialog_english: "Der Installationsdialog, der sich öffnet, ist auf Englisch.",
       save_note: "<strong>Dein Spielstand bleibt erhalten.</strong> Ein Update überschreibt nur das Programm. Das Kästchen „Erase device“ im Dialog nur ankreuzen, wenn du bei null anfangen willst: dann ist auch der Spielstand weg.",
       s2_title: "2. Bilder und Töne auf die SD-Karte",
-      usb_title: "Per USB-Kabel (ohne die Karte herauszunehmen)",
-      usb_intro: "Die Karte muss im Board stecken und als FAT32 formatiert sein. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
+      usb_title: "Per USB-Kabel",
+      usb_intro: "Die SD-Karte bleibt im Board. Eine neue Karte ohne Dateisystem wird formatiert, wenn das Spiel auf dem Display danach fragt. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
       usb_button: "Dateien per USB kopieren",
       usb_note: "Jede Datei wird nach dem Schreiben auf der Karte geprüft. Das kann einige Minuten dauern: Diese Seite offen lassen und das Kabel stecken lassen.",
-      card_title: "Oder mit einem Kartenleser",
       usb_waiting: "Warte auf das Spiel auf dem Board\u2026",
       usb_copying: "Kopiere {index} / {count}: {path}",
       usb_done: "Fertig: {count} Dateien liegen auf der Karte. Das Board startet jetzt neu.",
@@ -187,12 +172,7 @@
       usb_fail_open: "Das Board konnte nicht geöffnet werden: {message}",
       usb_fail_fetch: "Eine Datei konnte von dieser Seite nicht geladen werden: {message}",
       usb_fail_other: "Etwas ist schiefgegangen: {message}",
-      s2_intro: "Ohne SD-Karte läuft das Spiel mit einfachen Formen. Mit Karte sieht es so aus, wie es gedacht ist.",
-      s2_a: "Karte am Computer mit <strong>FAT32</strong> formatieren (Karten bis 32 GB, „SDHC“; größere Karten sind meist exFAT und gehen nicht).",
-      s2_b: "ZIP laden und <strong>so entpacken, dass die Ordner</strong> <code>bg</code>, <code>spr</code>, <code>icons</code>, <code>snd</code> und <code>font</code> <strong>direkt im Hauptverzeichnis der Karte</strong> liegen.",
-      s2_c: "Karte ins Board stecken und RESET drücken (die Karte wird nur beim Start gelesen).",
-      zip: "Dateien für die Karte (ZIP)",
-      card_hint: "Nicht jede Karte läuft: Wenn das Spiel die Karte nicht erkennt, bitte eine andere probieren.",
+      s2_intro: "Die Bilder und Töne liegen auf der SD-Karte im Board. Sie werden immer per USB-Kabel kopiert, die Karte muss nie heraus. Ohne sie läuft das Spiel mit einfachen Formen.",
       s3_title: "Probleme?",
       s3_a: "Das Board erscheint nicht in der Liste: anderes Kabel oder anderen USB-Anschluss probieren; kein anderes Programm (Terminal, Entwicklungsumgebung) darf die serielle Schnittstelle offen halten.",
       s3_b: "Die Installation bricht ab: Kabel abziehen, wieder anstecken, RESET drücken und es noch einmal versuchen.",

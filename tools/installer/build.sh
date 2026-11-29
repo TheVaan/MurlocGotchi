@@ -1,7 +1,6 @@
 #!/bin/bash
 # Build everything the web installer serves into installer/dist/ (run in WSL):
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
-#   murlocgotchi-assets.zip     the placeholder assets, to be unpacked into the root of the SD card
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
@@ -36,10 +35,10 @@ if [ "$SIZE" -ge $((0x400000)) ]; then
   exit 1
 fi
 
-# The placeholder assets, zipped with the folders at the top (unpack into the card's root).
+# The placeholder assets. They only go onto the SD card over USB (the card is not reachable once
+# the device is assembled), so there is no ZIP for a card reader.
 cd "$REPO"
 cargo run --release -q -p murlocgotchi-gen-assets -- assets/build
-(cd assets/build && python3 -m zipfile -c "$DIST/murlocgotchi-assets.zip" bg spr icons snd font)
 
 # The same files one by one, for the copy over USB (the page fetches them and sends them to the
 # board), with a list of their paths and sizes.
