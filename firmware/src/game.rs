@@ -47,7 +47,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{preload_paths, App, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{installed_skins, preload_paths, App, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -214,13 +214,15 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         // nothing saved: the very first start, the language is asked first
         Err(_) => App::first_start(Settings::default()),
     };
+    // Only the skin colors that are on the card can hatch (a card with all of them: any of them).
+    app.set_skin_pool(installed_skins(&assets));
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
     // The rune keeps pulsing while the files are read: the card reports after every piece it reads.
     let mut preload_ms = {
         let t = Instant::now();
         let mut last_frame_ms = 0u64;
-        assets.prefetch_with(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str), &mut || {
+        assets.prefetch_with(preload_paths(app.game.as_ref(), &assets).iter().map(alloc::string::String::as_str), &mut || {
             let ms = now_ms();
             if ms.saturating_sub(last_frame_ms) >= LOADING_FRAME_MS {
                 last_frame_ms = ms;
@@ -561,7 +563,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         if key != preload_key {
             preload_key = key;
             let t = Instant::now();
-            assets.prefetch(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str));
+            assets.prefetch(preload_paths(app.game.as_ref(), &assets).iter().map(alloc::string::String::as_str));
             preload_ms = t.elapsed().as_millis();
             last_sig = None;
         }

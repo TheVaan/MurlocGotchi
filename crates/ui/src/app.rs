@@ -4,6 +4,7 @@ use crate::battery::Battery;
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
 use alloc::vec::Vec;
+use murlocgotchi_core::values::SKIN_POOL_ALL;
 use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::DateTime;
@@ -182,6 +183,8 @@ pub struct App {
     newer_save: bool,
     /// What the power chip reports; `None` when there is no battery or it could not be read.
     battery: Option<Battery>,
+    /// The skins that may hatch (see [`Game::skin_pool`]); given to every game this app makes.
+    skin_pool: u8,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -208,14 +211,14 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL }
     }
 
     /// Continue a saved game.
     pub fn with_game(game: Game, settings: Settings) -> Self {
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL }
     }
 
     pub fn scene(&self) -> Scene {
@@ -234,6 +237,15 @@ impl App {
 
     pub fn battery(&self) -> Option<Battery> {
         self.battery
+    }
+
+    /// Tell the app which skins are installed (one bit each, from [`crate::installed_skins`]): only
+    /// those hatch. A pool of 0 (no pictures on the card) keeps every skin possible.
+    pub fn set_skin_pool(&mut self, pool: u8) {
+        self.skin_pool = if pool == 0 { SKIN_POOL_ALL } else { pool };
+        if let Some(g) = self.game.as_mut() {
+            g.set_skin_pool(self.skin_pool);
+        }
     }
 
     /// The fishing game, while there is one.
@@ -420,7 +432,9 @@ impl App {
                     self.scene = step(-1);
                 } else if AREA_OK.inflate(6).contains(x, y) {
                     let area = Area::from_index(choice).unwrap_or(Area::ALL[0]);
-                    self.game = Some(Game::new(now_unix, area));
+                    let mut game = Game::new(now_unix, area);
+                    game.set_skin_pool(self.skin_pool);
+                    self.game = Some(game);
                     self.clock = ClockEdit::new(now_unix, 0);
                     self.scene = Scene::SetClock { first: true };
                     ev.push(Event::Sound("menu"));

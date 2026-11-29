@@ -247,8 +247,14 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 sim.set_unix(target);
             }
-            ["newer-save"] => sim.app = murlocgotchi_ui::App::newer_save_start(sim.app.settings),
-            ["first-start"] => sim.app = murlocgotchi_ui::App::first_start(sim.app.settings),
+            ["newer-save"] => {
+                sim.app = murlocgotchi_ui::App::newer_save_start(sim.app.settings);
+                sim.app.set_skin_pool(murlocgotchi_ui::installed_skins(sim.assets.as_ref()));
+            }
+            ["first-start"] => {
+                sim.app = murlocgotchi_ui::App::first_start(sim.app.settings);
+                sim.app.set_skin_pool(murlocgotchi_ui::installed_skins(sim.assets.as_ref()));
+            }
             ["screen", state @ ("on" | "off")] => sim.set_screen_off(*state == "off"),
             ["lang", l @ ("de" | "en")] => sim.app.settings.language = if *l == "de" { Language::De } else { Language::En },
             ["set", rest @ ..] if !rest.is_empty() && rest.len() % 2 == 0 => {
@@ -266,7 +272,7 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                         "age" => g.age_min = n,
                         "xp" => g.xp = n,
                         "favorite" => g.favorite_food = b.min(2),
-                        "skin" => g.skin = b.min(1),
+                        "skin" => g.skin = b.min(murlocgotchi_core::values::SKIN_COUNT - 1),
                         other => return err(line, format!("cannot set {other}")),
                     }
                 }

@@ -3,6 +3,7 @@ use crate::app::{ClockEdit, HATCH_MS, SETTINGS_ROWS};
 use crate::fb::{rgb565, H, W};
 use crate::i18n::area_name;
 use crate::layout::*;
+use murlocgotchi_core::values::SKIN_COUNT;
 use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Stage, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
@@ -1025,14 +1026,14 @@ fn everything_that_is_preloaded_exists_among_the_generated_files() {
         games.push(g);
     }
     for g in &games {
-        let paths = preload_paths(Some(g));
+        let paths = preload_paths(Some(g), a);
         for p in &paths {
             assert!(a.get(p).is_some(), "{p} is preloaded but not generated ({:?}, skin {})", g.stage, g.skin);
         }
         assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("d.mgi")));
         assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("n.mgi")));
     }
-    assert!(preload_paths(None).iter().all(|p| a.get(p).is_some()));
+    assert!(preload_paths(None, a).iter().all(|p| a.get(p).is_some()));
 }
 
 #[test]
@@ -1045,7 +1046,7 @@ fn a_cache_in_front_of_the_files_draws_the_same_picture() {
     }
     let r = Rig::start_hatched(1);
     let cached = CachedAssets::new(Mem(assets()), 3 * 1024 * 1024);
-    cached.prefetch(preload_paths(Some(r.game())).iter().map(String::as_str));
+    cached.prefetch(preload_paths(Some(r.game()), assets()).iter().map(String::as_str));
     let draw = |a: &dyn Assets| {
         let mut fb_buf = vec![0u16; W * H];
         let mut fb = Framebuffer::over(&mut fb_buf, false);
@@ -1327,4 +1328,79 @@ fn the_list_of_games_stands_still_and_draws_one_button_per_game_and_back_in_both
             assert_ne!(fb.get(row.x + 10, row.y + 5), fb.get(row.x - 10, row.y + 5), "row {i} in {lang:?}");
         }
     }
+}
+
+// ---- skins: the colors that are installed ----
+
+/// The generated files with only the picture sets of these skins (stage letters b and a).
+fn assets_with_skins(skins: &[u8]) -> MemAssets {
+    let mut m = MemAssets::new();
+    for a in generate_all() {
+        let keep = match a.path.strip_prefix("spr/").and_then(|f| f.strip_suffix(".mgi")) {
+            Some(name) if name.starts_with('b') || name.starts_with('a') => name.chars().nth(1).and_then(|c| c.to_digit(10)).is_none_or(|d| skins.contains(&(d as u8))),
+            _ => true,
+        };
+        if keep {
+            m.insert(&a.path, a.bytes);
+        }
+    }
+    m
+}
+
+#[test]
+fn the_installed_skins_are_the_ones_with_a_baby_picture_set() {
+    assert_eq!(installed_skins(assets()), 0b11, "the generated placeholders have two skins");
+    assert_eq!(installed_skins(&assets_with_skins(&[1])), 0b10);
+    assert_eq!(installed_skins(&MemAssets::new()), 0, "no card: none");
+}
+
+#[test]
+fn a_skin_without_pictures_falls_back_to_the_first_skin_that_has_some() {
+    let only1 = assets_with_skins(&[1]);
+    assert_eq!(effective_skin(&only1, 'b', 1), 1);
+    assert_eq!(effective_skin(&only1, 'b', 0), 1, "skin 0 is missing: skin 1");
+    assert_eq!(effective_skin(&only1, 'a', 5), 1);
+    // nothing on the card: the game's own skin, the stand-in draws it
+    assert_eq!(effective_skin(&MemAssets::new(), 'b', 5), 5);
+}
+
+#[test]
+fn a_creature_of_a_missing_skin_is_drawn_with_the_skin_that_is_there() {
+    let only1 = assets_with_skins(&[1]);
+    let draw = |skin: u8| {
+        let mut r = Rig::start_hatched(0);
+        r.game_mut().skin = skin;
+        let mut fb = Framebuffer::new(false);
+        Renderer::new().render(&r.app, &mut fb, &only1, r.now_unix, r.now_ms);
+        fb
+    };
+    // skins 0 and 5 are not installed: they look like skin 1
+    assert!(draw(0).pixels() == draw(1).pixels());
+    assert!(draw(5).pixels() == draw(1).pixels());
+    // and the files that get loaded are the ones of skin 1
+    let mut g = Game::new(T0, Area::ALL[0]);
+    g.stage = Stage::Baby;
+    g.skin = 0;
+    let paths = preload_paths(Some(&g), &only1);
+    assert!(paths.contains(&String::from("spr/b1idle.mgi")) && !paths.iter().any(|p| p.starts_with("spr/b0")), "{paths:?}");
+}
+
+#[test]
+fn only_installed_skins_hatch_and_a_card_without_pictures_allows_all() {
+    let hatch = |pool: u8| {
+        let mut r = Rig::new();
+        r.app.set_skin_pool(pool);
+        r.tap(AREA_OK);
+        r.tap(CLOCK_OK);
+        for _ in 0..3 {
+            r.tap(SCREEN);
+        }
+        r.pass(2);
+        r.game().skin
+    };
+    assert_eq!(hatch(0b0100_0000), 6, "only skin 6 is installed");
+    assert_eq!(hatch(0b0000_0100), 2);
+    // no pictures on the card (pool 0): every skin may hatch, here the scripted generator's pick
+    let any = hatch(0);
+    assert!(any < SKIN_COUNT);
 }

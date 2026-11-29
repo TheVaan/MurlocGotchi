@@ -42,8 +42,11 @@ pub fn generated_assets() -> MemAssets {
 impl Sim {
     /// A new device with nothing saved.
     pub fn new(assets: Box<dyn Assets>) -> Self {
+        let mut app = App::new(Settings::default());
+        // like the firmware: only the skins that have pictures can hatch
+        app.set_skin_pool(murlocgotchi_ui::installed_skins(assets.as_ref()));
         Self {
-            app: App::new(Settings::default()),
+            app,
             assets,
             renderer: Renderer::new(),
             fb: Framebuffer::new(false),

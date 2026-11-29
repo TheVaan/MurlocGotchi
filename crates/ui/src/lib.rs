@@ -31,7 +31,7 @@ pub use fb::Framebuffer;
 pub use format::{FormatChoice, FormatState};
 pub use loading::LoadingScreen;
 pub use transfer::{TransferScreen, TransferStatus, TransferView, PROGRESS_AREA, PULSE_AREA};
-pub use render::{preload_paths, Renderer};
+pub use render::{effective_skin, installed_skins, preload_paths, Renderer};
 
 #[cfg(test)]
 mod tests;

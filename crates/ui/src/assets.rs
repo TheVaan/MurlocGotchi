@@ -17,6 +17,12 @@ pub type Bytes = Arc<Vec<u8>>;
 /// draws a simple stand-in so the game keeps running.
 pub trait Assets {
     fn get(&self, path: &str) -> Option<Bytes>;
+
+    /// Whether the file exists. A source that can look without reading the whole file should say
+    /// so here (the default reads it).
+    fn exists(&self, path: &str) -> bool {
+        self.get(path).is_some()
+    }
 }
 
 /// Assets held in memory, by path like `bg/a0d.mgi`.
@@ -64,6 +70,12 @@ pub trait FileSource {
         let _ = progress;
         self.load(path)
     }
+
+    /// Whether the file exists. A source that can look at the directory without reading the
+    /// file should override this (the default reads it).
+    fn exists(&mut self, path: &str) -> bool {
+        self.load(path).is_some()
+    }
 }
 
 /// No card: nothing is ever found, so the UI draws its stand-ins.
@@ -74,6 +86,10 @@ impl<S: FileSource> FileSource for Option<S> {
 
     fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
         self.as_mut()?.load_with(path, progress)
+    }
+
+    fn exists(&mut self, path: &str) -> bool {
+        self.as_mut().is_some_and(|s| s.exists(path))
     }
 }
 
@@ -187,6 +203,23 @@ impl<S: FileSource> CachedAssets<S> {
 impl<S: FileSource> Assets for CachedAssets<S> {
     fn get(&self, path: &str) -> Option<Bytes> {
         self.get_with(path, &mut || {})
+    }
+
+    /// Looks in memory and at what is known to be missing first, then asks the source to look
+    /// without reading the file; a file that is not there is remembered as missing.
+    fn exists(&self, path: &str) -> bool {
+        let mut c = self.cache.borrow_mut();
+        if c.files.contains_key(path) {
+            return true;
+        }
+        if c.absent.contains(path) {
+            return false;
+        }
+        let there = c.source.exists(path);
+        if !there {
+            c.absent.insert(String::from(path));
+        }
+        there
     }
 }
 

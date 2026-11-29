@@ -25,24 +25,26 @@ pub const SOUNDS: [&str; 16] = ["tap", "menu", "feed", "favorite", "candy", "pla
 /// its current stage and skin (the egg and the hatching for an egg), poop and every icon. Load
 /// them before the first drawing, so a slow source does not stall the game later. Without a game
 /// (area choice) just the first background.
-pub fn preload_paths(game: Option<&Game>) -> Vec<String> {
+pub fn preload_paths(game: Option<&Game>, assets: &dyn Assets) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let Some(g) = game else {
         v.push(String::from("bg/a0d.mgi"));
         return v;
     };
     let area = g.area.index();
+    let baby_skin = effective_skin(assets, 'b', g.skin);
     v.push(format!("bg/a{area}d.mgi"));
     v.push(format!("bg/a{area}n.mgi"));
     match g.stage {
         Stage::Egg => {
             v.extend(["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"].map(String::from));
-            v.push(format!("spr/b{}hatch.mgi", g.skin));
+            v.push(format!("spr/b{baby_skin}hatch.mgi"));
         }
         stage => {
             let s = if stage == Stage::Baby { 'b' } else { 'a' };
+            let skin = effective_skin(assets, s, g.skin);
             for anim in ["idle", "eat", "play", "sleep", "sad"] {
-                v.push(format!("spr/{s}{}{anim}.mgi", g.skin));
+                v.push(format!("spr/{s}{skin}{anim}.mgi"));
             }
         }
     }
@@ -55,6 +57,23 @@ pub fn preload_paths(game: Option<&Game>) -> Vec<String> {
         v.push(format!("icons/{icon}.mgi"));
     }
     v
+}
+
+/// The skins that have a picture set for a baby on the card (bit n = skin n): what can hatch. A
+/// card with none of them gives 0 (the stand-ins draw every skin).
+pub fn installed_skins(assets: &dyn Assets) -> u8 {
+    (0..murlocgotchi_core::values::SKIN_COUNT).filter(|n| assets.exists(&format!("spr/b{n}idle.mgi"))).fold(0, |mask, n| mask | 1 << n)
+}
+
+/// The skin to draw a creature of this stage (`'b'` baby, `'a'` grown up) with. Its own if the
+/// card has the pictures for it; otherwise the first skin that has some, so a card with only some
+/// of the colors still shows a creature; without any pictures its own (the stand-in shows it).
+pub fn effective_skin(assets: &dyn Assets, stage: char, skin: u8) -> u8 {
+    let has = |n: u8| assets.exists(&format!("spr/{stage}{n}idle.mgi"));
+    if has(skin) {
+        return skin;
+    }
+    (0..murlocgotchi_core::values::SKIN_COUNT).find(|&n| has(n)).unwrap_or(skin)
 }
 
 pub struct Renderer {
@@ -99,7 +118,7 @@ impl Renderer {
             Scene::Hatch { start_ms } => {
                 if let Some(g) = &app.game {
                     self.background(fb, assets, g, now_unix);
-                    let path = format!("spr/b{}hatch.mgi", g.skin);
+                    let path = format!("spr/b{}hatch.mgi", effective_skin(assets, 'b', g.skin));
                     let frames = anim_info(assets, &path).map_or(8, |a| a.0);
                     let frame = ((now_ms.saturating_sub(start_ms) * 8 / 1000) as u16).min(frames.saturating_sub(1));
                     if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
@@ -221,7 +240,7 @@ impl Renderer {
             Pose::Sad => "sad",
         };
         let stage = if g.stage == Stage::Baby { 'b' } else { 'a' };
-        let path = format!("spr/{stage}{}{name}.mgi", g.skin);
+        let path = format!("spr/{stage}{}{name}.mgi", effective_skin(assets, stage, g.skin));
         let (frames, fps) = anim_info(assets, &path).unwrap_or((1, 6));
         let frame = (now_ms.saturating_sub(start) * u64::from(fps) / 1000 % u64::from(frames.max(1))) as u16;
         if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {

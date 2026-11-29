@@ -529,6 +529,32 @@ impl murlocgotchi_ui::FileSource for SdFiles {
         self.load_with(path, &mut || {})
     }
 
+    /// Looks the file up in its directory without reading it.
+    fn exists(&mut self, path: &str) -> bool {
+        let (dir_name, file_name) = match path.split_once('/') {
+            Some((d, f)) => (Some(d), f),
+            None => (None, path),
+        };
+        let dir = match dir_name {
+            Some(d) => match self.manager.open_dir(self.root, d) {
+                Ok(dir) => dir,
+                Err(_) => return false,
+            },
+            None => self.root,
+        };
+        let there = match self.manager.open_file_in_dir(dir, file_name, Mode::ReadOnly) {
+            Ok(file) => {
+                let _ = self.manager.close_file(file);
+                true
+            }
+            Err(_) => false,
+        };
+        if dir_name.is_some() {
+            let _ = self.manager.close_dir(dir);
+        }
+        there
+    }
+
     /// Reads in pieces of 16 KB and calls `progress` after each (the time for it is counted in
     /// `read_us` too, so the numbers include what the caller does there).
     fn load_with(&mut self, path: &str, progress: &mut dyn FnMut()) -> Option<Vec<u8>> {
