@@ -6,7 +6,7 @@
 //! plain C functions on the memory of the module (no wasm-bindgen): the page asks for a buffer
 //! with [`mg_alloc`], writes the RGBA frames into it, calls [`mg_encode_animation`], reads the
 //! result and gives both buffers back with [`mg_free`].
-#![allow(unknown_lints, clippy::chunks_exact_with_const_size)]
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 use murlocgotchi_assets_format::image::{encode, Encoding, Frame};
 use murlocgotchi_assets_format::FormatError;
 
