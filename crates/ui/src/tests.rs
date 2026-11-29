@@ -84,10 +84,17 @@ impl Rig {
         events
     }
 
+    /// The controller icon, then the fishing game in the list that opens.
+    fn start_fishing(&mut self) {
+        self.tap(action_icon(1));
+        assert_eq!(self.app.scene(), Scene::Games);
+        self.tap(games_row(0));
+        assert_eq!(self.app.scene(), Scene::Fishing);
+    }
+
     /// Play the mini game from the main screen: catch `fish` fish, then leave with a swipe down.
     fn play_fish(&mut self, fish: u32) {
-        self.tap(action_icon(1));
-        assert_eq!(self.app.scene(), Scene::Fishing);
+        self.start_fishing();
         for _ in 0..600 {
             if self.app.fishing().is_none_or(|f| f.score() >= fish) {
                 break;
@@ -279,10 +286,14 @@ fn the_bath_clears_the_poops_and_shows_bubbles() {
 }
 
 #[test]
-fn the_play_icon_starts_the_fishing_game_and_nothing_is_given_before_it_ends() {
+fn the_controller_opens_the_list_of_games_and_the_fishing_game_in_it_starts_and_gives_nothing_before_it_ends() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
     let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "menu"));
+    assert_eq!(r.app.scene(), Scene::Games);
+    assert!(r.app.fishing().is_none(), "choosing the game comes first");
+    let ev = r.tap(games_row(0));
     assert!(has_sound(&ev, "menu"));
     assert_eq!(r.app.scene(), Scene::Fishing);
     assert_eq!(r.game().needs, Needs { food: 80, joy: 40, energy: 80, hygiene: 80 });
@@ -292,7 +303,7 @@ fn the_play_icon_starts_the_fishing_game_and_nothing_is_given_before_it_ends() {
 #[test]
 fn a_tap_that_catches_a_fish_scores_and_a_tap_beside_it_does_nothing() {
     let mut r = Rig::start_hatched(0);
-    r.tap(action_icon(1));
+    r.start_fishing();
     r.run_fishing(1500, false);
     let f = r.app.fishing().and_then(|f| f.fish()).map(|f| f.icon_rect()).expect("a fish should be in the air");
     let ev = r.gesture(tap_at(f.x + f.w / 2 + 150, f.y + f.h / 2));
@@ -306,7 +317,7 @@ fn a_tap_that_catches_a_fish_scores_and_a_tap_beside_it_does_nothing() {
 fn swiping_down_leaves_the_game_and_what_was_caught_counts() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
-    r.tap(action_icon(1));
+    r.start_fishing();
     while r.app.fishing().is_some_and(|f| f.score() < 5) {
         r.run_fishing(33, true);
     }
@@ -323,7 +334,7 @@ fn swiping_down_leaves_the_game_and_what_was_caught_counts() {
 fn leaving_at_once_still_gives_the_base_of_the_result() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
-    r.tap(action_icon(1));
+    r.start_fishing();
     r.gesture(Gesture::SwipeDown);
     assert_eq!(r.game().needs, Needs { food: 75, joy: 45, energy: 70, hygiene: 80 });
     assert!(r.app.heart_active(r.now_ms).is_none());
@@ -333,7 +344,7 @@ fn leaving_at_once_still_gives_the_base_of_the_result() {
 fn a_game_that_runs_to_its_end_pays_once_and_shows_the_results_first() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 100, joy: 0, energy: 100, hygiene: 100 };
-    r.tap(action_icon(1));
+    r.start_fishing();
     let events = r.run_fishing(20_100, true);
     assert!(r.app.fishing().is_some_and(|f| f.is_over()), "the clock should have ended it");
     assert_eq!(r.app.scene(), Scene::Fishing, "the results show");
@@ -356,7 +367,7 @@ fn a_game_that_runs_to_its_end_pays_once_and_shows_the_results_first() {
 #[test]
 fn the_results_go_away_by_themselves() {
     let mut r = Rig::start_hatched(0);
-    r.tap(action_icon(1));
+    r.start_fishing();
     r.run_fishing(40_000, false);
     assert_eq!(r.app.scene(), Scene::Main);
 }
@@ -364,7 +375,7 @@ fn the_results_go_away_by_themselves() {
 #[test]
 fn three_fish_that_get_away_end_the_game_with_a_sad_sound_each() {
     let mut r = Rig::start_hatched(0);
-    r.tap(action_icon(1));
+    r.start_fishing();
     let ev = r.run_fishing(8_000, false);
     assert_eq!(ev.iter().filter(|e| matches!(e, Event::Sound("sad"))).count(), 3);
     let f = r.app.fishing().unwrap();
@@ -374,7 +385,7 @@ fn three_fish_that_get_away_end_the_game_with_a_sad_sound_each() {
 #[test]
 fn the_fishing_game_ends_when_the_murloc_is_put_to_bed_by_the_night() {
     let mut r = Rig::start_hatched(0);
-    r.tap(action_icon(1));
+    r.start_fishing();
     r.game_mut().sleeping = true;
     r.pass(1);
     assert_eq!(r.app.scene(), Scene::Main);
@@ -386,7 +397,7 @@ fn the_fishing_game_ends_when_the_murloc_is_put_to_bed_by_the_night() {
 #[test]
 fn drawing_only_the_fishing_area_gives_the_same_picture_as_drawing_everything() {
     let mut r = Rig::start_hatched(1);
-    r.tap(action_icon(1));
+    r.start_fishing();
     let mut panel = Framebuffer::new(true);
     let mut renderer = Renderer::new();
     let mut last_sig = None;
@@ -429,7 +440,7 @@ fn drawing_only_the_fishing_area_gives_the_same_picture_as_drawing_everything() 
 fn the_fishing_area_stays_small_and_the_game_asks_for_a_fast_redraw() {
     let mut r = Rig::start_hatched(0);
     assert_eq!(r.app.animation_interval_ms(), 100);
-    r.tap(action_icon(1));
+    r.start_fishing();
     assert_eq!(r.app.animation_interval_ms(), 33);
     r.app.mark_drawn();
     let (mut total, mut frames, mut drawn) = (0, 0, 0);
@@ -902,6 +913,9 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
     let mut last_sig = None;
     let mut partial = 0;
     let mut full = 0;
+    // when the panel was drawn last: a screen that stands still (a list, a dialog) shows the
+    // picture of that time, also when the animation underneath it would have moved on
+    let mut shown_ms = 0;
     for step in 0..400u64 {
         // a mix of things happening
         match step % 23 {
@@ -952,16 +966,18 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
             renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
             last_sig = Some(sig);
             full += 1;
+            shown_ms = r.now_ms;
             r.app.mark_drawn();
         } else if let Some((x, y, w, h)) = r.app.animated_area(r.now_ms).map(|a| (a.x, a.y, a.w, a.h)) {
             panel.set_clip(Some((x, y, w, h)));
             renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
             panel.set_clip(None);
             r.app.mark_drawn();
+            shown_ms = r.now_ms;
             partial += 1;
         }
         let mut reference = Framebuffer::new(true);
-        Renderer::new().render(&r.app, &mut reference, assets(), r.now_unix, r.now_ms);
+        Renderer::new().render(&r.app, &mut reference, assets(), r.now_unix, shown_ms);
         assert!(panel.pixels() == reference.pixels(), "step {step}: the panel differs from a full drawing (scene {:?})", r.app.scene());
     }
     assert!(partial > 50 && full > 20, "the test should exercise both paths ({partial} partial, {full} full)");
@@ -1259,4 +1275,56 @@ fn a_new_battery_reading_redraws_the_screen() {
     assert_ne!(r.app.visual_signature(r.now_unix), s1);
     r.app.set_battery(Some(Battery { percent: 79, charging: true }));
     assert_ne!(r.app.visual_signature(r.now_unix), s1);
+}
+
+#[test]
+fn the_list_of_games_closes_with_back_a_tap_beside_it_or_a_swipe_and_starts_nothing() {
+    for close in [Some(games_row(MiniGame::ALL.len())), Some(SCREEN), None] {
+        let mut r = Rig::start_hatched(0);
+        r.tap(action_icon(1));
+        assert_eq!(r.app.scene(), Scene::Games);
+        let ev = match close {
+            Some(rect) => r.tap(Rect::new(rect.x, if rect == SCREEN { 2 } else { rect.y }, rect.w.min(20), rect.h.min(20))),
+            None => r.gesture(Gesture::SwipeDown),
+        };
+        assert_eq!(r.app.scene(), Scene::Main, "{close:?}");
+        assert!(r.app.fishing().is_none() && !has_sound(&ev, "error"), "{close:?}");
+    }
+}
+
+#[test]
+fn a_murloc_that_cannot_play_does_not_open_the_list_and_one_that_went_to_bed_in_it_does_not_start() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(3)); // light off: asleep
+    let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "error") && r.app.scene() == Scene::Main);
+
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    assert_eq!(r.app.scene(), Scene::Games);
+    r.game_mut().sleeping = true;
+    let ev = r.tap(games_row(0));
+    assert!(has_sound(&ev, "error"), "no game for a sleeper");
+    assert!(r.app.fishing().is_none() && r.app.scene() == Scene::Main);
+}
+
+#[test]
+fn the_list_of_games_stands_still_and_draws_one_button_per_game_and_back_in_both_languages() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    assert!(r.app.animated_area(r.now_ms).is_none(), "a list stands still");
+    let main_sig = {
+        let m = Rig::start_hatched(0);
+        m.app.visual_signature(m.now_unix)
+    };
+    assert_ne!(r.app.visual_signature(r.now_unix), main_sig);
+    for lang in [Language::De, Language::En] {
+        r.app.settings.language = lang;
+        let fb = r.render(false);
+        // the button edge color shows at the left edge of every row, the dimmed picture elsewhere
+        for i in 0..=MiniGame::ALL.len() {
+            let row = games_row(i);
+            assert_ne!(fb.get(row.x + 10, row.y + 5), fb.get(row.x - 10, row.y + 5), "row {i} in {lang:?}");
+        }
+    }
 }

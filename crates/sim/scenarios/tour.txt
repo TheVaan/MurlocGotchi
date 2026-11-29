@@ -49,6 +49,9 @@ press bath
 wait 0.3
 shot 13_bath
 press play
+expect scene games
+shot 13b_games
+press game-fishing
 expect scene fishing
 swipe down
 expect scene main

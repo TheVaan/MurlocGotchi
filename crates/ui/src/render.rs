@@ -1,5 +1,5 @@
 //! Drawing the scenes into a frame buffer.
-use crate::app::{App, Pose, Scene, SETTINGS_ROWS};
+use crate::app::{App, MiniGame, Pose, Scene, SETTINGS_ROWS};
 use crate::assets::{anim_info, Assets, ImageDrawer};
 use crate::fb::{fill_circle, rgb565, Framebuffer, H, W};
 use crate::fishing::{FishGame, MAX_MISSES, TIME_BAR, WATER_Y};
@@ -120,13 +120,14 @@ impl Renderer {
                     self.clock_dialog(app, fb, lang);
                 }
             }
-            Scene::Main | Scene::Feed | Scene::Menu | Scene::Settings => {
+            Scene::Main | Scene::Feed | Scene::Menu | Scene::Games | Scene::Settings => {
                 if let Some(g) = &app.game {
                     self.main_screen(app, g, fb, assets, now_unix, now_ms, tick);
                 }
                 match app.scene() {
                     Scene::Feed => self.feed_picker(fb, assets, lang),
                     Scene::Menu => self.menu(fb, lang),
+                    Scene::Games => self.games_menu(fb, lang),
                     Scene::Settings => self.settings(app, fb, lang),
                     _ => {}
                 }
@@ -367,6 +368,19 @@ impl Renderer {
         for (i, key) in [Key::MenuSetClock, Key::MenuSettings, Key::MenuClose].iter().enumerate() {
             button(fb, menu_row(i), tr(lang, *key), 3);
         }
+    }
+
+    /// The list of games over the dimmed main screen: a title, one button per game, then "back".
+    fn games_menu(&mut self, fb: &mut Framebuffer, lang: Language) {
+        fb.dim(2, 5);
+        draw_label(fb, CENTER_X, 130, tr(lang, Key::Games), 4, WHITE);
+        for (i, game) in MiniGame::ALL.into_iter().enumerate() {
+            let key = match game {
+                MiniGame::Fishing => Key::GameFishing,
+            };
+            button(fb, games_row(i), tr(lang, key), 3);
+        }
+        button(fb, games_row(MiniGame::ALL.len()), tr(lang, Key::Back), 3);
     }
 
     fn clock_dialog(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {

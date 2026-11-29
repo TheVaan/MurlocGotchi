@@ -44,7 +44,7 @@ fn the_fishing_scenario_plays_a_game_and_writes_its_pictures() {
     let out = temp_dir("fishing");
     let mut s = sim();
     let report = run(&mut s, include_str!("../scenarios/fishing.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(report.screenshots.len(), 6);
+    assert_eq!(report.screenshots.len(), 7);
     let log = s.log.join("\n");
     for needle in ["Sound(\"play\")", "Sound(\"sad\")", "Save"] {
         assert!(log.contains(needle), "no {needle} in the log:\n{log}");
@@ -55,7 +55,7 @@ fn the_fishing_scenario_plays_a_game_and_writes_its_pictures() {
 #[test]
 fn press_fish_needs_a_fish_in_the_air() {
     let mut s = sim();
-    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2\npress play");
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2\npress play\npress game-fishing");
     let e = run_err(&mut s, "press fish");
     assert!(e.message.contains("no fish"), "{e}");
 }
@@ -67,7 +67,7 @@ fn the_tour_through_all_screens_runs_and_writes_all_screenshots() {
     let out = temp_dir("tour");
     let mut s = sim();
     let report = run(&mut s, TOUR, &out).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(report.screenshots.len(), 25);
+    assert_eq!(report.screenshots.len(), 26);
     for path in &report.screenshots {
         let bytes = std::fs::read(path).unwrap();
         assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], "{}", path.display());
