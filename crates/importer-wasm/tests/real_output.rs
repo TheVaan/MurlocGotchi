@@ -28,7 +28,10 @@ fn the_made_files_decode_and_stand_on_the_feet_row() {
         let bytes = std::fs::read(&path).unwrap();
         let img = Image::parse(&bytes).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
         assert_eq!((img.width(), img.height()), (240, 240), "{}", path.display());
-        assert!(img.has_alpha() && img.frames() >= 2 && img.fps() > 0, "{}", path.display());
+        // an animation has several pictures and a speed, a still picture one and no speed
+        let animated = img.frames() >= 2 && img.fps() > 0;
+        let still = img.frames() == 1 && img.fps() == 0;
+        assert!(img.has_alpha() && (animated || still), "{}", path.display());
         let mut lowest = 0;
         let mut min_area = usize::MAX;
         let mut last_area = 0;

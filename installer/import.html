@@ -53,6 +53,7 @@
     <div id="models" class="models"></div>
     <div class="row">
       <label><input id="accessories" type="checkbox"> Zubehör (Hut, Stock)</label>
+      <label><input id="battle" type="checkbox"> Kampf-Animationen (das Spiel nutzt sie noch nicht, etwa 0,6 MB je Farbe)</label>
       <button id="all" type="button">Alle</button>
       <button id="none" type="button">Keine</button>
     </div>
@@ -118,6 +119,7 @@
       for (const [i, name] of chosen.entries()) {
         const one = await convert(files, name, encoder, {
           accessories: $("accessories").checked,
+          battle: $("battle").checked,
           onProgress: (t) => { $("status").textContent = `${name} (${i + 1}/${chosen.length}): ${t}`; },
         });
         for (const [p, b] of one.files) result.files.set(p, b);

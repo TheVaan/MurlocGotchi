@@ -28,6 +28,14 @@ export const SLOTS_BY_STAGE = {
     { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
     { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
     { slot: "hatch", clip: "Stand", variation: 0, fps: 8, kind: "grow", count: 12 },
+    // the fight (only with the option "battle"; the game does not use them yet): `sweep` takes the
+    // pictures evenly over the whole clip, so a long clip (Death: 3.9 s) is shown in a few pictures
+    { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, battle: true },
+    { slot: "hurt", clip: "CombatWound", variation: 0, fps: 10, kind: "sweep", count: 5, battle: true },
+    { slot: "defend", clip: "Cower", variation: 0, fps: 0, kind: "still", at: 0.2, count: 1, battle: true },
+    { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, battle: true },
+    { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, battle: true, own: true },
+    { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, battle: true },
   ],
   // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
   // (hunched over) is the sad one; no eating clip either (its Stand variation 1 has to do)
@@ -37,6 +45,12 @@ export const SLOTS_BY_STAGE = {
     { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8 },
     { slot: "sad", clip: "Stun", variation: 0, fps: 3 },
     { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
+    { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, battle: true },
+    { slot: "hurt", clip: "CombatWound", variation: 0, fps: 10, kind: "sweep", count: 5, battle: true },
+    { slot: "defend", clip: "CombatWound", variation: 0, fps: 0, kind: "still", at: 0.15, count: 1, battle: true },
+    { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, battle: true },
+    { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, battle: true, own: true },
+    { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, battle: true },
   ],
 };
 
@@ -134,15 +148,16 @@ function findClip(gltf, { clip, variation }) {
 
 /**
  * Render the frames of every slot the model can fill and encode them.
- * `options`: `{ accessories: boolean, onProgress(text) }`. The files are named after the model:
+ * `options`: `{ accessories: boolean, battle: boolean, onProgress(text) }`. `battle` adds the
+ * fight animations (attack, hurt, defend, cast, defeat, stun). The files are named after the model:
  * `spr/<stage><skin><slot>.mgi` (see [`describeModel`]).
  * Returns `{ files: Map(path -> Uint8Array), previews: Map(slot -> { rgba, width, height }), report: [...] }`.
  */
 export async function convert(files, gltfName, encoder, options = {}) {
-  const { accessories = false, onProgress = () => {} } = options;
+  const { accessories = false, battle = false, onProgress = () => {} } = options;
   const model = describeModel(gltfName);
   if (!model) throw new Error(`${gltfName}: Modell wird noch nicht unterstützt`);
-  const SLOTS = SLOTS_BY_STAGE[model.stage];
+  const SLOTS = SLOTS_BY_STAGE[model.stage].filter((s) => battle || !s.battle);
   onProgress("Modell wird gelesen");
   const gltf = await loadGltf(files, gltfName);
   const root = gltf.scene;
@@ -187,7 +202,10 @@ export async function convert(files, gltfName, encoder, options = {}) {
     mixer.clipAction(s.source).reset().play();
     let t = i / s.fps;
     let k = 1;
-    if (s.kind === "still") {
+    if (s.kind === "sweep") {
+      // evenly over the whole clip, the last picture is the end of it
+      t = s.count > 1 ? (i / (s.count - 1)) * Math.max(0, s.source.duration - 0.01) : 0;
+    } else if (s.kind === "still") {
       t = s.at;
     } else if (s.kind === "wobble") {
       // an egg that hardly moves in the model: it rocks a little from side to side
@@ -235,7 +253,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
             .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
           // the common section follows the standing animations; a lying creature and a growing
           // one get their place from those (the growing one ends as the standing one)
-          for (const q of s.kind === "lying" || s.kind === "grow" ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
+          for (const q of s.kind === "lying" || s.kind === "grow" || s.battle ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
             if (vertex.x < q.minX) q.minX = vertex.x;
             if (vertex.x > q.maxX) q.maxX = vertex.x;
             if (vertex.y < q.minY) q.minY = vertex.y;
@@ -251,8 +269,10 @@ export async function convert(files, gltfName, encoder, options = {}) {
   // the same row); a lying creature keeps the scale but is centered on itself and rests on that
   // row (smaller only if it would not fit).
   const framing = (s) => {
-    const q = s.kind === "lying" ? perSlot[s.slot] : extent;
-    return { scale: s.kind === "lying" ? Math.min(scale, fit(q)) : scale, cx: (q.minX + q.maxX) / 2, minY: q.minY };
+    // `own`: a clip that ends lying down (Death) is placed by its own extent too
+    const alone = s.kind === "lying" || s.own;
+    const q = alone ? perSlot[s.slot] : extent;
+    return { scale: alone ? Math.min(scale, fit(q)) : scale, cx: (q.minX + q.maxX) / 2, minY: q.minY };
   };
   const frame = (f) => {
     camera.left = f.cx - SIZE / 2 / f.scale;
