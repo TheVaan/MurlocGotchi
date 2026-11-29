@@ -16,6 +16,7 @@ pub mod assets;
 pub mod battery;
 pub mod console;
 pub mod creature_meta;
+pub mod effects;
 pub mod fb;
 pub mod fishing;
 pub mod format;

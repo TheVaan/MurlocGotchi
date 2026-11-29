@@ -1535,3 +1535,17 @@ fn the_meta_file_is_part_of_what_is_loaded_for_a_creature() {
     let (now, later) = preload_plan(Some(&g), a);
     assert!(!now.iter().any(|p| p.ends_with("meta.mgm")) && later.iter().any(|p| p == "spr/b0meta.mgm"));
 }
+
+#[test]
+fn a_sleeper_gets_the_zzz_and_the_screen_redraws_where_they_rise() {
+    let mut r = Rig::start_hatched(0);
+    let awake = r.render(false);
+    r.tap(action_icon(3)); // light off
+    assert!(r.game().sleeping);
+    let asleep = r.render(false);
+    let z = crate::effects::SLEEP_Z_AREA;
+    let differs = (z.y..z.y + z.h).any(|y| (z.x..z.x + z.w).any(|x| asleep.get(x, y) != awake.get(x, y)));
+    assert!(differs, "the Zzz show in their area");
+    let area = r.app.animated_area(r.now_ms).expect("a sleeper still moves (the Zzz)");
+    assert!(area.contains(z.x, z.y) && area.contains(z.x + z.w - 1, z.y + z.h - 1), "{area:?}");
+}

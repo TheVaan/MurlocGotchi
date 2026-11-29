@@ -832,6 +832,10 @@ impl App {
                     // a low need blinks its icon at the top
                     r = bounds(r, Rect::new(need_icon(0).x, need_icon(0).y, need_icon(3).x + ICON - need_icon(0).x, ICON));
                 }
+                if g.sleeping {
+                    // the Zzz rise above the sleeper
+                    r = bounds(r, crate::effects::SLEEP_Z_AREA);
+                }
                 if g.evolution_offered() {
                     r = bounds(r, EVOLVE_BUTTON.inflate(10));
                 }
