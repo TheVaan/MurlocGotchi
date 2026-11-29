@@ -20,11 +20,12 @@ Besprochen am 2026-11-29 nach dem Merge von PR #21. Grundlage ist `03-features-u
 | Schritt | Inhalt | Prüfung |
 |---|---|---|
 | A0 | **Spielwerte-Tabelle** `10-spielwerte-phase-2.md`: Attribute, Veranlagung, abgeleitete Werte (LP, Mana, Krit, Ausweichen), Training, Spezialisierung, aus TamaPoke belegt; vom Auftraggeber abnehmen lassen | Abnahme |
-| A1 | **Datenmodell und Speicherformat v2:** 5 Attribute, Veranlagung 1 bis 5 je Attribut (beim Schlüpfen gewürfelt), Trainingspunkte; `FORMAT_VERSION` auf 2, Umstellung v1 → v2 für bestehende Spielstände (Veranlagung nachwürfeln, Training 0). **Ab hier ist die Meldung „Spielstand neuerer Version“ erstmals echt gefragt:** ältere Firmware trifft auf v2 | Host-Tests, Umstellungstest, einmal am Board (Spielstand von v1 laden) |
+| A1 | **Erfahrung und Level:** neues Feld `xp`, Level aus Erfahrung (100 je Level), Zeit gibt 1 Punkt je 15 Minuten; Baby → Murloc ab Level 5 | Host-Tests, 20-Stunden-Durchlauf im Simulator |
+| A1b | **Datenmodell und Speicherformat v2:** 5 Attribute, Veranlagung (IV 8 bis 31, beim Schlüpfen gewürfelt), Training, `xp`; `FORMAT_VERSION` auf 2, **keine Umstellung von v1** (es gibt keine Spielstände; ein v1-Eintrag wird nicht gelesen, das Gerät startet neu). **Ab hier ist die Meldung „Spielstand neuerer Version“ erstmals echt gefragt:** ältere Firmware trifft auf v2 | Host-Tests, einmal am Board (neue Firmware gegen den Stand v1 im Flash) |
 | A2 | **Abgeleitete Werte und Ausdauer passiv** (alle Bedürfnisse ≥ 60 und Schlaf) | Host-Tests |
-| A3 | **Training:** vier Spiele als weitere Einträge der Spiele-Liste (Platz für 3, die Liste braucht dafür **Blättern** oder ein eigenes Trainingsmenü): Schlagsack (Stärke), Reaktionstest (Beweglichkeit), Runen-Memory (Intelligenz), Meditation (Willenskraft); jedes Spiel ein eigener Commit, Logik wie `ui::fishing` getrennt testbar | Host-Tests, Simulator-Szenario, Board |
-| A4 | **Spezialisierung:** Stufe nach Murloc, angeboten mit der höchsten Paarsumme, bei Abstand unter 10 % wählbar, „Form behalten“; Anzeige der Attribute (Bildschirm, Sterne) | Host-Tests, Simulator |
-| A5 | Attribut-Bildschirm und Anzeige der Veranlagung in Sternen | Simulator, Board |
+| A3 | **Training:** vier Spiele in der Liste hinter dem Controller: Schlagsack (Stärke), **„Fische fangen“ wird das Beweglichkeitstraining** (kleinere Freude-Werte, ersetzt den Reaktionstest von TamaPoke), Runen-Memory (Intelligenz), Meditation (Willenskraft); die Liste bekommt dafür niedrigere Zeilen (Platz für 4 Spiele und „Zurück“), ab dem fünften Spiel wird geblättert; jedes Spiel ein eigener Commit, Logik wie `ui::fishing` getrennt testbar | Host-Tests, Simulator-Szenario, Board |
+| A4 | **Spezialisierung ab Level 10:** angeboten mit der höchsten Paarsumme, bei Abstand unter 10 % wählbar, „Form behalten“ | Host-Tests, Simulator |
+| A5 | Attribut-Bildschirm: je Attribut der Wert und **Training x / Limit** (statt Sterne) | Simulator, Board |
 
 Zurückgestellt: Würfe des nächsten Eis aus Pflege und Streak (braucht Enden und Abschied, Phase 3).
 
@@ -32,7 +33,7 @@ Zurückgestellt: Würfe des nächsten Eis aus Pflege und Streak (braucht Enden u
 | Schritt | Inhalt | Prüfung |
 |---|---|---|
 | B0 | **Klären mit dem Nutzer:** Pfad der WoW-Installation (für den MCP), Ort der `wow.export`-Ausgaben, welche Modelle es für Erwachsene, Spezialisierungen und Gegner gibt (offene Punkte in `04-client-check.md`) | Antworten |
-| B1 | **Spike:** ein Baby-Murloc von `wow.export` bis auf die Karte: glTF in three.js laden, Frames offscreen rendern (fester Ausschnitt über alle Animationen, Fußanker), Encoder als WebAssembly, Datei per USB kopieren, im Spiel sehen | am Board |
+| B1 | **Spike:** der Baby-Murloc von `wow.export` (liegt bereits unter `C:\Users\Janva\wow.export\creature\murloc\`, außerhalb des Repos) bis auf die Karte: glTF in three.js laden, Frames offscreen rendern (fester Ausschnitt über alle Animationen, Fußanker), Encoder als WebAssembly, Datei per USB kopieren, im Spiel sehen | am Board |
 | B2 | **Metadaten je Kreatur** (Ausschnitt, Fußanker, Mund-Position, Bildrate) in einer Begleitdatei statt Konstanten im Code: `layout::CREATURE_ANIM`, `CREATURE_BODY` und `food_flight` sind heute auf den Platzhalter-Murloc geeicht | Host-Tests gegen die Datei |
 | B3 | **Slot-Zuordnung** über das Namensschema `<modell>_<skin>`, Zuordnung der Animationsnamen (Tabelle in `04-client-check.md`), Statusliste, Miniaturen | Browser-Test |
 | B4 | **Icons** (PNG → `.mgi`), **Sounds** (OGG → 16 kHz mono → `.mgs`), **Hintergründe** (Kreis-Zuschnitt, Nachtvariante automatisch) | Browser-Test, Board |
@@ -60,7 +61,7 @@ Danach, je ein Paket: Fähigkeiten der Spezialisierungen, Rare Spawns, Bestiariu
 5. Jedes Paket auf einem frischen Branch von `origin/main`, ein PR je Block, keine gestapelten PRs.
 
 ## Offene Fragen an den Auftraggeber
-- Pfad der WoW-Installation und Ort der bisherigen `wow.export`-Ausgaben?
-- Spiele-Liste: Blättern oder getrenntes Trainingsmenü?
-- Kämpfe: Eintrag in der Spiele-Liste oder eigenes Symbol?
-- Bestehende Spielstände (v1): Veranlagung einfach nachwürfeln, oder zurücksetzen?
+- Spielwerte: Abnahme der Punkte E8 bis E10 in `10-spielwerte-phase-2.md` (die übrigen sind am 2026-11-29 beantwortet).
+- Kämpfe: Eintrag in der Spiele-Liste oder eigenes Symbol? (erst mit Block C)
+
+Beantwortet: Pfade (WoW `G:\World of Warcraft\`, `wow.export` in `G:\wow.export\`, Exporte in `C:\Users\Janva\wow.export\`); keine Umstellung alter Spielstände; Fische fangen wird Beweglichkeitstraining.
