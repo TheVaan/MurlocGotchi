@@ -61,7 +61,7 @@ Neue Felder: Veranlagung und Training je fünf Attribute, Spezialisierung (keine
 
 ## Entscheidungen für den Auftraggeber (mit Empfehlung)
 - **E1 Sterne:** Sterne als Anzeige des IV (Tabelle oben) oder rohe Zahlen wie TP? *Empfehlung:* Sterne, mit Zahl im Detailbildschirm.
-- **E2 Basis 10 und Paarbonus +10:** passt die Größenordnung (Level 16, Veranlagung 20, ohne Training: Basis 10 + 16 + 3 = 29; mit vollem Training bis ~129)? *Empfehlung:* so beginnen, im Simulator nachsehen und anpassen.
+- **E2 Basis 10 und Paarbonus +10:** passt die Größenordnung (Level 16, Veranlagung 20, ohne Training: Basis 10 + 16 + 3 = 29; mit vollem Training, Cap 89: 118; bei Level 100: 219)? *Empfehlung:* so beginnen, im Simulator nachsehen und anpassen.
 - **E3 Spezialisierungslevel 32** (bei TP 32 bis 36 für zweite Formen) und **Paarbonus**: einverstanden?
 - **E4 Neue Trainingsspiele:** Runen-Memory und Meditation sind ohne TP-Vorlage; die Gewinnformeln oben sind Vorschläge.
 - **E5 Bestehende Spielstände (v1):** Veranlagung beim Laden würfeln (Bonus aus der Bindung) oder zurücksetzen? *Empfehlung:* würfeln, damit niemand sein Tier verliert.
