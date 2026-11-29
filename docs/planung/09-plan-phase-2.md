@@ -64,12 +64,20 @@ Nicht verwenden: die `PetBattle*`-Clips (sehen aus wie Kopien der Basis-Clips; d
 | A4.4 | **Overlays und Tönen in der Oberfläche:** Zzz, Sterne, Krümel, Blasen, Schild als eigene Zeichnung über dem Murloc; Grünstich für „krank“; optional Hin-und-her-Abspielen (Ping-Pong) für den Leerlauf, das halbiert dessen Speicher | Host-Tests, Simulator, Board |
 | A4.5 | **Kampf-Slots** `attack`, `hurt`, `defend`, `cast`, `defeat` (Death verdichtet, letztes Bild gehalten) und `stun` aus den Baby-Clips; Slot-Namen und Posen als Typen in `ui`, bis Block C Platzhalter | Host-Tests |
 | A4.6 | **Trainings-Slots:** Schlagsack, Runen-Memory, Fische (siehe Tabelle) und die Meditation (vorerst Stand plus Leuchten) | Simulator |
-| A4.7 | **Export des erwachsenen Murlocs (Aufgabe des Nutzers)** und Neuzuordnung der Slots mit den echten Clips (siehe unten) | Importer-Prüfung, Board |
+| A4.7 | **Export des erwachsenen Murlocs** (am 2026-11-29 erledigt, siehe „Stand der Exporte“) und Neuzuordnung der Slots für den Erwachsenen | Importer-Prüfung, Board |
 | A4.8 | **Ein Gegnermodell als Stichprobe** (zum Beispiel Wolf oder Keiler): welche der Clips Schlafen, Liegen, Essen, Angriff, Treffer gibt es? Danach eine Slot-Vorlage für Gegner | Importer-Prüfung |
 
 **Bilder und Größe:** Ein Bild kostet rund 19 KB, das Kopieren läuft mit etwa 42 KB/s (0,45 s je Bild). Richtwerte je Slot: idle 4 bis 6 Bilder bei 5/s (mit Ping-Pong), eat 6 bei 6/s, play 8 bis 10 bei 10/s, sleep 1 bis 2, sad 2 bis 4 bei 4/s, hatch 8 bei 8/s, attack 8 bei 10/s, hurt 5 bei 10/s, defend 1 bis 2, cast 6 bei 8/s, defeat 10 bei 5/s. Das sind rund 34 Bilder (650 KB, etwa 15 s) für einen Baby-Satz, etwa 30 Bilder für einen Erwachsenen-Kampfsatz und etwa 26 für einen Gegner (6 Gegner: etwa 72 s). Gegner dürfen kleiner sein (160 × 160 braucht 44 % der Fläche), das hängt vom Kampfbild ab (Block C).
 
 **Welche Clips der Nutzer beim Erwachsenen (und beim Gegner) suchen soll** (Quelle der Nummern: wowdev.wiki, M2/AnimationList; bestätigt sind nur Stand 0, Death 1, Stun 14 und Cower 225, **ob das Modell die anderen wirklich hat, ist ungeprüft**): EmoteEat 61, EmoteSleep 71, SleepDown 99, Sleep 100, SleepUp 101, SitGroundDown 96, SitGround 97, SitGroundUp 98, KneelStart 114, KneelLoop 115, KneelEnd 116, EmoteRoar 74, BattleRoar 55, Dead 6 (Liegeschleife nach Death), ShieldBlock 24, ParryUnarmed 20, Dodge 30, CombatCritical 10, ReadySpellDirected 51, SpellCastDirected 53, EmoteCry 77, EmoteLaugh 70. Ein zweiter Export des Baby-Murlocs bringt nichts, er enthält schon alle 26 Clips.
+
+**Stand der Exporte (2026-11-29, `C:/Users/Janva/wow.export/creature/`, 12 Modelle, alle Clip-Namen aus den glTF-Dateien gelesen):**
+- `murloc/babymurloc_murlocbaby<Farbe>`: **6 Farben** (blue, green, orange, pink, purple, white), jeweils dieselben 26 Clips wie oben.
+- `murloc/murloc_sahauginskin<Farbe>`: der **Erwachsene in 5 Farben** (Grundfarbe, blue, gray, orange, white), 32 Clips: Stand, ReadyUnarmed, Walk, Run, Sprint, Cower, Death, AttackUnarmed (2 Varianten), Attack1H/2H, AttackThrown, CombatCritical, CombatWound, StandWound, SpellCast, Special1H/2H/Unarmed, Stun, Swim, SwimIdle, HandsClosed, Hold/Load/ReadyThrown, Drown, Drowned. **Kein EmoteDance, kein Essen, Schlafen, Sitzen, Knien, Brüllen.**
+- `murlocblueblack/murlocblueblack_3987167`: ein dunkles Murloc-Modell mit leuchtend blauen Zeichnungen, **51 Clips**, darunter mehrere Angriffe, EmoteDance, EmoteFlex, Jump, ChannelCast, ReadySpell, CustomSpell01 bis 04, Mount. Wofür es im Spiel taugt (zum Beispiel als Variante für eine Spezialisierung), ist noch nicht entschieden; ein Teil seiner Clips (Jump, Mount) vergrößert den Bildausschnitt stark.
+- **Keines der 12 Modelle enthält SitGround, Sleep, EmoteEat, Kneel oder Roar.** Ein Murloc-Modell hat diese Clips also nicht (NPC-Modelle enthalten nur, was sie brauchen); ein weiterer Export desselben Modells ändert daran nichts. Folge: die Meditation bleibt **Stand plus Leuchten** (kein Export von SitGround nötig).
+
+**Zuordnung für den Erwachsenen** (aus dem Kontaktbogen): Leerlauf = Stand (kaum bewegt); Spielen/Freude = SpecialUnarmed (ein Sprung; EmoteDance fehlt); Traurig/Krank = Stun (gebeugt, statisch), **nicht** Cower (beim Erwachsenen ein hastiges Laufen); Schlafen und K.o. = letztes Bild von Death (liegt); Treffer = CombatWound oder StandWound; Angriff = AttackUnarmed, Attack1H, CombatCritical; Zaubern = SpellCast; Kampf-Leerlauf = ReadyUnarmed.
 
 **Auch mit mehr Exporten offen:** geschlossene Augen (sie sind in die Textur gemalt; wäre ein eigenes Teilprojekt mit Texturbearbeitung), Kauen beim Baby, Sitzen und Meditieren beim Baby, Verteidigen beim Baby, und ob jeder Gegner einen Liege- und Sterbe-Clip hat.
 
@@ -107,8 +115,9 @@ Danach, je ein Paket: Fähigkeiten der Spezialisierungen, Rare Spawns, Bestiariu
 ## Offene Fragen an den Auftraggeber
 - Spielwerte: **abgenommen** am 2026-11-29 (`10-spielwerte-phase-2.md`, einschließlich E8 bis E10).
 - Kämpfe: Eintrag in der Spiele-Liste oder eigenes Symbol? (erst mit Block C)
-- Meditation: Sitzen (Export von SitGround beim Erwachsenen) oder genügt Stand mit Leuchten? (vor A3)
+- ~~Meditation: Sitzen oder Stand mit Leuchten?~~ Beantwortet durch die Exporte: keines der Murloc-Modelle hat SitGround, also Stand mit Leuchten.
+- **Hautfarben:** das Spiel kennt 2 Hautfarben, exportiert sind 6 (Baby) und 5 (Erwachsener). Alle nutzen (Schlüpfen würfelt unter den auf der Karte vorhandenen Farben, der Nutzer wählt im Importer, welche er installiert; jede Farbe kostet rund 15 s Kopieren je Stufe) oder bei 2 bleiben?
 - Kampfbild: wie groß sind die Kreaturen (zwei Sprites nebeneinander), dürfen Gegner 160 × 160 sein? Welche Gegnertypen zuerst? (erst mit Block C)
-- Aufgabe für den Nutzer: den erwachsenen Murloc (und später einen Gegner) mit wow.export exportieren (A4.7, A4.8)
+- Aufgabe für den Nutzer: später einen Gegner (zum Beispiel Wolf oder Keiler) mit wow.export exportieren (A4.8); der Erwachsene ist erledigt
 
 Beantwortet am 2026-11-29 (A4): offene Augen beim Schlafen sind in Ordnung, Hautfarbe 1 fällt auf 0 zurück. Beantwortet: Pfade (WoW `G:\World of Warcraft\`, `wow.export` in `G:\wow.export\`, Exporte in `C:\Users\Janva\wow.export\`); keine Umstellung alter Spielstände; Fische fangen wird Beweglichkeitstraining.
