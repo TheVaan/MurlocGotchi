@@ -40,8 +40,8 @@ fi
 cd "$REPO"
 cargo run --release -q -p murlocgotchi-gen-assets -- assets/build
 
-# The same files one by one, for the copy over USB (the page fetches them and sends them to the
-# board), with a list of their paths and sizes.
+# The files one by one, for the copy over USB (the page fetches them and sends them to the board),
+# with a list of their paths and sizes.
 mkdir -p "$DIST/assets"
 (cd assets/build && cp -r bg spr icons snd font "$DIST/assets/")
 python3 - "$DIST/assets" <<'PY'
