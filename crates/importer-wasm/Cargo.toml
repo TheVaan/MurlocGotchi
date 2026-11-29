@@ -1,0 +1,13 @@
+[package]
+name = "murlocgotchi-importer-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The encoder of the web importer: RGBA frames to the .mgi format, as WebAssembly"
+
+[lib]
+# cdylib for the browser (wasm32), rlib so the tests run on the host
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+murlocgotchi-assets-format = { path = "../assets-format", features = ["encode"] }

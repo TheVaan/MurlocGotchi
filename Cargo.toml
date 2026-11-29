@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/assets-format", "crates/hw-drivers", "crates/gen-assets", "crates/ui", "crates/sim", "crates/transfer", "crates/fatfmt"]
+members = ["crates/core", "crates/assets-format", "crates/hw-drivers", "crates/gen-assets", "crates/ui", "crates/sim", "crates/transfer", "crates/fatfmt", "crates/importer-wasm"]
 # The firmware needs the Xtensa toolchain (espup) and is built on its own.
 exclude = ["firmware"]
 
