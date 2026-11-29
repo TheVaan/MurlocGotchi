@@ -111,12 +111,14 @@ pub fn menu_row(i: usize) -> Rect {
 }
 
 /// How many games the list of games has room for, besides its "back" row at the end.
-pub const GAME_SLOTS: usize = 3;
+pub const GAME_SLOTS: usize = 4;
 
 /// Rows of the list of games: the games from the top, then "back". The title sits above them,
-/// below the stage line of the main screen that shows dimmed behind the list.
+/// below the stage line of the main screen that shows dimmed behind the list. The rows are 44 px
+/// high with 8 px between them, so four games and "back" fit; the last one ends at y = 424, where
+/// the panel is still 266 px wide.
 pub fn games_row(i: usize) -> Rect {
-    Rect::new(108, 172 + i as i32 * 66, 250, 54)
+    Rect::new(108, 172 + i as i32 * 52, 250, 44)
 }
 
 /// Rows of the choice of a specialization: up to three, then "later" (so four at most).
@@ -244,6 +246,22 @@ mod tests {
         assert!(row_left(r).contains(r.x + 5, r.y + 5));
         assert!(row_right(r).contains(r.x + r.w - 5, r.y + 5));
         assert!(!row_left(r).contains(r.center_x(), r.y + 5));
+    }
+
+    #[test]
+    fn the_list_of_games_has_four_rows_and_back_that_do_not_overlap_and_end_on_the_panel() {
+        assert_eq!(GAME_SLOTS, 4);
+        for i in 0..GAME_SLOTS {
+            assert!(games_row(i).y + games_row(i).h <= games_row(i + 1).y, "row {i} touches the next");
+        }
+        let last = games_row(GAME_SLOTS);
+        assert_eq!(last.y + last.h, 424);
+        assert!(games_row(0).h >= 44, "big enough for a finger");
+        // the title (scale 4, from y = 130) ends above the first row
+        assert!(130 + 9 * 4 < games_row(0).y);
+        // at its lower edge the panel is wide enough with some room to spare
+        let half_width = (233.0f32 * 233.0 - ((last.y + last.h - 233) as f32).powi(2)).sqrt();
+        assert!(half_width > (last.w / 2) as f32 + 5.0, "{half_width}");
     }
 
     #[test]
