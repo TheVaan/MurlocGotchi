@@ -7,7 +7,7 @@ use crate::layout::*;
 use crate::render::effective_skin;
 use alloc::vec::Vec;
 use murlocgotchi_core::values::SKIN_POOL_ALL;
-use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage};
+use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage, Training};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::DateTime;
 
@@ -663,16 +663,16 @@ impl App {
         }
     }
 
-    /// Give the result of the fishing game to the game, once: needs, weight, bond.
+    /// Give the result of the fishing game to the game, once: needs, weight, bond, experience, agility.
     fn settle_fishing(&mut self, ev: &mut Vec<Event>) {
         if self.fishing_settled {
             return;
         }
         let (Some(f), Some(game)) = (self.fishing.as_ref(), self.game.as_mut()) else { return };
         self.fishing_settled = true;
-        if let Ok(out) = game.play_result(f.score()) {
-            self.fishing_heart = out.heart;
-            ev.push(Event::Sound(if out.heart { "favorite" } else { "menu" }));
+        if let Ok(t) = game.train(Training::Fishing, f.score()) {
+            self.fishing_heart = t.outcome.heart;
+            ev.push(Event::Sound(if t.outcome.heart { "favorite" } else { "menu" }));
             ev.push(Event::Save);
         }
     }

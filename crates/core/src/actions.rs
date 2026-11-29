@@ -1,12 +1,16 @@
 //! What the player can do: feed, play, clean, caress, send to bed or wake, tap the egg.
 //!
-//! Numbers: `docs/planung/05-spielwerte-phase-1.md`. An action that does not apply (the murloc is an
+//! Numbers: `docs/planung/05-spielwerte-phase-1.md` (the training games: `10-spielwerte-phase-2.md`,
+//! see [`training`]). An action that does not apply (the murloc is an
 //! egg or asleep, it is full) returns an [`ActionError`] and changes nothing.
 use crate::attributes::Attribute;
 use crate::battle::BattleOutcome;
 use crate::game::{Game, SleepOrigin, Stage};
 use crate::rng::Rng;
 use crate::values::*;
+
+mod training;
+pub use training::{Costs, Trained, Training, TRAIN_HEART_GAIN, TRAIN_MAX_GAIN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionError {
@@ -132,12 +136,12 @@ impl Game {
     }
 
     /// Whether the mini game may be started now (not in the egg, not asleep): the same check
-    /// [`play_result`](Self::play_result) makes, so the game is not entered only to be refused at the end.
+    /// [`train`](Self::train) makes, so the game is not entered only to be refused at the end.
     pub fn can_play(&self) -> Result<(), ActionError> {
         self.require_awake_baby()
     }
 
-    /// Play without the mini game (a fixed gain); the screens use the mini game instead.
+    /// Play without a mini game (a fixed gain); the screens use the training games instead.
     pub fn play(&mut self) -> Result<Outcome, ActionError> {
         self.require_awake_baby()?;
         self.needs.joy = gain(self.needs.joy, PLAY_JOY_GAIN);
@@ -146,23 +150,6 @@ impl Game {
         self.add_bond(PLAY_BOND_GAIN);
         self.register_care();
         Ok(Outcome { heart: true, ..Outcome::default() })
-    }
-
-    /// The result of the mini game: `score` = fish caught. Leaving early keeps what was earned,
-    /// so any score (also 0) is applied. Trains nothing.
-    pub fn play_result(&mut self, score: u32) -> Result<Outcome, ActionError> {
-        self.require_awake_baby()?;
-        let score = score.min(1000);
-        let joy = PLAY_GAME_JOY_BASE as u32 + (2 * score).min(PLAY_GAME_JOY_MAX);
-        self.needs.joy = gain(self.needs.joy, joy as u8);
-        let energy_cost = (PLAY_GAME_ENERGY_BASE + score / 2).min(100) as u8;
-        self.needs.energy = lower_to(self.needs.energy, energy_cost, PLAY_GAME_FLOOR);
-        self.needs.food = lower_to(self.needs.food, PLAY_GAME_FOOD_COST, PLAY_GAME_FLOOR);
-        let burn = (score * PLAY_GAME_WEIGHT_BURN).min(100) as u8;
-        self.weight = self.weight.saturating_sub(burn);
-        self.add_bond(PLAY_BOND_GAIN);
-        self.register_care();
-        Ok(Outcome { heart: score >= PLAY_GAME_HEART_SCORE, ..Outcome::default() })
     }
 
     /// Whether a fight may be started now: not in the egg, not asleep, and with at least

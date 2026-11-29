@@ -4,7 +4,7 @@ use crate::fb::{rgb565, H, W};
 use crate::i18n::area_name;
 use crate::layout::*;
 use murlocgotchi_core::values::SKIN_COUNT;
-use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Specialization, Stage, XorShift32};
+use murlocgotchi_core::{Area, Attribute, Game, Language, Needs, Settings, Specialization, Stage, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
@@ -325,19 +325,21 @@ fn swiping_down_leaves_the_game_and_what_was_caught_counts() {
     let ev = r.gesture(Gesture::SwipeDown);
     assert_eq!(r.app.scene(), Scene::Main);
     assert!(has_sound(&ev, "favorite") && ev.contains(&Event::Save));
-    // 5 fish: joy 5 + 10, energy 10 + 2, food 5
-    assert_eq!(r.game().needs, Needs { food: 75, joy: 55, energy: 68, hygiene: 80 });
+    // 5 fish: joy +4, energy -10, food -4; agility trains by 5
+    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!(r.game().training[Attribute::Agility.index()], 5);
     assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
     assert!(r.app.heart_active(r.now_ms).is_some(), "5 fish earn a heart");
 }
 
 #[test]
-fn leaving_at_once_still_gives_the_base_of_the_result() {
+fn leaving_at_once_still_gives_the_costs_of_the_game_and_no_training() {
     let mut r = Rig::start_hatched(0);
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
     r.start_fishing();
     r.gesture(Gesture::SwipeDown);
-    assert_eq!(r.game().needs, Needs { food: 75, joy: 45, energy: 70, hygiene: 80 });
+    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!(r.game().training, [0; 5]);
     assert!(r.app.heart_active(r.now_ms).is_none());
 }
 
@@ -353,7 +355,8 @@ fn a_game_that_runs_to_its_end_pays_once_and_shows_the_results_first() {
     assert_eq!(saves, 1, "the result is given once");
     let score = r.app.fishing().unwrap().score();
     assert!(score >= 16, "tapping every fish should reach the cap: {score}");
-    assert_eq!(r.game().needs.joy, 35, "the most a game gives");
+    assert_eq!(r.game().needs.joy, 4, "a game gives 4 joy");
+    assert_eq!(r.game().training[Attribute::Agility.index()], 18, "the most one game trains");
     let after = r.game().needs;
     // a tap right away is the one that caught the last fish: it does not skip the results
     r.tap(SCREEN);

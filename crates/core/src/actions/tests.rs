@@ -94,53 +94,6 @@ fn the_simple_play_form_gives_joy_and_costs_energy_and_food() {
     assert!(out.heart);
 }
 
-#[test]
-fn the_mini_game_joy_is_5_plus_2_per_point_up_to_35() {
-    let joy_after = |score: u32| {
-        let mut g = baby();
-        g.needs = needs(80, 40, 80, 80);
-        g.play_result(score).unwrap();
-        g.needs.joy
-    };
-    assert_eq!(joy_after(0), 45);
-    assert_eq!(joy_after(10), 65);
-    assert_eq!(joy_after(15), 75);
-    assert_eq!(joy_after(16), 75, "capped at +35 in total");
-    assert_eq!(joy_after(500), 75);
-}
-
-#[test]
-fn the_mini_game_costs_energy_and_food_but_never_below_5() {
-    let mut g = baby();
-    g.needs = needs(80, 40, 80, 80);
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (65, 75)); // energy -(10 + 10/2)
-
-    let mut g = baby();
-    g.needs = needs(8, 40, 8, 80);
-    g.play_result(0).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (5, 5));
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (5, 5), "already at the floor stays there");
-
-    let mut g = baby();
-    g.needs = needs(3, 40, 2, 80);
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (2, 3), "a value under the floor is not raised");
-}
-
-#[test]
-fn the_mini_game_burns_weight_and_shows_a_heart_from_5_points() {
-    let mut g = baby();
-    g.weight = 30;
-    assert!(!g.play_result(4).unwrap().heart);
-    assert_eq!(g.weight, 22);
-    assert!(g.play_result(5).unwrap().heart);
-    assert_eq!(g.weight, 12);
-    g.play_result(20).unwrap();
-    assert_eq!(g.weight, 0);
-}
-
 // ---- clean, caress ----
 
 #[test]
@@ -184,7 +137,7 @@ fn an_egg_refuses_every_care_action_and_changes_nothing() {
     assert_eq!(g.feed(0), Err(ActionError::IsEgg));
     assert_eq!(g.feed_candy(), Err(ActionError::IsEgg));
     assert_eq!(g.play(), Err(ActionError::IsEgg));
-    assert_eq!(g.play_result(10), Err(ActionError::IsEgg));
+    assert_eq!(g.train(Training::Fishing, 10), Err(ActionError::IsEgg));
     assert_eq!(g.can_play(), Err(ActionError::IsEgg));
     assert_eq!(g.caress(), Err(ActionError::IsEgg));
     assert_eq!(g.clean(), Err(ActionError::IsEgg));
@@ -200,7 +153,7 @@ fn a_sleeping_murloc_refuses_feeding_playing_and_stroking() {
     assert_eq!(g.feed(0), Err(ActionError::Asleep));
     assert_eq!(g.feed_candy(), Err(ActionError::Asleep));
     assert_eq!(g.play(), Err(ActionError::Asleep));
-    assert_eq!(g.play_result(10), Err(ActionError::Asleep));
+    assert_eq!(g.train(Training::Fishing, 10), Err(ActionError::Asleep));
     assert_eq!(g.can_play(), Err(ActionError::Asleep));
     assert_eq!(g.caress(), Err(ActionError::Asleep));
     assert_eq!(g, before);

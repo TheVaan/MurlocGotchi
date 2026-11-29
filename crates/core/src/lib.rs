@@ -20,7 +20,7 @@ pub mod specialization;
 pub mod time;
 pub mod values;
 
-pub use actions::{ActionError, FightReward, Outcome};
+pub use actions::{ActionError, Costs, FightReward, Outcome, Trained, Training};
 pub use attributes::Attribute;
 pub use specialization::{Offer as SpecializationOffer, Specialization};
 pub use battle::{Battle, BattleAction, BattleOutcome, Side, Strike, TurnReport};

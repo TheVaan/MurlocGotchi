@@ -124,17 +124,8 @@ pub const PLAY_JOY_GAIN: u8 = 25;
 pub const PLAY_ENERGY_COST: u8 = 10;
 pub const PLAY_FOOD_COST: u8 = 5;
 pub const PLAY_BOND_GAIN: u8 = 2;
-/// Mini game: joy is `PLAY_GAME_JOY_BASE + 2 * score`, at most `PLAY_GAME_JOY_BASE + PLAY_GAME_JOY_MAX`.
-pub const PLAY_GAME_JOY_BASE: u8 = 5;
-pub const PLAY_GAME_JOY_MAX: u32 = 30;
-pub const PLAY_GAME_ENERGY_BASE: u32 = 10;
-/// Playing never drains energy or food below this.
+/// Training games never drain energy or food below this (the costs are in `actions::training`).
 pub const PLAY_GAME_FLOOR: u8 = 5;
-pub const PLAY_GAME_FOOD_COST: u8 = 5;
-/// A score from this on shows a heart.
-pub const PLAY_GAME_HEART_SCORE: u32 = 5;
-/// Weight burnt per score point.
-pub const PLAY_GAME_WEIGHT_BURN: u32 = 2;
 pub const CLEAN_BOND_GAIN: u8 = 1;
 pub const CARESS_JOY_GAIN: u8 = 5;
 pub const CARESS_BOND_GAIN: u8 = 1;
