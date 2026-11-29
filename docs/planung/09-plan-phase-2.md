@@ -24,10 +24,54 @@ Besprochen am 2026-11-29 nach dem Merge von PR #21. Grundlage ist `03-features-u
 | A1b | **Datenmodell und Speicherformat v2:** 5 Attribute, Veranlagung (IV 8 bis 31, beim Schlüpfen gewürfelt), Training, `xp`; `FORMAT_VERSION` auf 2, **keine Umstellung von v1** (es gibt keine Spielstände; ein v1-Eintrag wird nicht gelesen, das Gerät startet neu). **Ab hier ist die Meldung „Spielstand neuerer Version“ erstmals echt gefragt:** ältere Firmware trifft auf v2 | Host-Tests, einmal am Board (neue Firmware gegen den Stand v1 im Flash) |
 | A2 | **Abgeleitete Werte und Ausdauer passiv** (alle Bedürfnisse ≥ 60 und Schlaf) | Host-Tests |
 | A3 | **Training:** vier Spiele in der Liste hinter dem Controller: Schlagsack (Stärke), **„Fische fangen“ wird das Beweglichkeitstraining** (kleinere Freude-Werte, ersetzt den Reaktionstest von TamaPoke), Runen-Memory (Intelligenz), Meditation (Willenskraft); die Liste bekommt dafür niedrigere Zeilen (Platz für 4 Spiele und „Zurück“), ab dem fünften Spiel wird geblättert; jedes Spiel ein eigener Commit, Logik wie `ui::fishing` getrennt testbar | Host-Tests, Simulator-Szenario, Board |
-| A4 | **Spezialisierung ab Level 10:** angeboten mit der höchsten Paarsumme, bei Abstand unter 10 % wählbar, „Form behalten“ | Host-Tests, Simulator |
-| A5 | Attribut-Bildschirm: je Attribut der Wert und **Training x / Limit** (statt Sterne) | Simulator, Board |
+| A4 | **Fehlende Animationen und Zustände** der Kreaturen: Zuordnung der vorhandenen Clips, neue Slots (Essen, Schlafen, Krank, Schlüpfen, Kampf), Overlays, Hautfarben-Rückfall, Export des Erwachsenen; Einzelheiten unten | Importer-Prüfung, Simulator, Board |
+| A5 | **Spezialisierung ab Level 10:** angeboten mit der höchsten Paarsumme, bei Abstand unter 10 % wählbar, „Form behalten“ | Host-Tests, Simulator |
+| A6 | Attribut-Bildschirm: je Attribut der Wert und **Training x / Limit** (statt Sterne) | Simulator, Board |
 
 Zurückgestellt: Würfe des nächsten Eis aus Pflege und Streak (braucht Enden und Abschied, Phase 3).
+
+### A4 im Einzelnen: fehlende Animationen und Zustände
+
+Anlass: Das Baby-Modell hat nur 26 Clips und davon keinen für Essen, Schlafen, Sitzen oder Brüllen; der Importer füllt bisher nur `idle`, `play` und `sad` (Stand der Untersuchung: 2026-11-29, ein Kontaktbogen aller 26 Clips wurde gerendert und angesehen). Beschlossen mit dem Auftraggeber am 2026-11-29: **offene Augen beim Schlafen sind vorerst in Ordnung**; **Hautfarbe 1 fällt auf Hautfarbe 0 zurück**, solange es keine eigenen Bilder dafür gibt (halbiert Kopierzeit und Speicher).
+
+**Zuordnung (Baby-Murloc, aus dem Kontaktbogen):**
+| Zustand | Clip | Bewertung |
+|---|---|---|
+| Leerlauf, Kampf-Leerlauf | Stand v0 (Varianten v1 bis v3 selten: Umsehen, Kratzen) | gut |
+| Spielen, Freude, Sieg | EmoteDance | gut |
+| Traurig, hungrig, vernachlässigt | Cower (fast statisch) | gut |
+| Essen | Stand v3 (Mund öffnet sich, Kopf senkt sich) plus Futterflug der Oberfläche | brauchbar |
+| Baden | SwimIdle (aufrecht) plus Blasen; Swim ist waagerecht und taugt nicht | brauchbar |
+| **Schlafen** | **letztes Bild von Death** (liegt flach auf der Seite) oder Stun eingefroren (Kopf hängt), plus Zzz; Augen bleiben offen | brauchbar |
+| Krank, benommen, betäubt | Stun plus Grünstich und Sterne | brauchbar |
+| Schlüpfen | kein Clip: Stand, hochskaliert (0 bis 1,1), mit Schalenteilen | brauchbar, selbst gebaut |
+| Entwicklung | EmoteDance plus weißer Blitz | brauchbar |
+| Schlagsack | AttackUnarmed v1 (Hieb) | gut |
+| Runen-Memory | SpellCast | brauchbar |
+| Fische fangen, Reaktion | Walk oder Stand v2 | brauchbar |
+| Meditation | nichts Passendes (Stand plus Leuchten) | schlecht, siehe offene Frage |
+| Kampf: Angriff, Treffer, Zaubern | AttackUnarmed v0 und v1, CombatWound, SpellCast | gut |
+| Kampf: Verteidigen | Cower als Schutzhaltung plus Schildsymbol | brauchbar |
+| Kampf: K.o. | Death, letztes Bild gehalten | gut |
+Nicht verwenden: die `PetBattle*`-Clips (sehen aus wie Kopien der Basis-Clips; die `.bin`-Größen sind gleich), Drown, Drowned, Run. Das Drehen des ganzen Modells ins Liegen sieht verdreht aus und ist keine Lösung.
+
+**Schritte (je ein Commit, Reihenfolge wie angegeben):**
+| Schritt | Inhalt | Prüfung |
+|---|---|---|
+| A4.1 | **Zuschnitt je Slot mit gemeinsamer Skala und Fußanker**, als Metadaten je Kreatur (zusammen mit B2). Gemessen: ein gemeinsamer Zuschnitt über alle Clips schrumpft die Figur im Leerlauf auf etwa 65 bis 75 % (117 auf 75 Pixel je Einheit) | Importer-Prüfung, Simulator |
+| A4.2 | **Hautfarben-Rückfall und Vorladen:** die Firmware nimmt die Bilder der Hautfarbe 0, wenn die der Hautfarbe 1 fehlen; der Importer schreibt standardmäßig nur einen Satz; beim Start erst Leerlauf laden, den Rest bei Bedarf | Host-Tests, Board |
+| A4.3 | **Neue Slots im Importer:** `eat` (Stand v3), `sleep` (Death-Endbild, 1 bis 2 Bilder), `sick` (Stun), `hatch` (Stand skaliert), `evolve` (EmoteDance plus Blitz); Optionen je Slot: Haltebild (letztes Bild bleibt), Zeitverdichtung (zum Beispiel 10 Bilder statt 3,9 s), Rückwärts; dazu die Pose `Sick` in `ui` | Importer-Prüfung, Simulator |
+| A4.4 | **Overlays und Tönen in der Oberfläche:** Zzz, Sterne, Krümel, Blasen, Schild als eigene Zeichnung über dem Murloc; Grünstich für „krank“; optional Hin-und-her-Abspielen (Ping-Pong) für den Leerlauf, das halbiert dessen Speicher | Host-Tests, Simulator, Board |
+| A4.5 | **Kampf-Slots** `attack`, `hurt`, `defend`, `cast`, `defeat` (Death verdichtet, letztes Bild gehalten) und `stun` aus den Baby-Clips; Slot-Namen und Posen als Typen in `ui`, bis Block C Platzhalter | Host-Tests |
+| A4.6 | **Trainings-Slots:** Schlagsack, Runen-Memory, Fische (siehe Tabelle) und die Meditation (vorerst Stand plus Leuchten) | Simulator |
+| A4.7 | **Export des erwachsenen Murlocs (Aufgabe des Nutzers)** und Neuzuordnung der Slots mit den echten Clips (siehe unten) | Importer-Prüfung, Board |
+| A4.8 | **Ein Gegnermodell als Stichprobe** (zum Beispiel Wolf oder Keiler): welche der Clips Schlafen, Liegen, Essen, Angriff, Treffer gibt es? Danach eine Slot-Vorlage für Gegner | Importer-Prüfung |
+
+**Bilder und Größe:** Ein Bild kostet rund 19 KB, das Kopieren läuft mit etwa 42 KB/s (0,45 s je Bild). Richtwerte je Slot: idle 4 bis 6 Bilder bei 5/s (mit Ping-Pong), eat 6 bei 6/s, play 8 bis 10 bei 10/s, sleep 1 bis 2, sad 2 bis 4 bei 4/s, hatch 8 bei 8/s, attack 8 bei 10/s, hurt 5 bei 10/s, defend 1 bis 2, cast 6 bei 8/s, defeat 10 bei 5/s. Das sind rund 34 Bilder (650 KB, etwa 15 s) für einen Baby-Satz, etwa 30 Bilder für einen Erwachsenen-Kampfsatz und etwa 26 für einen Gegner (6 Gegner: etwa 72 s). Gegner dürfen kleiner sein (160 × 160 braucht 44 % der Fläche), das hängt vom Kampfbild ab (Block C).
+
+**Welche Clips der Nutzer beim Erwachsenen (und beim Gegner) suchen soll** (Quelle der Nummern: wowdev.wiki, M2/AnimationList; bestätigt sind nur Stand 0, Death 1, Stun 14 und Cower 225, **ob das Modell die anderen wirklich hat, ist ungeprüft**): EmoteEat 61, EmoteSleep 71, SleepDown 99, Sleep 100, SleepUp 101, SitGroundDown 96, SitGround 97, SitGroundUp 98, KneelStart 114, KneelLoop 115, KneelEnd 116, EmoteRoar 74, BattleRoar 55, Dead 6 (Liegeschleife nach Death), ShieldBlock 24, ParryUnarmed 20, Dodge 30, CombatCritical 10, ReadySpellDirected 51, SpellCastDirected 53, EmoteCry 77, EmoteLaugh 70. Ein zweiter Export des Baby-Murlocs bringt nichts, er enthält schon alle 26 Clips.
+
+**Auch mit mehr Exporten offen:** geschlossene Augen (sie sind in die Textur gemalt; wäre ein eigenes Teilprojekt mit Texturbearbeitung), Kauen beim Baby, Sitzen und Meditieren beim Baby, Verteidigen beim Baby, und ob jeder Gegner einen Liege- und Sterbe-Clip hat.
 
 ## Block B: Export und Umwandeln (Phase 1b)
 | Schritt | Inhalt | Prüfung |
@@ -56,12 +100,15 @@ Danach, je ein Paket: Fähigkeiten der Spezialisierungen, Rare Spawns, Bestiariu
 ## Reihenfolge und Abhängigkeiten
 1. **A0** und **B0** zuerst (Abnahme und Klärung, nichts davon blockiert das andere).
 2. **A1 bis A2** und **B1** laufen parallel (verschiedene Verzeichnisse: `crates/core` gegen `installer/` und `tools/`).
-3. **B2** vor allem, was echte Kreaturen zeigt; **A3 bis A5** danach.
+3. **B2** (und damit **A4.1**) vor allem, was echte Kreaturen zeigt; **A3** darf davor, **A5 bis A6** danach; der Export des Erwachsenen (A4.7) läuft parallel, sobald der Nutzer Zeit hat.
 4. **C1 bis C4** auf Platzhaltern, sobald A2 fertig ist; **C5** nach B3.
 5. Jedes Paket auf einem frischen Branch von `origin/main`, ein PR je Block, keine gestapelten PRs.
 
 ## Offene Fragen an den Auftraggeber
 - Spielwerte: **abgenommen** am 2026-11-29 (`10-spielwerte-phase-2.md`, einschließlich E8 bis E10).
 - Kämpfe: Eintrag in der Spiele-Liste oder eigenes Symbol? (erst mit Block C)
+- Meditation: Sitzen (Export von SitGround beim Erwachsenen) oder genügt Stand mit Leuchten? (vor A3)
+- Kampfbild: wie groß sind die Kreaturen (zwei Sprites nebeneinander), dürfen Gegner 160 × 160 sein? Welche Gegnertypen zuerst? (erst mit Block C)
+- Aufgabe für den Nutzer: den erwachsenen Murloc (und später einen Gegner) mit wow.export exportieren (A4.7, A4.8)
 
-Beantwortet: Pfade (WoW `G:\World of Warcraft\`, `wow.export` in `G:\wow.export\`, Exporte in `C:\Users\Janva\wow.export\`); keine Umstellung alter Spielstände; Fische fangen wird Beweglichkeitstraining.
+Beantwortet am 2026-11-29 (A4): offene Augen beim Schlafen sind in Ordnung, Hautfarbe 1 fällt auf 0 zurück. Beantwortet: Pfade (WoW `G:\World of Warcraft\`, `wow.export` in `G:\wow.export\`, Exporte in `C:\Users\Janva\wow.export\`); keine Umstellung alter Spielstände; Fische fangen wird Beweglichkeitstraining.
