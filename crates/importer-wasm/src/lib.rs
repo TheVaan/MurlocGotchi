@@ -9,7 +9,7 @@
 //!
 //! The same goes for fonts: [`mg_encode_font`] takes the glyph bitmaps the page rendered from a
 //! TrueType file and makes a `.mgf` version 2 file (`murlocgotchi_assets_format::font2`).
-#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks, clippy::manual_is_multiple_of)]
 use murlocgotchi_assets_format::font2;
 use murlocgotchi_assets_format::image::{encode, Encoding, Frame};
 use murlocgotchi_assets_format::FormatError;
