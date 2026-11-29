@@ -267,6 +267,11 @@ export async function convert(files, gltfName, encoder, options = {}) {
   // the files of the egg have no stage and skin in their names
   const fileFor = (slot) => (model.stage === "e" ? `spr/${slot}.mgi` : `spr/${model.stage}${model.skin}${slot}.mgi`);
   const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, perSlot };
+  // What the game needs to know about this creature besides its pictures (spr/<stage><skin>meta.mgm):
+  // where the mouth is (the food flies there), the box of the standing creature (what a stroke
+  // touches) and the box of everything an animation draws (what the screen redraws).
+  const boxes = { idle: null, all: null };
+  const mouth = { x: null, y: null };
   for (const s of slots) {
     frame(framing(s));
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
@@ -281,13 +286,78 @@ export async function convert(files, gltfName, encoder, options = {}) {
       }
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
+    const box = alphaBox(all, s.count);
+    if (box && s.slot === "idle") {
+      boxes.idle = box;
+      Object.assign(mouth, mouthFromPicture(all, box));
+    }
+    if (box && s.slot !== "hatch") boxes.all = boxes.all ? unionBox(boxes.all, box) : box;
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
     const path = fileFor(s.slot);
     out.files.set(path, bytes);
     out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
   }
+  if (model.stage !== "e" && boxes.idle && boxes.all) {
+    out.meta = creatureMeta(mouth, boxes);
+    out.mouth = mouth;
+    out.files.set(`spr/${model.stage}${model.skin}meta.mgm`, new TextEncoder().encode(out.meta));
+  }
   renderer.dispose();
   return out;
+}
+
+/** The smallest box (x0, y0, x1, y1, end exclusive) around the visible pixels of all the frames, or null. */
+function alphaBox(rgba, frames) {
+  const frameBytes = SIZE * SIZE * 4;
+  let box = null;
+  for (let f = 0; f < frames; f++) {
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        if (rgba[f * frameBytes + (y * SIZE + x) * 4 + 3] <= 24) continue;
+        if (!box) box = { x0: x, y0: y, x1: x + 1, y1: y + 1 };
+        else {
+          if (x < box.x0) box.x0 = x;
+          if (y < box.y0) box.y0 = y;
+          if (x + 1 > box.x1) box.x1 = x + 1;
+          if (y + 1 > box.y1) box.y1 = y + 1;
+        }
+      }
+    }
+  }
+  return box;
+}
+
+const unionBox = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
+
+/**
+ * Where the mouth is, from the picture of the first idle frame: these creatures face right, the
+ * head is the upper middle part of the figure, its front (the snout) is the right-most visible
+ * pixel in those rows, and the mouth sits a little inside of it, about half way down the figure.
+ * A guess from the picture, not a measurement: the importer page shows it as a red dot so a
+ * wrong one is seen at once.
+ */
+function mouthFromPicture(rgba, box) {
+  const h = box.y1 - box.y0;
+  let front = -1;
+  for (let y = box.y0 + Math.round(0.3 * h); y < box.y0 + Math.round(0.62 * h); y++) {
+    for (let x = SIZE - 1; x > front; x--) {
+      if (rgba[(y * SIZE + x) * 4 + 3] > 24) { front = x; break; }
+    }
+  }
+  return front < 0 ? { x: null, y: null } : { x: Math.max(0, front - 8), y: box.y0 + Math.round(0.5 * h) };
+}
+
+/** The text of the meta file: `mouth X Y`, `body X Y W H`, `anim X Y W H` in picture pixels. */
+function creatureMeta(mouth, boxes) {
+  const rect = (b, margin) => {
+    const x0 = Math.max(0, b.x0 - margin);
+    const y0 = Math.max(0, b.y0 - margin);
+    return `${x0} ${y0} ${Math.min(SIZE, b.x1 + margin) - x0} ${Math.min(SIZE, b.y1 + margin) - y0}`;
+  };
+  const lines = ["MGM1"];
+  if (mouth.x !== null) lines.push(`mouth ${mouth.x} ${mouth.y}`);
+  lines.push(`body ${rect(boxes.idle, 4)}`, `anim ${rect(boxes.all, 6)}`);
+  return lines.join("\n") + "\n";
 }
 
 /** A frame with straight alpha for a canvas (WebGL gives colors multiplied with alpha). */

@@ -1028,7 +1028,8 @@ fn everything_that_is_preloaded_exists_among_the_generated_files() {
     for g in &games {
         let paths = preload_paths(Some(g), a);
         for p in &paths {
-            assert!(a.get(p).is_some(), "{p} is preloaded but not generated ({:?}, skin {})", g.stage, g.skin);
+            // a meta file is optional: the placeholders have none
+            assert!(p.ends_with(".mgm") || a.get(p).is_some(), "{p} is preloaded but not generated ({:?}, skin {})", g.stage, g.skin);
         }
         assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("d.mgi")));
         assert!(paths.iter().any(|p| p.starts_with("bg/a") && p.ends_with("n.mgi")));
@@ -1457,7 +1458,7 @@ fn the_preload_plan_loads_the_egg_and_the_hatching_first_and_the_rest_of_the_bab
     // both parts together are what the full preload gives (and all of it exists)
     let all = preload_paths(Some(&g), a);
     assert_eq!(all.len(), now.len() + later.len());
-    assert!(all.iter().all(|p| a.get(p).is_some()));
+    assert!(all.iter().all(|p| p.ends_with(".mgm") || a.get(p).is_some()));
 }
 
 #[test]
@@ -1477,4 +1478,60 @@ fn the_hatching_starts_again_after_a_slow_load() {
     r.now_ms += 1200;
     r.app.update(r.now_unix, r.now_ms, &mut r.rng);
     assert_eq!(r.app.scene(), Scene::Main);
+}
+
+// ---- the meta file of a creature ----
+
+/// The generated placeholder files plus a meta file for the baby of skins 0 and 1.
+fn assets_with_meta(text: &str) -> MemAssets {
+    let mut m = MemAssets::new();
+    for a in generate_all() {
+        m.insert(&a.path, a.bytes);
+    }
+    for skin in 0..2 {
+        m.insert(&format!("spr/b{skin}meta.mgm"), text.as_bytes().to_vec());
+    }
+    m
+}
+
+#[test]
+fn the_food_flies_to_the_measured_mouth_and_comes_in_from_the_right() {
+    for progress in [0.0f32, 0.5, 1.0] {
+        assert_eq!(food_flight_to(None, false, progress), food_flight(false, progress), "no mouth: the placeholder's");
+    }
+    assert_eq!(food_flight_to(Some((300, 250)), false, 1.0), (300, 250), "it ends on the mouth");
+    let start = food_flight_to(Some((300, 250)), false, 0.0);
+    assert!(start.0 > 300 && start.1 > 250, "it starts to the right and below: {start:?}");
+}
+
+#[test]
+fn a_meta_file_sets_the_mouth_the_stroke_area_and_the_redraw_area_of_the_creature() {
+    let meta = assets_with_meta("MGM1\nmouth 176 134\nbody 10 10 30 30\nanim 20 30 100 150\n");
+    let mut r = Rig::start_hatched(0);
+    assert_eq!(*r.app.creature_meta(), CreatureMeta::default(), "nothing looked up yet");
+    assert_eq!(r.app.animated_area(0), Some(CREATURE_ANIM), "the placeholder's redraw area");
+    r.app.refresh_creature_meta(&meta);
+    assert_eq!(r.app.creature_meta().mouth_on_screen(), Some((CREATURE.x + 176, CREATURE.y + 134)));
+    assert_eq!(r.app.animated_area(0), Some(Rect::new(CREATURE.x + 20, CREATURE.y + 30, 100, 150)));
+    // a stroke works inside the measured box and no longer at the old place
+    r.game_mut().needs.joy = 50;
+    let outside = r.tap(CREATURE_BODY);
+    assert!(!has_sound(&outside, "caress"), "the old body box is no longer touched");
+    let inside = r.tap(Rect::new(CREATURE.x + 10, CREATURE.y + 10, 30, 30));
+    assert!(has_sound(&inside, "caress"));
+    // an egg or a missing file go back to the placeholder numbers
+    r.app.refresh_creature_meta(&MemAssets::new());
+    assert_eq!(*r.app.creature_meta(), CreatureMeta::default());
+}
+
+#[test]
+fn the_meta_file_is_part_of_what_is_loaded_for_a_creature() {
+    let a = assets();
+    let mut g = Game::new(T0, Area::ALL[0]);
+    g.stage = Stage::Baby;
+    let (now, _) = preload_plan(Some(&g), a);
+    assert!(now.iter().any(|p| p == "spr/b0meta.mgm"), "{now:?}");
+    g.stage = Stage::Egg;
+    let (now, later) = preload_plan(Some(&g), a);
+    assert!(!now.iter().any(|p| p.ends_with("meta.mgm")) && later.iter().any(|p| p == "spr/b0meta.mgm"));
 }

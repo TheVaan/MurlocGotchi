@@ -122,7 +122,7 @@
         });
         for (const [p, b] of one.files) result.files.set(p, b);
         result.report.push(...one.report);
-        result.models.push({ name, info: describeModel(name), previews: one.previews, missing: one.missing });
+        result.models.push({ name, info: describeModel(name), previews: one.previews, missing: one.missing, mouth: one.mouth });
       }
       $("status").textContent = "Fertig.";
       show();
@@ -137,10 +137,13 @@
 
   function show() {
     $("result").hidden = false;
-    $("previews").replaceChildren(...result.models.flatMap(({ info, previews }) => [...previews].map(([slot, p]) => {
+    $("previews").replaceChildren(...result.models.flatMap(({ info, previews, mouth }) => [...previews].map(([slot, p]) => {
       const fig = document.createElement("figure");
       const c = Object.assign(document.createElement("canvas"), { width: p.width, height: p.height });
-      c.getContext("2d").putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
+      const g2 = c.getContext("2d");
+      g2.putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
+      // the red dot is where the game thinks the mouth is (the food flies there)
+      if (slot === "idle" && mouth && mouth.x !== null) { g2.fillStyle = "#e00"; g2.beginPath(); g2.arc(mouth.x, mouth.y, 5, 0, 2 * Math.PI); g2.fill(); }
       fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: info.stage === "e" ? slot : `${info.stage}${info.skin} ${slot}` }));
       return fig;
     })));

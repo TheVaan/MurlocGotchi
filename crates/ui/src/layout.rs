@@ -76,6 +76,16 @@ pub fn food_flight(adult: bool, progress: f32) -> (i32, i32) {
     ((CREATURE.x as f32 + from.0 + (to.0 - from.0) * p) as i32, (CREATURE.y as f32 + from.1 + (to.1 - from.1) * p) as i32)
 }
 
+/// The food on its way to a mouth that the importer measured (`mouth` of the meta file, on the
+/// screen): it comes in from the right and below, the way the creatures face. Without a measured
+/// mouth [`food_flight`] flies to the placeholder's.
+pub fn food_flight_to(mouth: Option<(i32, i32)>, adult: bool, progress: f32) -> (i32, i32) {
+    let Some((mx, my)) = mouth else { return food_flight(adult, progress) };
+    let from = (mx + 90, my + 45);
+    let p = progress.clamp(0.0, 1.0);
+    (from.0 + ((mx - from.0) as f32 * p) as i32, from.1 + ((my - from.1) as f32 * p) as i32)
+}
+
 /// Touch target for stroking: the body, not the whole frame.
 pub const CREATURE_BODY: Rect = Rect::new(150, 170, 166, 170);
 

@@ -15,6 +15,7 @@ pub mod app;
 pub mod assets;
 pub mod battery;
 pub mod console;
+pub mod creature_meta;
 pub mod fb;
 pub mod fishing;
 pub mod format;
@@ -27,6 +28,7 @@ pub mod text;
 
 pub use app::{App, ClockEdit, Event, MiniGame, Pose, Scene};
 pub use battery::Battery;
+pub use creature_meta::CreatureMeta;
 pub use assets::{Assets, Bytes, CacheStats, CachedAssets, FileSource, MemAssets};
 pub use fb::Framebuffer;
 pub use format::{FormatChoice, FormatState};

@@ -56,8 +56,10 @@ pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, V
         now.push(format!("spr/b{skin}hatch.mgi"));
         // the baby is needed the moment the egg breaks, so its idle comes first
         later.push(format!("spr/b{skin}idle.mgi"));
+        later.push(format!("spr/b{skin}meta.mgm"));
     } else {
         now.push(format!("spr/{letter}{skin}idle.mgi"));
+        now.push(format!("spr/{letter}{skin}meta.mgm"));
     }
     for anim in ["eat", "play", "sleep", "sad"] {
         later.push(format!("spr/{letter}{skin}{anim}.mgi"));
@@ -277,7 +279,7 @@ impl Renderer {
         // the food on its way to the mouth: the first five frames of each round of the animation
         if let (Pose::Eat, Some(food)) = (pose, app.eating(now_ms)) {
             if frame < 5 {
-                let (x, y) = food_flight(g.stage != Stage::Baby, f32::from(frame) * 0.2);
+                let (x, y) = food_flight_to(app.creature_meta().mouth_on_screen(), g.stage != Stage::Baby, f32::from(frame) * 0.2);
                 let name = ["food0", "food1", "food2", "candy"][usize::from(food.min(3))];
                 self.icon(fb, assets, name, Rect::new(x - ICON / 2, y - ICON / 2, ICON, ICON));
             }

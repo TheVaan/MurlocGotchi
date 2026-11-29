@@ -1,11 +1,13 @@
 //! The state of the screens and what a touch does. No pixels in here (see `render`), and no game
 //! rules (see `murlocgotchi_core`): this connects the two.
 use crate::battery::Battery;
+use crate::creature_meta::CreatureMeta;
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
+use crate::render::effective_skin;
 use alloc::vec::Vec;
 use murlocgotchi_core::values::SKIN_POOL_ALL;
-use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings};
+use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::DateTime;
 
@@ -185,6 +187,9 @@ pub struct App {
     battery: Option<Battery>,
     /// The skins that may hatch (see [`Game::skin_pool`]); given to every game this app makes.
     skin_pool: u8,
+    /// What the importer measured about the creature on the card (mouth, boxes); empty = the
+    /// numbers of the placeholder creature.
+    creature_meta: CreatureMeta,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -211,7 +216,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
     }
 
     /// Continue a saved game.
@@ -222,7 +227,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
     }
 
     pub fn scene(&self) -> Scene {
@@ -241,6 +246,20 @@ impl App {
 
     pub fn battery(&self) -> Option<Battery> {
         self.battery
+    }
+
+    /// Look up the meta file of the creature that is on the screen now (call it whenever the
+    /// stage or the skin changes, and at the start). Without a file the placeholder numbers stay.
+    pub fn refresh_creature_meta(&mut self, assets: &dyn crate::assets::Assets) {
+        self.creature_meta = match self.game.as_ref() {
+            Some(g) if g.stage == Stage::Baby => CreatureMeta::load(assets, 'b', effective_skin(assets, 'b', g.skin)),
+            Some(g) if g.stage == Stage::Murloc => CreatureMeta::load(assets, 'a', effective_skin(assets, 'a', g.skin)),
+            _ => CreatureMeta::default(),
+        };
+    }
+
+    pub fn creature_meta(&self) -> &CreatureMeta {
+        &self.creature_meta
     }
 
     /// Tell the app which skins are installed (one bit each, from [`crate::installed_skins`]): only
@@ -483,6 +502,7 @@ impl App {
             _ => return,
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
+        let body = self.creature_meta.body_on_screen(CREATURE_BODY);
         let App { game, scene, heart_until, bubbles_until, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
@@ -526,7 +546,7 @@ impl App {
             }
             return;
         }
-        if CREATURE_BODY.contains(x, y) {
+        if body.contains(x, y) {
             let r = game.caress();
             finish(heart_until, r, "caress", now_ms, ev);
         }
@@ -807,7 +827,7 @@ impl App {
             Scene::Egg => Some(blink(creature)),
             Scene::Hatch { .. } => Some(creature),
             Scene::Main => {
-                let mut r = CREATURE_ANIM;
+                let mut r = self.creature_meta.anim_on_screen(CREATURE_ANIM);
                 if g.needs.lowest() < SAD_BELOW {
                     // a low need blinks its icon at the top
                     r = bounds(r, Rect::new(need_icon(0).x, need_icon(0).y, need_icon(3).x + ICON - need_icon(0).x, ICON));

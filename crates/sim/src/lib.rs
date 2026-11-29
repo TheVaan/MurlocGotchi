@@ -108,7 +108,13 @@ impl Sim {
         self.note(ev);
     }
 
+    /// Like the firmware: look up what is known about the creature on the screen.
+    fn sync_meta(&mut self) {
+        self.app.refresh_creature_meta(self.assets.as_ref());
+    }
+
     pub fn gesture(&mut self, g: Gesture) {
+        self.sync_meta();
         let ev = self.app.handle(g, self.now_unix(), self.ms, &mut self.rng);
         self.note(ev);
     }
@@ -137,6 +143,7 @@ impl Sim {
 
     /// Draw the current screen and return the buffer.
     pub fn render(&mut self) -> &Framebuffer<'static> {
+        self.sync_meta();
         let (unix, ms) = (self.now_unix(), self.ms);
         self.renderer.render(&self.app, &mut self.fb, self.assets.as_ref(), unix, ms);
         &self.fb

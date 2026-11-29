@@ -219,6 +219,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     };
     // Only the skin colors that are on the card can hatch (a card with all of them: any of them).
     app.set_skin_pool(installed_skins(&assets));
+    app.refresh_creature_meta(&assets);
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
     // Files that can wait (the other animations of the stage): loaded one by one when the game
@@ -579,6 +580,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let (now, later) = preload_plan(app.game.as_ref(), &assets);
             assets.prefetch(now.iter().map(alloc::string::String::as_str));
             lazy_files = later;
+            app.refresh_creature_meta(&assets);
             preload_ms = t.elapsed().as_millis();
             // a hatching animation must not run out while the pictures load
             if preload_ms > 100 {
