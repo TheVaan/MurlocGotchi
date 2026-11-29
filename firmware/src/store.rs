@@ -26,7 +26,8 @@ pub struct Store {
     base: u32,
     slots: usize,
     latest: Option<Loaded>,
-    /// False after finding a save of a newer version: nothing is written, so it stays intact.
+    /// False after finding a save that cannot be read (newer or older version, damaged): nothing is
+    /// written, so it stays intact.
     writable: bool,
     /// Saves done and failed, for the status line.
     pub saves: u32,
@@ -52,7 +53,7 @@ fn read_ring(flash: &mut FlashStorage<'static>, base: u32, slots: usize) -> Resu
 
 impl Store {
     /// Open the flash, find the partition and read the saved game. The result says what was
-    /// found; the store is usable in every case (it writes unless a newer version was found).
+    /// found; the store is usable in every case (it writes unless an unreadable save was found).
     pub fn open(flash: FLASH<'static>) -> (Store, Result<Loaded, LoadError>) {
         let mut flash = FlashStorage::new(flash);
         let mut table = [0u8; partitions::PARTITION_TABLE_MAX_LEN];
@@ -69,7 +70,8 @@ impl Store {
 
         let found = read_ring(&mut flash, base, slots);
         let latest = found.as_ref().ok().cloned();
-        let writable = !matches!(found, Err(LoadError::NewerVersion(_)));
+        // anything but "never saved" stays untouched until the player agrees (erase_all)
+        let writable = !found.as_ref().err().is_some_and(|e| e.keeps_old_save());
         (Store { flash, base, slots, latest, writable, saves: 0, errors: 0, source }, found)
     }
 
@@ -110,7 +112,7 @@ impl Store {
         (ok, bad)
     }
 
-    /// Erase every sector of the ring (the saved game of a newer version is gone for good) and
+    /// Erase every sector of the ring (an unreadable saved game is gone for good) and
     /// make the store writable again. Blocks for the time of the erase (about a second).
     pub fn erase_all(&mut self) -> Result<(), &'static str> {
         let end = self.base + self.slots as u32 * SECTOR;
@@ -137,7 +139,7 @@ impl Store {
     /// the time of a sector erase (tens of milliseconds): not during a touch or a sound.
     pub fn save(&mut self, data: &SaveData) -> Result<(), &'static str> {
         if !self.writable {
-            return Err("save of a newer version, not overwritten");
+            return Err("unreadable save kept, not overwritten");
         }
         let (slot, seq) = save::next_write(self.latest.as_ref(), self.slots);
         let mut rec = [0xFFu8; MAX_RECORD_LEN];
