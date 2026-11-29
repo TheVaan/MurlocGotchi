@@ -7,6 +7,7 @@
 //! - [`sound`]: short sounds (16 kHz, mono, 16 bit)
 //! - [`font`]: bitmap fonts (version 1: monochrome, one size for all glyphs)
 //! - [`font2`]: fonts rendered from a TrueType file (version 2: anti-aliased, proportional)
+//! - [`fontdraw`]: drawing the glyphs of such a font into an RGB565 buffer
 //! - [`builtin_font`]: the font built into the program, for text without any file
 //!
 //! All formats start with a four-letter magic and a version byte, and every decoder checks sizes
@@ -21,6 +22,7 @@ extern crate alloc;
 pub mod builtin_font;
 pub mod font;
 pub mod font2;
+pub mod fontdraw;
 pub mod image;
 pub mod sound;
 
