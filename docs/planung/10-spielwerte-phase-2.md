@@ -1,4 +1,4 @@
-# Spielwerte Phase 2 (ENTWURF zur Abnahme, Stand 2026-11-29, nach der ersten Runde)
+# Spielwerte Phase 2 (abgenommen vom Auftraggeber am 2026-11-29; Block 6 „Kampf“ ist vorläufig und wird mit Block C fest)
 
 Wie Dokument 05: „TP“ = aus TamaPoke belegt, „neu“ = eigener Vorschlag, den der Auftraggeber abnehmen muss. Quelle: `thevaan/TamaPoke`, Branch `main`, Commit `6cd0466` (Dateien `pet.h`, `pet.cpp`, `battle.cpp`, `trainers.h`, `TamaPoke.ino`; Zeilen in Klammern). MIT-Lizenz, Quellenangabe in den Credits. Die Formeln `calcStat`, `rollIV`, `careBonus`, `trMaxFor` und die Kampfformel wurden gegen den Quelltext geprüft.
 
@@ -83,7 +83,5 @@ Kein Tageslimit; begrenzt durch das Limit, die Energie und den Bindungs-Tagescap
 ## 7. Speicherformat v2
 Neue Felder: Erfahrung `xp`, Veranlagung und Training je fünf Attribute, Spezialisierung (keine / Krieger / Gezeitenjäger / Orakel). `FORMAT_VERSION` 2. **Keine Umstellung von v1:** ein Stand der Version 1 wird nicht gelesen, das Gerät startet ein neues Spiel (ein Test sichert das ab). Beim Flashen reicht das; wer sicher gehen will, setzt im Dialog das Häkchen „Erase device“. Siehe `06-speicherformat.md`.
 
-## Noch zu bestätigen
-- **E8 Stufen:** Baby → Murloc ab **Level 5**, Spezialisierung ab **Level 10**. Passt das, oder soll der Baby-Abschnitt länger dauern (zum Beispiel Level 6 oder 8)?
-- **E9 Fische fangen als Beweglichkeitstraining** mit den neuen, kleineren Freude-Werten (Empfehlung). Alternative: Spiel streichen und als reinen Test ansehen, dann muss ein Reaktionstest nach TP gebaut werden.
-- **E10 Niederlage gibt keine Bindung** (Sieg +2), und Erfahrung 5 statt 20. Und die XP-Zahlen insgesamt: 100 je Level, 4 je Stunde, Training = Gewinn.
+## Abnahme
+E8 (Stufen 5 und 10), E9 (Fische fangen als Beweglichkeitstraining) und E10 (Erfahrungszahlen, Niederlage ohne Bindung) hat der Auftraggeber am 2026-11-29 bestätigt. Änderungen an Zahlen laufen weiter über den Simulator (20-Stunden-Durchlauf) und werden hier nachgetragen.
