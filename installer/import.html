@@ -93,7 +93,7 @@
       const label = document.createElement("label");
       const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: !!info, disabled: !info });
       box.dataset.model = m;
-      label.append(box, " ", info ? `${STAGE[info.stage]}, ${COLOR_DE[info.color]} (Farbe ${info.skin})` : `${m}: noch nicht unterstützt`);
+      label.append(box, " ", !info ? `${m}: noch nicht unterstützt` : info.stage === "e" ? "Ei (alle Farben)" : `${STAGE[info.stage]}, ${COLOR_DE[info.color]} (Farbe ${info.skin})`);
       if (!info) label.className = "unsupported";
       return label;
     }));
@@ -141,7 +141,7 @@
       const fig = document.createElement("figure");
       const c = Object.assign(document.createElement("canvas"), { width: p.width, height: p.height });
       c.getContext("2d").putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
-      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: `${info.stage}${info.skin} ${slot}` }));
+      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: info.stage === "e" ? slot : `${info.stage}${info.skin} ${slot}` }));
       return fig;
     })));
     const kb = (n) => (n / 1024).toFixed(1) + " KB";

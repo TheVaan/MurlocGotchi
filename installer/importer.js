@@ -45,10 +45,23 @@ export const SLOTS_BY_STAGE = {
  * baby): the same list as `SKIN_COUNT` in crates/core. The firmware hatches only colors that are
  * on the card, and draws another one when a stage lacks a color.
  */
+// The egg: a creature model of its own. `egg` is the wobbling egg of the start, `egg1` and `egg2`
+// the egg after the first and the second tap; the model has no cracks of its own, so those are
+// two moments of its hatching clip (Despawn: the lid lifts off). The files are named without a
+// skin: `spr/egg.mgi`, `spr/egg1.mgi`, `spr/egg2.mgi`.
+SLOTS_BY_STAGE.e = [
+  { slot: "egg", clip: "Stand", variation: 0, fps: 6, kind: "wobble", count: 6 },
+  { slot: "egg1", clip: "Despawn", variation: 0, fps: 0, kind: "still", at: 0.05, count: 1 },
+  { slot: "egg2", clip: "Despawn", variation: 0, fps: 0, kind: "still", at: 0.1, count: 1 },
+];
+
 export const COLORS = ["blue", "green", "orange", "pink", "purple", "white", "gray", "black"];
 
 /** Materials that are accessories (hat, stick): hidden unless the player asks for them. */
 export const ACCESSORY_MATERIALS = ["tophat"];
+
+/** Materials that are effects of the model (the dark ground plate and the water blobs of the egg): never drawn. */
+export const EFFECT_MATERIALS = ["waterblobs1", "shockwave1"];
 
 const baseName = (path) => decodeURIComponent(path.split("?")[0].split("/").pop()).toLowerCase();
 
@@ -90,6 +103,7 @@ export function describeModel(gltfName) {
   let m;
   if ((m = /^babymurloc_murlocbaby([a-z]+)\.gltf$/.exec(name))) [stage, color] = ["b", m[1]];
   else if ((m = /^murloc_sahauginskin([a-z]*)\.gltf$/.exec(name))) [stage, color] = ["a", m[1] || "green"];
+  if (name === "eggcreature01.gltf") return { stage: "e", color: null, skin: null };
   const skin = COLORS.indexOf(color);
   return stage && skin >= 0 ? { stage, color, skin } : null;
 }
@@ -140,6 +154,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
     o.material.alphaTest = 0.5;
     o.material.transparent = false;
     if (!accessories && ACCESSORY_MATERIALS.includes(materialName(o))) o.visible = false;
+    if (EFFECT_MATERIALS.includes(materialName(o))) o.visible = false;
   });
 
   const canvas = document.createElement("canvas");
@@ -172,7 +187,12 @@ export async function convert(files, gltfName, encoder, options = {}) {
     mixer.clipAction(s.source).reset().play();
     let t = i / s.fps;
     let k = 1;
-    if (s.kind === "lying") {
+    if (s.kind === "still") {
+      t = s.at;
+    } else if (s.kind === "wobble") {
+      // an egg that hardly moves in the model: it rocks a little from side to side
+      root.rotation.z = 0.07 * Math.sin((2 * Math.PI * i) / s.count);
+    } else if (s.kind === "lying") {
       t = Math.max(0, s.source.duration - 0.01);
       k = 1 + 0.03 * [0, 0.5, 1, 0.5][i % 4];
     } else if (s.kind === "grow") {
@@ -180,6 +200,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
       const c1 = 1.70158;
       k = 0.12 + 0.88 * (1 + (c1 + 1) * u * u * u + c1 * u * u);
     }
+    if (s.kind !== "wobble") root.rotation.z = 0;
     mixer.setTime(t);
     // the model stands on its origin, so scaling about it keeps the feet on the ground
     root.scale.setScalar(k);
@@ -214,7 +235,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
             .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
           // the common section follows the standing animations; a lying creature and a growing
           // one get their place from those (the growing one ends as the standing one)
-          for (const q of s.kind ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
+          for (const q of s.kind === "lying" || s.kind === "grow" ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
             if (vertex.x < q.minX) q.minX = vertex.x;
             if (vertex.x > q.maxX) q.maxX = vertex.x;
             if (vertex.y < q.minY) q.minY = vertex.y;
@@ -243,7 +264,8 @@ export async function convert(files, gltfName, encoder, options = {}) {
 
   const gl = renderer.getContext();
   const raw = new Uint8Array(SIZE * SIZE * 4);
-  const { stage, skin } = model;
+  // the files of the egg have no stage and skin in their names
+  const fileFor = (slot) => (model.stage === "e" ? `spr/${slot}.mgi` : `spr/${model.stage}${model.skin}${slot}.mgi`);
   const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, perSlot };
   for (const s of slots) {
     frame(framing(s));
@@ -260,7 +282,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
-    const path = `spr/${stage}${skin}${s.slot}.mgi`;
+    const path = fileFor(s.slot);
     out.files.set(path, bytes);
     out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
   }
