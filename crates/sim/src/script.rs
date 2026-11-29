@@ -12,6 +12,11 @@
 //! format NAME ask|working|done|failed|toosmall [PERCENT]   write NAME.png: the SD card format question or its progress
 //! tap X Y                    tap a pixel
 //! press fish                tap the middle of the fish that is in the air (an error if there is none)
+//! press game-bag|game-fishing|game-runes|game-meditation|games-back   a row of the list of games
+//! press bag                 tap the middle of the punching bag as it hangs now (an error outside that game)
+//! press rune                tap the rune the rune game wants next (an error if it is not the player's turn)
+//! press rune-wrong          tap a rune that is not the next one
+//! press beat                tap the middle of the screen (the meditation counts the time of the tap)
 //! swipe left|right|up|down
 //! wait SECONDS               let time pass (fractions allowed), animations move on
 //! advance DURATION           let time pass while the device runs: 90s 30m 24h 2d
@@ -23,7 +28,7 @@
 //! press notice-top|notice-bottom   the two buttons of that notice and its question
 //! lang de|en
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
-//! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|newer-save|erase-question
+//! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|bag|runes|meditation|games|newer-save|erase-question
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
 //! ```
@@ -31,7 +36,7 @@ use crate::Sim;
 use murlocgotchi_core::{Language, Stage};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::layout::*;
-use murlocgotchi_ui::{app::SETTINGS_ROWS, Scene};
+use murlocgotchi_ui::{app::SETTINGS_ROWS, MiniGame, Scene};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -85,8 +90,12 @@ fn target(name: &str) -> Option<Rect> {
         "egg" => SCREEN,
         "feed" => action_icon(0),
         "play" => action_icon(1),
-        "game-fishing" => games_row(0),
-        "games-back" => games_row(murlocgotchi_ui::MiniGame::ALL.len()),
+        "game-bag" => games_row(MiniGame::Bag.index()),
+        "game-fishing" => games_row(MiniGame::Fishing.index()),
+        "game-runes" => games_row(MiniGame::Runes.index()),
+        "game-meditation" => games_row(MiniGame::Meditation.index()),
+        "games-back" => games_row(MiniGame::ALL.len()),
+        "beat" => SCREEN,
         "bath" => action_icon(2),
         "light" => action_icon(3),
         "evolve" => EVOLVE_BUTTON,
@@ -140,6 +149,9 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::SetClock { .. } => "clock",
         Scene::Games => "games",
         Scene::Fishing => "fishing",
+        Scene::Bag => "bag",
+        Scene::Runes => "runes",
+        Scene::Meditation => "meditation",
         Scene::NewerSave { confirm: false } => "newer-save",
         Scene::NewerSave { confirm: true } => "erase-question",
     }
@@ -215,6 +227,16 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
             ["press", "fish"] => {
                 if !sim.tap_fish() {
                     return err(line, "there is no fish in the air");
+                }
+            }
+            ["press", "bag"] => {
+                if !sim.tap_bag() {
+                    return err(line, "the punching bag game is not running");
+                }
+            }
+            ["press", which @ ("rune" | "rune-wrong")] => {
+                if !sim.tap_rune(*which == "rune") {
+                    return err(line, "it is not the player's turn in the rune game");
                 }
             }
             ["press", name] => match target(name) {

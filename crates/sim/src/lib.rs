@@ -131,6 +131,24 @@ impl Sim {
         true
     }
 
+    /// Tap the middle of the punching bag as it hangs now; false if that game does not run.
+    pub fn tap_bag(&mut self) -> bool {
+        let Some(b) = self.app.bag().filter(|b| !b.is_over()) else { return false };
+        let (x, y) = b.position();
+        self.tap(x as u16, y as u16);
+        true
+    }
+
+    /// Tap the rune the rune game wants next (`right`), or another one; false if it is not the
+    /// player's turn.
+    pub fn tap_rune(&mut self, right: bool) -> bool {
+        let Some(next) = self.app.runes().and_then(|r| r.expected()) else { return false };
+        let k = if right { next } else { (next + 1) % 4 };
+        let r = murlocgotchi_ui::runes::tile(usize::from(k));
+        self.tap((r.x + r.w / 2) as u16, (r.y + r.h / 2) as u16);
+        true
+    }
+
     pub fn set_screen_off(&mut self, off: bool) {
         self.app.set_screen_off(off);
         let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);

@@ -9,7 +9,9 @@ use crate::text::{draw_label, draw_text_centered};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use murlocgotchi_core::{time, Attribute, Game, Language, Settings, Specialization, Stage};
+use murlocgotchi_core::{time, Attribute, Game, Language, Settings, Specialization, Stage, Trained, Training};
+
+mod training;
 
 const WHITE: u16 = rgb565(250, 250, 250);
 const BUTTON: u16 = rgb565(38, 46, 82);
@@ -155,9 +157,9 @@ impl Renderer {
                     }
                 }
             }
-            Scene::Fishing => {
-                if let (Some(g), Some(f)) = (&app.game, app.fishing()) {
-                    self.fishing(f, g, fb, assets, lang, now_unix);
+            Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => {
+                if let (Some(g), Some(s)) = (&app.game, app.session()) {
+                    self.training(app, s, g, fb, assets, lang, now_unix);
                 }
             }
             Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm),
@@ -373,7 +375,8 @@ impl Renderer {
     /// The fishing game: the background, the fish (the picture of the first food), the water over
     /// its lower part, the heart of a catch and, on top, the score, the time bar and the misses. When the
     /// game is over the same picture is darkened and the result is written over it.
-    fn fishing(&mut self, f: &FishGame, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, now_unix: u64) {
+    #[allow(clippy::too_many_arguments)]
+    fn fishing(&mut self, f: &FishGame, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, now_unix: u64, trained: Option<Trained>) {
         self.background(fb, assets, g, now_unix);
         if let Some(fish) = f.fish() {
             self.icon(fb, assets, "food0", fish.icon_rect());
@@ -400,9 +403,7 @@ impl Renderer {
         }
 
         if f.is_over() {
-            fb.dim(2, 5);
-            draw_label(fb, CENTER_X, 140, tr(lang, Key::Caught), 4, WHITE);
-            draw_label(fb, CENTER_X, 196, &format!("{}", f.score()), 10, WHITE);
+            self.result(fb, lang, Key::Caught, f.score(), Training::Fishing, trained);
         }
     }
 
@@ -477,7 +478,10 @@ impl Renderer {
         draw_label(fb, CENTER_X, 130, tr(lang, Key::Games), 4, WHITE);
         for (i, game) in MiniGame::ALL.into_iter().enumerate() {
             let key = match game {
+                MiniGame::Bag => Key::GameBag,
                 MiniGame::Fishing => Key::GameFishing,
+                MiniGame::Runes => Key::GameRunes,
+                MiniGame::Meditation => Key::GameMeditation,
             };
             button(fb, games_row(i), tr(lang, key), 3);
         }

@@ -1,13 +1,17 @@
 //! The state of the screens and what a touch does. No pixels in here (see `render`), and no game
 //! rules (see `murlocgotchi_core`): this connects the two.
 use crate::battery::Battery;
+use crate::bag::BagGame;
 use crate::creature_meta::CreatureMeta;
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
+use crate::meditation::MeditationGame;
 use crate::render::effective_skin;
+use crate::runes::RuneGame;
+use crate::training::{Session, Tick};
 use alloc::vec::Vec;
 use murlocgotchi_core::values::SKIN_POOL_ALL;
-use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage, Training};
+use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage, Trained};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::DateTime;
 
@@ -17,9 +21,8 @@ const EAT_MS: u64 = 1500;
 const PLAY_MS: u64 = 1200;
 const HEART_MS: u64 = 1500;
 const BUBBLES_MS: u64 = 900;
-/// How often the animated area is redrawn, usually and while the fishing game runs.
+/// How often the animated area is redrawn, usually (a training game says how often it wants it).
 const ANIM_MS: u64 = 100;
-const FISHING_ANIM_MS: u64 = 33;
 
 /// A need below this makes the creature sad.
 pub const SAD_BELOW: u8 = 30;
@@ -46,11 +49,22 @@ pub enum Scene {
     Games,
     /// The mini game "catch fish" (its state is in [`App::fishing`]).
     Fishing,
+    /// The other training games: the punching bag, the rune memory, the meditation.
+    Bag,
+    Runes,
+    Meditation,
     /// The clock dialog. `first` = the first start, after it the egg shows.
     SetClock { first: bool },
     /// The saved game is from a newer version of the game: play without saving (it stays on the
     /// device) or erase it and start anew. With `confirm` the question "really erase?" shows.
     NewerSave { confirm: bool },
+}
+
+impl Scene {
+    /// One of the training games runs (or shows its results).
+    pub fn is_game(self) -> bool {
+        matches!(self, Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation)
+    }
 }
 
 /// What the host should do after an input or an update.
@@ -74,11 +88,20 @@ pub enum Event {
 /// [`GAME_SLOTS`] games; more need a scrolling list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MiniGame {
+    Bag,
     Fishing,
+    Runes,
+    Meditation,
 }
 
 impl MiniGame {
-    pub const ALL: [MiniGame; 1] = [MiniGame::Fishing];
+    /// The games in the order of the list.
+    pub const ALL: [MiniGame; 4] = [MiniGame::Bag, MiniGame::Fishing, MiniGame::Runes, MiniGame::Meditation];
+
+    /// The row of the game in the list of games.
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 const _: () = assert!(MiniGame::ALL.len() <= GAME_SLOTS);
@@ -179,12 +202,14 @@ pub struct App {
     transient: Option<(Transient, u64)>,
     heart_until: u64,
     bubbles_until: u64,
-    /// The fishing game that runs (or shows its results) while the scene is `Fishing`.
-    fishing: Option<FishGame>,
-    /// The result of the fishing game has been given to the game (needs, bond) already.
-    fishing_settled: bool,
-    /// The game earned a heart (a score of 5 or more); it shows when the murloc is back on screen.
-    fishing_heart: bool,
+    /// The training game that runs (or shows its results) while a game scene is on.
+    session: Option<Session>,
+    /// The result of the game has been given to the murloc (needs, bond, experience, training) already.
+    settled: bool,
+    /// What the murloc got from it (the results screen shows it); `None` if it could not train.
+    trained: Option<Trained>,
+    /// The game earned a heart (a gain of 5 or more); it shows when the murloc is back on screen.
+    training_heart: bool,
     /// The saved game is from a newer version: the notice comes after the language choice.
     newer_save: bool,
     /// What the power chip reports; `None` when there is no battery or it could not be read.
@@ -220,7 +245,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
     }
 
     /// Continue a saved game.
@@ -231,7 +256,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
     }
 
     pub fn scene(&self) -> Scene {
@@ -283,25 +308,61 @@ impl App {
         }
     }
 
+    /// The training game that runs now (or shows its results), while there is one.
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
     /// The fishing game, while there is one.
     pub fn fishing(&self) -> Option<&FishGame> {
-        self.fishing.as_ref()
+        match &self.session {
+            Some(Session::Fishing(g)) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// The punching bag game, while there is one.
+    pub fn bag(&self) -> Option<&BagGame> {
+        match &self.session {
+            Some(Session::Bag(g)) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// The rune memory game, while there is one.
+    pub fn runes(&self) -> Option<&RuneGame> {
+        match &self.session {
+            Some(Session::Runes(g)) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// The meditation game, while there is one.
+    pub fn meditation(&self) -> Option<&MeditationGame> {
+        match &self.session {
+            Some(Session::Meditation(g)) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// What the murloc got from the game that has ended (shown on its results screen).
+    pub fn trained(&self) -> Option<Trained> {
+        self.trained
     }
 
     /// How often the host should redraw the animated area now.
     pub fn animation_interval_ms(&self) -> u64 {
-        if self.scene == Scene::Fishing {
-            FISHING_ANIM_MS
-        } else {
-            ANIM_MS
+        match (self.scene.is_game(), &self.session) {
+            (true, Some(s)) => s.animation_ms(),
+            _ => ANIM_MS,
         }
     }
 
     /// The host has drawn the screen (all of it or the animated area): from here on only what has
     /// moved since needs to be drawn again.
     pub fn mark_drawn(&mut self) {
-        if let Some(f) = self.fishing.as_mut() {
-            f.mark_drawn();
+        if let Some(s) = self.session.as_mut() {
+            s.mark_drawn();
         }
     }
 
@@ -374,8 +435,8 @@ impl App {
             }
         }
         // the night rule put the murloc to bed in the middle of the game: it is over, nothing to give
-        if matches!(self.scene, Scene::Fishing | Scene::Games) && self.game.as_ref().is_some_and(|g| g.sleeping) {
-            self.fishing = None;
+        if (self.scene.is_game() || self.scene == Scene::Games) && self.game.as_ref().is_some_and(|g| g.sleeping) {
+            self.session = None;
             self.scene = Scene::Main;
         }
         if let Scene::Hatch { start_ms } = self.scene {
@@ -407,8 +468,8 @@ impl App {
                 // a tap or any gesture leaves
                 self.scene = Scene::Main;
             }
-            Scene::Games => self.games_menu(gesture, now_ms, &mut ev),
-            Scene::Fishing => self.fishing_screen(gesture, now_ms, &mut ev),
+            Scene::Games => self.games_menu(gesture, now_ms, rng, &mut ev),
+            Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => self.game_screen(gesture, now_ms, &mut ev),
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
             Scene::NewerSave { confirm } => self.newer_save_screen(gesture, confirm, &mut ev),
         }
@@ -604,7 +665,7 @@ impl App {
 
     /// The list of games: a tap on a game starts it, a tap beside the rows, on "back" or any
     /// other gesture goes back to the murloc.
-    fn games_menu(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+    fn games_menu<R: Rng + ?Sized>(&mut self, g: Gesture, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
         let Gesture::Tap(p) = g else {
             self.scene = Scene::Main;
             return;
@@ -613,7 +674,7 @@ impl App {
         self.scene = Scene::Main;
         for (i, game) in MiniGame::ALL.into_iter().enumerate() {
             if games_row(i).contains(x, y) {
-                self.start_game(game, now_ms, ev);
+                self.start_game(game, now_ms, rng, ev);
                 return;
             }
         }
@@ -623,91 +684,98 @@ impl App {
     }
 
     /// Start a mini game, if the murloc is up to it (it may have gone to bed since the list opened).
-    fn start_game(&mut self, game: MiniGame, now_ms: u64, ev: &mut Vec<Event>) {
+    fn start_game<R: Rng + ?Sized>(&mut self, game: MiniGame, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
         if !self.game.as_ref().is_some_and(|g| g.can_play().is_ok()) {
             ev.push(Event::Sound("error"));
             return;
         }
-        match game {
-            MiniGame::Fishing => {
-                self.fishing = Some(FishGame::new(now_ms));
-                self.fishing_settled = false;
-                self.scene = Scene::Fishing;
-            }
-        }
+        let (session, scene) = match game {
+            MiniGame::Bag => (Session::Bag(BagGame::new(now_ms)), Scene::Bag),
+            MiniGame::Fishing => (Session::Fishing(FishGame::new(now_ms)), Scene::Fishing),
+            MiniGame::Runes => (Session::Runes(RuneGame::new(now_ms, rng)), Scene::Runes),
+            MiniGame::Meditation => (Session::Meditation(MeditationGame::new(now_ms)), Scene::Meditation),
+        };
+        self.session = Some(session);
+        self.settled = false;
+        self.trained = None;
+        self.scene = scene;
         ev.push(Event::Sound("menu"));
     }
 
-    /// What a touch does in the fishing game: a tap tries to catch the fish, a swipe down leaves
-    /// (what is caught so far counts), and on the results a tap goes back to the murloc.
-    fn fishing_screen(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
-        let Some(f) = self.fishing.as_mut() else {
+    /// What a touch does in a training game: a tap is the game's own (catch the fish, hit the bag,
+    /// pick a rune, tap on the beat), a swipe down leaves (what is reached so far counts), and on
+    /// the results a tap goes back to the murloc.
+    fn game_screen(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+        let Some(s) = self.session.as_mut() else {
             self.scene = Scene::Main;
             return;
         };
-        match (f.phase(), g) {
+        match (s.phase(), g) {
             (Phase::Playing, Gesture::Tap(p)) => {
-                if f.tap(i32::from(p.x), i32::from(p.y)) {
-                    ev.push(Event::Sound("play"));
+                if let Some(sound) = s.tap(i32::from(p.x), i32::from(p.y), now_ms) {
+                    ev.push(Event::Sound(sound));
                 }
             }
             (Phase::Playing, Gesture::SwipeDown) => {
-                f.finish(now_ms);
-                self.settle_fishing(ev);
-                self.leave_fishing(now_ms);
+                s.finish(now_ms);
+                self.settle_training(ev);
+                self.leave_training(now_ms);
             }
             (Phase::Over { since_ms }, Gesture::Tap(_) | Gesture::SwipeDown) if now_ms.saturating_sub(since_ms) >= RESULT_GUARD_MS => {
-                self.leave_fishing(now_ms);
+                self.leave_training(now_ms);
             }
             _ => {}
         }
     }
 
-    /// Give the result of the fishing game to the game, once: needs, weight, bond, experience, agility.
-    fn settle_fishing(&mut self, ev: &mut Vec<Event>) {
-        if self.fishing_settled {
+    /// Give the result of the game to the murloc, once: needs, weight, bond, experience and the
+    /// training of the game's attribute.
+    fn settle_training(&mut self, ev: &mut Vec<Event>) {
+        if self.settled {
             return;
         }
-        let (Some(f), Some(game)) = (self.fishing.as_ref(), self.game.as_mut()) else { return };
-        self.fishing_settled = true;
-        if let Ok(t) = game.train(Training::Fishing, f.score()) {
-            self.fishing_heart = t.outcome.heart;
+        let (Some(s), Some(game)) = (self.session.as_ref(), self.game.as_mut()) else { return };
+        self.settled = true;
+        if let Ok(t) = game.train(s.kind(), s.score()) {
+            self.trained = Some(t);
+            self.training_heart = t.outcome.heart;
             ev.push(Event::Sound(if t.outcome.heart { "favorite" } else { "menu" }));
             ev.push(Event::Save);
         }
     }
 
-    /// Back to the murloc: it shows the play animation, and a heart for a good score.
-    fn leave_fishing(&mut self, now_ms: u64) {
-        self.fishing = None;
+    /// Back to the murloc: it shows the play animation, and a heart for a good result.
+    fn leave_training(&mut self, now_ms: u64) {
+        self.session = None;
+        self.trained = None;
         self.scene = Scene::Main;
         self.transient = Some((Transient::Play, now_ms));
-        if core::mem::take(&mut self.fishing_heart) {
+        if core::mem::take(&mut self.training_heart) {
             self.heart_until = now_ms + HEART_MS;
         }
     }
 
-    /// Move the fishing game on to `now_ms` (the host calls this every pass of its loop; it does
+    /// Move the training game on to `now_ms` (the host calls this every pass of its loop; it does
     /// nothing in any other scene).
     pub fn tick<R: Rng + ?Sized>(&mut self, now_ms: u64, rng: &mut R) -> Vec<Event> {
         let mut ev = Vec::new();
-        if self.scene != Scene::Fishing {
+        if !self.scene.is_game() {
             return ev;
         }
-        let Some(f) = self.fishing.as_mut() else { return ev };
-        match f.phase() {
+        let Some(s) = self.session.as_mut() else { return ev };
+        match s.phase() {
             Phase::Playing => {
-                let steps = f.step(now_ms, rng);
-                if steps.missed {
-                    ev.push(Event::Sound("sad"));
+                let Tick { sound, finished } = s.step(now_ms, rng);
+                if let Some(sound) = sound {
+                    ev.push(Event::Sound(sound));
                 }
-                if steps.finished {
-                    self.settle_fishing(&mut ev);
+                if finished {
+                    self.settle_training(&mut ev);
                 }
             }
             Phase::Over { since_ms } => {
                 if now_ms.saturating_sub(since_ms) >= RESULT_MS {
-                    self.leave_fishing(now_ms);
+                    self.leave_training(now_ms);
                 }
             }
         }
@@ -892,7 +960,7 @@ impl App {
                 }
                 Some(blink(r))
             }
-            Scene::Fishing => self.fishing.as_ref().filter(|f| !f.is_over()).and_then(FishGame::dirty_area),
+            Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => self.session.as_ref().filter(|s| !s.is_over()).and_then(Session::dirty_area),
             _ => None,
         }
     }
@@ -921,9 +989,9 @@ impl App {
             Scene::Specialize => mix(41),
             Scene::Stats => mix(42),
             Scene::Games => mix(40),
-            Scene::Fishing => {
-                mix(20);
-                mix(u64::from(self.fishing.as_ref().is_some_and(FishGame::is_over)));
+            Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => {
+                mix(20 + self.session.as_ref().map_or(0, |s| s.kind() as u64));
+                mix(u64::from(self.session.as_ref().is_some_and(Session::is_over)));
             }
             Scene::SetClock { first } => {
                 mix(8);

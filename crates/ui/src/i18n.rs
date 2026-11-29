@@ -1,6 +1,6 @@
 //! The texts of the game in German and English. The font has capitals only, so all texts are
 //! written the way they should read; the renderer shows them in capitals.
-use murlocgotchi_core::Language;
+use murlocgotchi_core::{Attribute, Language};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -45,8 +45,25 @@ pub enum Key {
     /// The list of mini games and its entries.
     Games,
     GameFishing,
+    GameBag,
+    GameRunes,
+    GameMeditation,
     /// The result of the fishing game: the number of fish caught.
     Caught,
+    /// The results of the other training games: hits on the bag, rounds of the rune game, taps on the beat.
+    Hits,
+    Rounds,
+    OnBeat,
+    /// The line under the results: experience, and "maximum" for an attribute that cannot train further.
+    Experience,
+    AtMax,
+    /// What the player is to do (the bag, the beat, the rune game in its stages).
+    HintBag,
+    HintBeat,
+    RuneWatch,
+    RuneRepeat,
+    RuneRight,
+    RuneWrong,
     /// The notice at the start: the saved game is from a newer version (lines split by `\n`).
     NewerTitle,
     NewerBody,
@@ -100,7 +117,21 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::SpecOracle => if de { "Orakel" } else { "Oracle" },
         Key::Games => if de { "Spiele" } else { "Games" },
         Key::GameFishing => if de { "Fische fangen" } else { "Catch fish" },
+        Key::GameBag => if de { "Schlagsack" } else { "Punch bag" },
+        Key::GameRunes => if de { "Runen-Memory" } else { "Rune memory" },
+        Key::GameMeditation => "Meditation",
         Key::Caught => if de { "Gefangen" } else { "Caught" },
+        Key::Hits => if de { "Treffer" } else { "Hits" },
+        Key::Rounds => if de { "Runden" } else { "Rounds" },
+        Key::OnBeat => if de { "Im Takt" } else { "On the beat" },
+        Key::Experience => if de { "Erfahrung" } else { "Experience" },
+        Key::AtMax => "Maximum",
+        Key::HintBag => if de { "Tippe den Sack!" } else { "Tap the bag!" },
+        Key::HintBeat => if de { "Tippe im Takt!" } else { "Tap on the beat!" },
+        Key::RuneWatch => if de { "Schau zu" } else { "Watch" },
+        Key::RuneRepeat => if de { "Du bist dran" } else { "Your turn" },
+        Key::RuneRight => if de { "Richtig!" } else { "Right!" },
+        Key::RuneWrong => if de { "Falsch!" } else { "Wrong!" },
         Key::NewerTitle => if de { "Neuer Spielstand" } else { "Newer save" },
         Key::NewerBody => if de { "Auf dem Gerät liegt ein\nSpielstand einer neueren\nVersion des Spiels." } else { "The device holds a save\nfrom a newer version\nof the game." },
         Key::NewerPlay => if de { "Ohne Speichern spielen" } else { "Play without saving" },
@@ -109,6 +140,18 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::EraseBody => if de { "Der alte Spielstand ist\ndann für immer weg." } else { "The old save will be\ngone for good." },
         Key::EraseYes => if de { "Ja, löschen" } else { "Yes, erase" },
         Key::EraseNo => if de { "Abbrechen" } else { "Cancel" },
+    }
+}
+
+/// The name of an attribute.
+pub fn attribute_name(lang: Language, attribute: Attribute) -> &'static str {
+    let de = lang == Language::De;
+    match attribute {
+        Attribute::Strength => if de { "Stärke" } else { "Strength" },
+        Attribute::Agility => if de { "Beweglichkeit" } else { "Agility" },
+        Attribute::Stamina => if de { "Ausdauer" } else { "Stamina" },
+        Attribute::Intellect => if de { "Intelligenz" } else { "Intellect" },
+        Attribute::Spirit => if de { "Willenskraft" } else { "Spirit" },
     }
 }
 

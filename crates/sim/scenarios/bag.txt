@@ -1,0 +1,53 @@
+# The training game "punching bag": start it from the controller, hit the swinging bag a few
+# times, miss now and then and look at the results. The game lasts ten seconds.
+# Run: sim --script crates/sim/scenarios/bag.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+# the list of games: the punching bag is the first row
+press play
+expect scene games
+shot bag_00_games
+press game-bag
+expect scene bag
+shot bag_01_start
+
+# hit it as it swings
+wait 0.5
+press bag
+wait 0.25
+press bag
+shot bag_02_first_hits
+wait 0.5
+press bag
+wait 0.25
+press bag
+wait 0.25
+press bag
+wait 0.5
+shot bag_03_swinging
+press bag
+wait 0.25
+press bag
+# a tap far beside the bag does nothing
+tap 60 300
+wait 0.25
+press bag
+wait 0.25
+press bag
+
+# the clock runs out: the results show what the murloc got
+wait 8
+shot bag_04_results
+expect scene bag
+
+# a tap on the results goes back to the murloc, who has played
+press egg
+expect scene main
+shot bag_05_back

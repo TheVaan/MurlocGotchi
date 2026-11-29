@@ -1,0 +1,56 @@
+# The training game "rune memory": four runes light up one after the other, repeat them. Each
+# round adds one rune; a mistake ends the game. Run:
+# sim --script crates/sim/scenarios/runes.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+press play
+expect scene games
+press game-runes
+expect scene runes
+shot runes_00_start
+
+# the calm before the first rune, then the rune of round one
+wait 0.8
+shot runes_01_show
+wait 0.8
+shot runes_02_your_turn
+press rune
+shot runes_03_round_done
+
+# round two shows two runes, one after the other
+wait 1.6
+shot runes_04_row
+wait 0.8
+press rune
+press rune
+shot runes_05_row_done
+
+# round three
+wait 3
+press rune
+press rune
+press rune
+
+# round four: the third rune is wrong
+wait 3.6
+press rune
+press rune
+press rune-wrong
+shot runes_06_mistake
+wait 1.5
+shot runes_07_results
+expect scene runes
+# a tap right after the end does not skip the results
+press egg
+expect scene runes
+wait 1
+press egg
+expect scene main
+shot runes_08_back

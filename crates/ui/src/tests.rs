@@ -4,7 +4,7 @@ use crate::fb::{rgb565, H, W};
 use crate::i18n::area_name;
 use crate::layout::*;
 use murlocgotchi_core::values::SKIN_COUNT;
-use murlocgotchi_core::{Area, Attribute, Game, Language, Needs, Settings, Specialization, Stage, XorShift32};
+use murlocgotchi_core::{Area, Attribute, Game, Language, Needs, Settings, Specialization, Stage, Training, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
@@ -89,7 +89,7 @@ impl Rig {
     fn start_fishing(&mut self) {
         self.tap(action_icon(1));
         assert_eq!(self.app.scene(), Scene::Games);
-        self.tap(games_row(0));
+        self.tap(games_row(MiniGame::Fishing.index()));
         assert_eq!(self.app.scene(), Scene::Fishing);
     }
 
@@ -294,7 +294,7 @@ fn the_controller_opens_the_list_of_games_and_the_fishing_game_in_it_starts_and_
     assert!(has_sound(&ev, "menu"));
     assert_eq!(r.app.scene(), Scene::Games);
     assert!(r.app.fishing().is_none(), "choosing the game comes first");
-    let ev = r.tap(games_row(0));
+    let ev = r.tap(games_row(MiniGame::Fishing.index()));
     assert!(has_sound(&ev, "menu"));
     assert_eq!(r.app.scene(), Scene::Fishing);
     assert_eq!(r.game().needs, Needs { food: 80, joy: 40, energy: 80, hygiene: 80 });
@@ -1293,7 +1293,7 @@ fn the_list_of_games_closes_with_back_a_tap_beside_it_or_a_swipe_and_starts_noth
             None => r.gesture(Gesture::SwipeDown),
         };
         assert_eq!(r.app.scene(), Scene::Main, "{close:?}");
-        assert!(r.app.fishing().is_none() && !has_sound(&ev, "error"), "{close:?}");
+        assert!(r.app.session().is_none() && !has_sound(&ev, "error"), "{close:?}");
     }
 }
 
@@ -1642,4 +1642,456 @@ fn the_menu_opens_the_attributes_and_the_choice_draws_in_both_languages() {
     let choice = r.render(false);
     let row = specialize_row(0);
     assert_ne!(choice.get(row.x + 10, row.y + 5), main.get(row.x + 10, row.y + 5), "the first row is a button");
+}
+
+// ---- the other training games: punching bag, rune memory, meditation ----
+
+impl Rig {
+    /// The controller icon, then the game in the list that opens.
+    fn start(&mut self, game: MiniGame) {
+        self.tap(action_icon(1));
+        assert_eq!(self.app.scene(), Scene::Games);
+        self.tap(games_row(game.index()));
+        assert_ne!(self.app.scene(), Scene::Games);
+        assert_ne!(self.app.scene(), Scene::Main, "{game:?} did not start");
+    }
+
+    /// Let `ms` milliseconds of the running game pass in steps of 33 ms like the main loop of the
+    /// firmware. Returns what was asked of the host.
+    fn run_game(&mut self, ms: u64) -> Vec<Event> {
+        let mut events = Vec::new();
+        let end = self.now_ms + ms;
+        while self.now_ms < end {
+            self.now_ms += 33;
+            events.extend(self.app.tick(self.now_ms, &mut self.rng));
+        }
+        events
+    }
+
+    /// Tap the middle of the bag as it hangs now.
+    fn hit_bag(&mut self) -> Vec<Event> {
+        let (x, y) = self.app.bag().expect("the bag game runs").position();
+        self.gesture(tap_at(x, y))
+    }
+
+    /// Tap rune `k` of the rune game.
+    fn tap_rune(&mut self, k: u8) -> Vec<Event> {
+        self.tap(crate::runes::tile(usize::from(k)))
+    }
+
+    /// Run the rune game until it is the player's turn.
+    fn wait_for_runes(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for _ in 0..1000 {
+            if self.app.runes().is_some_and(|r| r.expected().is_some()) {
+                return events;
+            }
+            events.extend(self.run_game(33));
+        }
+        panic!("the rune game never asked for a tap");
+    }
+
+    /// Play one round of the rune game right (the row shows, then the player repeats it).
+    fn play_rune_round(&mut self) -> Vec<Event> {
+        let mut events = self.wait_for_runes();
+        while let Some(k) = self.app.runes().and_then(|r| r.expected()) {
+            events.extend(self.tap_rune(k));
+            events.extend(self.run_game(100));
+        }
+        events
+    }
+
+    /// A hatched murloc with known needs, whose first care of the day has been counted already (so
+    /// the bond of the daily bonus does not mix into the numbers).
+    fn trainee() -> Rig {
+        let mut r = Rig::start_hatched(0);
+        r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
+        r.game_mut().weight = 40;
+        r.game_mut().bond = 10;
+        r.game_mut().last_care_day = (r.now_unix / 86_400) as u32;
+        r
+    }
+}
+
+#[test]
+fn the_list_of_games_holds_four_games_in_order_and_each_starts_its_own_game() {
+    assert_eq!(MiniGame::ALL, [MiniGame::Bag, MiniGame::Fishing, MiniGame::Runes, MiniGame::Meditation]);
+    assert_eq!(MiniGame::ALL.len(), GAME_SLOTS);
+    for (game, scene, kind) in [
+        (MiniGame::Bag, Scene::Bag, Training::Bag),
+        (MiniGame::Fishing, Scene::Fishing, Training::Fishing),
+        (MiniGame::Runes, Scene::Runes, Training::Runes),
+        (MiniGame::Meditation, Scene::Meditation, Training::Meditation),
+    ] {
+        let mut r = Rig::trainee();
+        let before = r.game().clone();
+        r.tap(action_icon(1));
+        assert_eq!(r.app.scene(), Scene::Games);
+        let ev = r.tap(games_row(game.index()));
+        assert!(has_sound(&ev, "menu"), "{game:?}");
+        assert_eq!(r.app.scene(), scene, "{game:?}");
+        assert!(r.app.scene().is_game());
+        assert_eq!(r.app.session().map(|s| s.kind()), Some(kind));
+        assert_eq!(r.app.session().map(|s| s.score()), Some(0));
+        assert_eq!(*r.game(), before, "nothing is given before the game ends: {game:?}");
+        // the middle of the screen is not a game that ends it
+        assert!(!r.app.session().unwrap().is_over());
+    }
+}
+
+#[test]
+fn the_bag_scores_a_tap_on_it_and_a_tap_beside_it_does_nothing() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Bag);
+    r.run_game(500);
+    let (x, y) = r.app.bag().unwrap().position();
+    let ev = r.gesture(tap_at(x + 120, y));
+    assert!(ev.is_empty() && r.app.bag().unwrap().score() == 0);
+    let ev = r.hit_bag();
+    assert!(has_sound(&ev, "tap"));
+    assert_eq!(r.app.bag().unwrap().score(), 1);
+}
+
+#[test]
+fn leaving_the_bag_early_gives_strength_experience_bond_and_the_costs_for_the_hits_so_far() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Bag);
+    for _ in 0..12 {
+        r.run_game(100);
+        r.hit_bag();
+    }
+    assert_eq!(r.app.bag().unwrap().score(), 12);
+    let ev = r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(ev.contains(&Event::Save));
+    // 12 hits: strength 12 / 4 = 3, bond 2 + 3 / 6, experience 3, weight 12 / 3
+    let g = r.game();
+    assert_eq!(g.needs, Needs { food: 75, joy: 46, energy: 68, hygiene: 80 });
+    assert_eq!((g.training[Attribute::Strength.index()], g.xp, g.bond, g.weight), (3, 3, 12, 36));
+    assert_eq!(g.training[Attribute::Agility.index()], 0);
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
+    assert!(r.app.heart_active(r.now_ms).is_none(), "three points are no heart");
+    assert!(r.app.session().is_none());
+}
+
+#[test]
+fn a_bag_game_that_runs_out_shows_the_results_first_pays_once_and_a_good_result_gives_a_heart() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Bag);
+    let mut events = Vec::new();
+    while !r.app.session().unwrap().is_over() {
+        events.extend(r.run_game(100));
+        r.hit_bag();
+    }
+    assert_eq!(r.app.scene(), Scene::Bag, "the results show");
+    assert_eq!(events.iter().filter(|e| **e == Event::Save).count(), 1, "the result is given once");
+    assert!(has_sound(&events, "favorite"));
+    let hits = r.app.bag().unwrap().score();
+    assert!(hits >= 72, "{hits} hits");
+    let g = r.game().clone();
+    assert_eq!(g.training[Attribute::Strength.index()], 18, "the most one game trains");
+    assert_eq!((g.xp, g.needs.energy, g.needs.food, g.needs.joy), (18, 68, 75, 46));
+    assert_eq!(g.bond, 10 + 2 + 3);
+    assert_eq!(r.app.trained().map(|t| (t.gain, t.trained)), Some((18, 18)));
+    // a tap right after the end does not skip the results
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Bag);
+    r.run_game(1000);
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(*r.game(), g, "nothing more is given when leaving");
+    assert!(r.app.heart_active(r.now_ms).is_some() && r.app.pose(r.now_ms).0 == Pose::Play);
+}
+
+#[test]
+fn the_rune_game_shows_the_row_takes_the_taps_and_a_mistake_ends_it_with_the_rounds_done() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Runes);
+    let ev = r.play_rune_round();
+    assert!(has_sound(&ev, "tap") && has_sound(&ev, "play"));
+    assert_eq!(r.app.runes().unwrap().score(), 1);
+    let ev = r.play_rune_round();
+    assert_eq!(r.app.runes().unwrap().score(), 2);
+    r.wait_for_runes();
+    let next = r.app.runes().unwrap().expected().unwrap();
+    let ev2 = r.tap_rune((next + 1) % 4);
+    assert!(has_sound(&ev2, "sad"));
+    assert!(!ev.contains(&Event::Save));
+    let ev = r.run_game(1500);
+    assert!(r.app.runes().unwrap().is_over());
+    assert_eq!(ev.iter().filter(|e| **e == Event::Save).count(), 1);
+    // two rounds: intellect 4, experience 4, bond 2, energy -10, food -4, joy +4, no weight lost
+    let g = r.game();
+    assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!((g.training[Attribute::Intellect.index()], g.xp, g.bond, g.weight), (4, 4, 12, 40));
+    r.run_game(1000);
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+}
+
+#[test]
+fn nine_rounds_of_the_rune_game_train_the_most_and_end_it() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Runes);
+    for round in 1..=9 {
+        r.play_rune_round();
+        assert_eq!(r.app.runes().unwrap().score(), round);
+    }
+    r.run_game(1500);
+    assert!(r.app.runes().unwrap().is_over());
+    assert_eq!(r.game().training[Attribute::Intellect.index()], 18);
+    assert!(r.app.trained().is_some_and(|t| t.outcome.heart));
+}
+
+#[test]
+fn taps_beside_the_runes_and_during_the_show_do_nothing() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Runes);
+    r.run_game(1000);
+    assert!(r.app.runes().unwrap().expected().is_none() || r.app.runes().unwrap().score() == 0);
+    let ev = r.tap_rune(2);
+    assert!(ev.is_empty() || !has_sound(&ev, "sad"), "a tap while the row is shown is no mistake");
+    r.wait_for_runes();
+    let ev = r.gesture(tap_at(30, 233));
+    assert!(ev.is_empty());
+    assert_eq!(r.app.runes().unwrap().score(), 0);
+}
+
+#[test]
+fn the_meditation_counts_taps_on_the_beat_and_trains_spirit() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Meditation);
+    let start = r.now_ms;
+    let mut taps = 0;
+    while !r.app.session().unwrap().is_over() {
+        let before = r.now_ms;
+        r.run_game(33);
+        // tap on every beat (the first one comes after a second, then one a second)
+        let (a, b) = (before - start, r.now_ms - start);
+        if b >= 1000 && (b - 1000) / 1000 != (a.max(1000) - 1000) / 1000 || a < 1000 && b >= 1000 {
+            taps += 1;
+            r.tap(SCREEN);
+        }
+        assert!(r.now_ms - start < 20_000);
+    }
+    assert_eq!(taps, 15, "one tap for each of the fifteen beats");
+    assert_eq!(r.app.meditation().unwrap().score(), 15);
+    // 15 beats: spirit 7, experience 7, bond 2 + 1, energy -5, food -3, joy +4
+    let g = r.game();
+    assert_eq!(g.needs, Needs { food: 77, joy: 44, energy: 75, hygiene: 80 });
+    assert_eq!((g.training[Attribute::Spirit.index()], g.xp, g.bond, g.weight), (7, 7, 13, 40));
+    assert!(r.app.trained().is_some_and(|t| t.outcome.heart));
+}
+
+#[test]
+fn a_tap_beside_the_beat_in_the_meditation_is_stray_and_scores_nothing() {
+    let mut r = Rig::trainee();
+    r.start(MiniGame::Meditation);
+    r.run_game(500);
+    let ev = r.tap(SCREEN);
+    assert!(has_sound(&ev, "error"));
+    assert_eq!(r.app.meditation().unwrap().score(), 0);
+}
+
+#[test]
+fn every_game_can_be_left_at_once_and_still_gives_its_costs_and_no_training() {
+    for (game, costs) in [
+        (MiniGame::Bag, Needs { food: 75, joy: 46, energy: 68, hygiene: 80 }),
+        (MiniGame::Fishing, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 }),
+        (MiniGame::Runes, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 }),
+        (MiniGame::Meditation, Needs { food: 77, joy: 44, energy: 75, hygiene: 80 }),
+    ] {
+        let mut r = Rig::trainee();
+        r.start(game);
+        let ev = r.gesture(Gesture::SwipeDown);
+        assert_eq!(r.app.scene(), Scene::Main, "{game:?}");
+        assert!(ev.contains(&Event::Save) && has_sound(&ev, "menu"), "{game:?}");
+        assert_eq!(r.game().needs, costs, "{game:?}");
+        assert_eq!(r.game().training, [0; 5], "{game:?}");
+        assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
+    }
+}
+
+#[test]
+fn every_game_ends_when_the_night_puts_the_murloc_to_bed_and_gives_nothing() {
+    for game in MiniGame::ALL {
+        let mut r = Rig::trainee();
+        let before = r.game().needs;
+        r.start(game);
+        r.game_mut().sleeping = true;
+        r.pass(1);
+        assert_eq!(r.app.scene(), Scene::Main, "{game:?}");
+        assert!(r.app.session().is_none());
+        assert_eq!(r.game().needs, before);
+    }
+}
+
+#[test]
+fn an_egg_and_a_sleeper_cannot_start_a_game_and_are_told_so() {
+    // an egg: the controller icon is not there to be pressed, a tap on the egg is tapping the egg
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
+    assert_eq!(r.app.scene(), Scene::Egg);
+    r.tap(action_icon(1));
+    assert_ne!(r.app.scene(), Scene::Games);
+    // a sleeper
+    for game in MiniGame::ALL {
+        let mut r = Rig::trainee();
+        r.tap(action_icon(1));
+        r.game_mut().sleeping = true;
+        let ev = r.tap(games_row(game.index()));
+        assert!(has_sound(&ev, "error"), "{game:?}");
+        assert!(r.app.session().is_none() && r.app.scene() == Scene::Main);
+    }
+}
+
+#[test]
+fn the_results_of_every_game_draw_in_both_languages_with_the_gain_line() {
+    let green = rgb565(90, 210, 110);
+    for game in MiniGame::ALL {
+        let mut shots = Vec::new();
+        for lang in [Language::De, Language::En] {
+            let mut r = Rig::trainee();
+            r.app.settings.language = lang;
+            r.start(game);
+            match game {
+                MiniGame::Bag => {
+                    r.run_game(300);
+                    r.hit_bag();
+                    r.run_game(10_200);
+                }
+                MiniGame::Fishing => {
+                    r.run_game(9_000);
+                }
+                MiniGame::Runes => {
+                    r.wait_for_runes();
+                    let k = r.app.runes().unwrap().expected().unwrap();
+                    r.tap_rune((k + 1) % 4);
+                    r.run_game(1_500);
+                }
+                MiniGame::Meditation => {
+                    r.run_game(16_000);
+                }
+            }
+            assert!(r.app.session().is_some_and(|s| s.is_over()), "{game:?}");
+            assert!(r.app.scene().is_game());
+            let fb = r.render(false);
+            let lit = fb.pixels().iter().filter(|&&p| p == green).count();
+            assert!(lit > 100, "{game:?} {lang:?}: the gain line is missing ({lit} px)");
+            shots.push(fb.pixels().to_vec());
+        }
+        assert!(shots[0] != shots[1], "{game:?}: both languages look the same");
+    }
+}
+
+/// Play a whole game of every kind with the host's way of drawing (a full picture when the
+/// signature changes, otherwise only the area the game reports) and check that what is on the
+/// "panel" is always what a full drawing gives.
+fn drawing_only_the_area_gives_the_same_picture(game: MiniGame, steps: u64, lang: Language) -> (u32, u32) {
+    let mut r = Rig::start_hatched(1);
+    r.app.settings.language = lang;
+    r.start(game);
+    let mut panel = Framebuffer::new(true);
+    let mut renderer = Renderer::new();
+    let mut last_sig = None;
+    let (mut partial, mut full) = (0, 0);
+    for step in 0..steps {
+        r.now_ms += 33;
+        r.app.tick(r.now_ms, &mut r.rng);
+        // play: hit the bag now and then, tap the runes right, tap the beat
+        match game {
+            MiniGame::Bag if step % 4 == 0 => {
+                r.hit_bag();
+            }
+            MiniGame::Runes if step % 12 == 0 => {
+                if let Some(k) = r.app.runes().and_then(|g| g.expected()) {
+                    r.tap_rune(if step % 96 == 0 { (k + 1) % 4 } else { k });
+                }
+            }
+            MiniGame::Meditation if step % 30 == 0 => {
+                r.tap(SCREEN);
+            }
+            _ => {}
+        }
+        if r.app.scene() == Scene::Main {
+            break;
+        }
+        let sig = r.app.visual_signature(r.now_unix);
+        if last_sig != Some(sig) {
+            panel.set_clip(None);
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            last_sig = Some(sig);
+            full += 1;
+            r.app.mark_drawn();
+        } else if let Some(a) = r.app.animated_area(r.now_ms) {
+            panel.set_clip(Some((a.x, a.y, a.w, a.h)));
+            renderer.render(&r.app, &mut panel, assets(), r.now_unix, r.now_ms);
+            panel.set_clip(None);
+            r.app.mark_drawn();
+            partial += 1;
+        }
+        let mut reference = Framebuffer::new(true);
+        Renderer::new().render(&r.app, &mut reference, assets(), r.now_unix, r.now_ms);
+        assert!(panel.pixels() == reference.pixels(), "{game:?} step {step}: the panel differs from a full drawing");
+    }
+    (partial, full)
+}
+
+#[test]
+fn drawing_only_the_area_of_the_bag_game_gives_the_same_picture_as_drawing_everything() {
+    let (partial, full) = drawing_only_the_area_gives_the_same_picture(MiniGame::Bag, 400, Language::De);
+    assert!(partial > 200 && full >= 2, "{partial} partial, {full} full");
+}
+
+#[test]
+fn drawing_only_the_area_of_the_rune_game_gives_the_same_picture_as_drawing_everything() {
+    // a mistake at the first tap of step 96 ends the game: both the show and the end are in it
+    let (partial, full) = drawing_only_the_area_gives_the_same_picture(MiniGame::Runes, 500, Language::En);
+    assert!(partial > 5 && full >= 2, "{partial} partial, {full} full");
+}
+
+#[test]
+fn drawing_only_the_area_of_the_meditation_gives_the_same_picture_as_drawing_everything() {
+    let (partial, full) = drawing_only_the_area_gives_the_same_picture(MiniGame::Meditation, 500, Language::De);
+    assert!(partial > 200 && full >= 2, "{partial} partial, {full} full");
+}
+
+#[test]
+fn the_games_ask_for_a_fast_enough_redraw_and_the_main_screen_goes_back_to_slow() {
+    for (game, ms) in [(MiniGame::Bag, 33), (MiniGame::Fishing, 33), (MiniGame::Runes, 50), (MiniGame::Meditation, 50)] {
+        let mut r = Rig::trainee();
+        assert_eq!(r.app.animation_interval_ms(), 100);
+        r.start(game);
+        assert_eq!(r.app.animation_interval_ms(), ms, "{game:?}");
+        r.gesture(Gesture::SwipeDown);
+        assert_eq!(r.app.animation_interval_ms(), 100, "back on the main screen");
+    }
+}
+
+#[test]
+fn the_bag_and_the_meditation_redraw_a_part_of_the_panel_per_picture_and_the_runes_only_when_something_changes() {
+    let panel = 466 * 466;
+    for (game, limit) in [(MiniGame::Bag, panel / 3), (MiniGame::Meditation, panel / 3), (MiniGame::Runes, panel / 3)] {
+        let mut r = Rig::trainee();
+        r.start(game);
+        r.app.mark_drawn();
+        let (mut total, mut frames, mut drawn) = (0, 0, 0);
+        for _ in 0..200 {
+            r.run_game(33);
+            frames += 1;
+            if let Some(a) = r.app.animated_area(r.now_ms) {
+                total += a.w * a.h;
+                drawn += 1;
+            }
+            r.app.mark_drawn();
+        }
+        let average = total / frames;
+        assert!(average < limit, "{game:?}: {average} px on average over {drawn} of {frames} frames");
+        if game == MiniGame::Runes {
+            assert!(drawn < frames / 2, "the rune game stands still between two changes: {drawn} of {frames}");
+        } else {
+            assert!(drawn > frames / 2, "{game:?} moves all the time: {drawn} of {frames}");
+        }
+    }
 }

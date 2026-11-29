@@ -60,6 +60,56 @@ fn press_fish_needs_a_fish_in_the_air() {
     assert!(e.message.contains("no fish"), "{e}");
 }
 
+// ---- the other training games ----
+
+/// Run a scenario file and check what it wrote and what the log shows.
+fn run_scenario(name: &str, text: &str, pictures: usize, sounds: &[&str]) {
+    let out = temp_dir(name);
+    let mut s = sim();
+    let report = run(&mut s, text, &out).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(report.screenshots.len(), pictures, "{name}");
+    let log = s.log.join("\n");
+    for needle in sounds {
+        assert!(log.contains(&format!("Sound(\"{needle}\")")) || *needle == "Save" && log.contains("Save"), "{name}: no {needle} in the log:\n{log}");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn the_bag_scenario_plays_a_game_and_writes_its_pictures() {
+    run_scenario("bag", include_str!("../scenarios/bag.txt"), 6, &["tap", "menu", "Save"]);
+}
+
+#[test]
+fn the_rune_scenario_plays_rounds_makes_a_mistake_and_writes_its_pictures() {
+    run_scenario("runes", include_str!("../scenarios/runes.txt"), 9, &["tap", "play", "sad", "menu", "Save"]);
+}
+
+#[test]
+fn the_meditation_scenario_taps_on_and_beside_the_beat_and_writes_its_pictures() {
+    run_scenario("meditation", include_str!("../scenarios/meditation.txt"), 7, &["caress", "error", "menu", "Save"]);
+}
+
+#[test]
+fn the_press_targets_of_the_games_need_their_game_to_run() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2");
+    assert!(run_err(&mut s, "press bag").message.contains("punching bag"));
+    assert!(run_err(&mut s, "press rune").message.contains("rune game"));
+    run_ok(&mut s, "press play\npress game-runes\nexpect scene runes");
+    // the row is still shown: it is not the player's turn yet
+    assert!(run_err(&mut s, "press rune-wrong").message.contains("rune game"));
+    run_ok(&mut s, "wait 2\npress rune");
+}
+
+#[test]
+fn every_game_row_in_the_list_starts_its_own_scene() {
+    for (row, scene) in [("game-bag", "bag"), ("game-fishing", "fishing"), ("game-runes", "runes"), ("game-meditation", "meditation")] {
+        let mut s = sim();
+        run_ok(&mut s, &format!("press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2\npress play\npress {row}\nexpect scene {scene}\nswipe down\nexpect scene main"));
+    }
+}
+
 // ---- the tour ----
 
 #[test]

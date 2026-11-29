@@ -1,0 +1,44 @@
+# The training game "meditation": a circle breathes once a second, tap when it fills the ring.
+# The first beat comes one second after the start. Run:
+# sim --script crates/sim/scenarios/meditation.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+press play
+expect scene games
+press game-meditation
+expect scene meditation
+shot med_00_start
+
+# the first beats: tap exactly on them
+wait 1
+press beat
+shot med_01_first_beat
+wait 1
+press beat
+wait 0.5
+shot med_02_halfway
+# a tap between two beats is stray: the ring turns red
+press beat
+shot med_03_stray
+wait 1.5
+press beat
+wait 1
+press beat
+wait 1
+press beat
+shot med_04_midgame
+
+# the rest of the game and the results
+wait 12
+shot med_05_results
+expect scene meditation
+press egg
+expect scene main
+shot med_06_back
