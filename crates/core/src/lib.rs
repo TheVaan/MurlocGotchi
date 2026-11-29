@@ -8,6 +8,7 @@
 #![allow(unknown_lints, clippy::manual_is_multiple_of)]
 
 pub mod actions;
+pub mod attributes;
 pub mod game;
 pub mod night;
 pub mod rng;
@@ -17,6 +18,7 @@ pub mod time;
 pub mod values;
 
 pub use actions::{ActionError, Outcome};
+pub use attributes::Attribute;
 pub use game::{Advance, Area, Catchup, Game, Needs, SleepOrigin, Stage};
 pub use night::InvalidTimezone;
 pub use save::{DecodeError, LoadError, Loaded, SaveData};

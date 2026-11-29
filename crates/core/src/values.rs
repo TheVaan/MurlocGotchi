@@ -7,6 +7,26 @@ pub const XP_PER_LEVEL: u32 = 100;
 pub const XP_TIME_MINUTES: u32 = 15;
 pub const XP_PER_TIME: u32 = 1;
 pub const MAX_LEVEL: u8 = 100;
+
+// Attributes (`docs/planung/10-spielwerte-phase-2.md`, section 3).
+pub const ATTRIBUTE_COUNT: usize = 5;
+/// The base every attribute value starts from (our own; TP takes it from a species table).
+pub const ATTRIBUTE_BASE: u16 = 10;
+/// The potential is rolled in `POTENTIAL_MIN..=POTENTIAL_MAX` (TP `rollIV`: 8 + 0..23, at most 31).
+pub const POTENTIAL_MIN: u8 = 8;
+pub const POTENTIAL_MAX: u8 = 31;
+pub const POTENTIAL_SPAN: u32 = 24;
+/// A potential nobody rolled (an egg); TP's default.
+pub const POTENTIAL_DEFAULT: u8 = 16;
+/// Training cap of an attribute: `TRAINING_CAP_BASE + TRAINING_CAP_SPAN * potential / 31` (TP `trMaxFor`).
+pub const TRAINING_CAP_BASE: u32 = 70;
+pub const TRAINING_CAP_SPAN: u32 = 30;
+/// Stamina trains by itself, one point per this many minutes of age, while the murloc sleeps or
+/// every need is at least [`STAMINA_MIN_NEED`] (TP `defTick`).
+pub const STAMINA_TRAIN_MINUTES: u32 = 60;
+pub const STAMINA_MIN_NEED: u8 = 40;
+/// The care bonus of the next roll is the bond divided by this (TP `careBonus`; the streak joins in phase 3).
+pub const BOND_PER_BONUS_POINT: u8 = 25;
 /// An egg hatches by itself at this age in minutes (TP).
 pub const EGG_HATCH_MINUTES: u32 = 3;
 pub const EGG_TAPS_TO_HATCH: u8 = 3;

@@ -20,6 +20,9 @@ fn sample() -> SaveData {
     g.caress().unwrap();
     g.set_timezone(-330).unwrap();
     g.screen_off = true;
+    // every attribute different, so a mix-up of the fields would show
+    g.potential = [8, 12, 20, 25, 31];
+    g.training = [3, 0, 40, 77, 100];
     SaveData {
         game: g,
         settings: Settings { language: Language::En, brightness: 90, volume: 35, sound_on: false },
@@ -151,21 +154,27 @@ fn every_single_bit_flip_is_detected() {
 #[test]
 fn an_intact_record_with_impossible_values_is_refused() {
     let base = encoded(&sample(), 1);
-    // (payload offset, bad value); the age is bytes 2 to 5 and the experience points 6 to 9
+    // (payload offset, bad value); the age is bytes 2 to 5, the experience points 6 to 9, the
+    // potentials 10 to 14 and the training points 15 to 19
     let cases = [
         (0, 9),   // stage
         (1, 9),   // area
-        (10, 101), // food
-        (14, 101), // weight
-        (15, 4),  // poops
-        (16, 2),  // sleeping is a bool
-        (17, 7),  // sleep origin
-        (18, 5),  // skin
-        (19, 3),  // favourite food
-        (21, 3),  // egg taps
-        (28, 101), // bond
-        (50, 9),  // language
-        (52, 101), // volume
+        (10, 7),  // potential below 8
+        (11, 32), // potential above 31
+        (15, 78), // training above the cap of potential 8 (77)
+        (16, 82), // above the cap of potential 12 (81)
+        (19, 101), // above the cap of potential 31 (100)
+        (20, 101), // food
+        (24, 101), // weight
+        (25, 4),  // poops
+        (26, 2),  // sleeping is a bool
+        (27, 7),  // sleep origin
+        (28, 5),  // skin
+        (29, 3),  // favourite food
+        (31, 3),  // egg taps
+        (38, 101), // bond
+        (60, 9),  // language
+        (62, 101), // volume
     ];
     for (offset, value) in cases {
         let mut rec = base.clone();
@@ -174,7 +183,7 @@ fn an_intact_record_with_impossible_values_is_refused() {
     }
     // A time zone that is not a step of 15 minutes.
     let mut rec = base.clone();
-    rec[PAYLOAD_AT + 40..PAYLOAD_AT + 42].copy_from_slice(&10i16.to_le_bytes());
+    rec[PAYLOAD_AT + 50..PAYLOAD_AT + 52].copy_from_slice(&10i16.to_le_bytes());
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::Invalid));
 }
 

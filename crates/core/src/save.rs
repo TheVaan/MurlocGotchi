@@ -27,7 +27,7 @@ use crate::time::valid_timezone;
 use crate::values::*;
 
 pub const MAGIC: [u8; 4] = *b"MGSV";
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
 const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
@@ -200,7 +200,7 @@ fn origin_from(i: u8) -> Option<SleepOrigin> {
     }
 }
 
-// ---- payload, version 2 (1 had no experience points; there are no saves to migrate) ----
+// ---- payload, version 3 (1 had no experience points, 2 no attributes; there are no saves to migrate) ----
 
 fn write_payload(w: &mut Writer, d: &SaveData) {
     let g = &d.game;
@@ -208,6 +208,9 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.u8(g.area.index());
     w.u32(g.age_min);
     w.u32(g.xp);
+    for v in g.potential.iter().chain(g.training.iter()) {
+        w.u8(*v);
+    }
     w.u8(g.needs.food);
     w.u8(g.needs.joy);
     w.u8(g.needs.energy);
@@ -239,13 +242,18 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.bool(s.sound_on);
 }
 
-/// Read a version 2 payload; `None` if it is cut short or holds values the game cannot have.
-fn read_payload_v2(payload: &[u8]) -> Option<SaveData> {
+/// Read a version 3 payload; `None` if it is cut short or holds values the game cannot have.
+fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
     let mut r = Reader { buf: payload, pos: 0 };
     let stage = stage_from(r.u8()?)?;
     let area = Area::from_index(r.u8()?)?;
     let age_min = r.u32()?;
     let xp = r.u32()?;
+    let mut potential = [0u8; ATTRIBUTE_COUNT];
+    let mut training = [0u8; ATTRIBUTE_COUNT];
+    for v in potential.iter_mut().chain(training.iter_mut()) {
+        *v = r.u8()?;
+    }
     let needs = Needs { food: r.u8()?, joy: r.u8()?, energy: r.u8()?, hygiene: r.u8()? };
     let weight = r.u8()?;
     let poops = r.u8()?;
@@ -289,7 +297,9 @@ fn read_payload_v2(payload: &[u8]) -> Option<SaveData> {
         && evolution_declined_level <= MAX_LEVEL
         && neglect_ticks <= NEGLECT_LIMIT
         && valid_timezone(tz_offset_min)
-        && volume <= 100;
+        && volume <= 100
+        && potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p))
+        && potential.iter().zip(training.iter()).all(|(p, t)| *t <= crate::attributes::training_cap(*p));
     if !sane {
         return None;
     }
@@ -299,6 +309,8 @@ fn read_payload_v2(payload: &[u8]) -> Option<SaveData> {
             area,
             age_min,
             xp,
+            potential,
+            training,
             needs,
             weight,
             poops,
@@ -372,7 +384,7 @@ pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
     let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
     // Migration: one reader per version, all producing the current `SaveData`.
     let data = match version {
-        FORMAT_VERSION => read_payload_v2(payload).ok_or(DecodeError::Invalid)?,
+        FORMAT_VERSION => read_payload_v3(payload).ok_or(DecodeError::Invalid)?,
         v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
         v => return Err(DecodeError::OlderVersion(v)),
     };

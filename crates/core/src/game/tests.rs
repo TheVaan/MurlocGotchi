@@ -469,3 +469,110 @@ fn drop_to_never_goes_below_the_floor_and_keeps_values_under_it() {
     assert_eq!(drop_to(15, 2, 15), 15);
     assert_eq!(drop_to(10, 2, 15), 10);
 }
+
+// ---- attributes ----
+
+#[test]
+fn hatching_rolls_a_potential_for_every_attribute_and_leaves_the_training_empty() {
+    let mut g = Game::new(T0, Area::Teldrassil);
+    assert_eq!(g.potential, [POTENTIAL_DEFAULT; ATTRIBUTE_COUNT], "an egg has the default");
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut XorShift32::new(77));
+    assert_eq!(g.stage, Stage::Baby);
+    assert!(g.potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p)), "{:?}", g.potential);
+    assert!(g.potential.iter().any(|p| *p != g.potential[0]), "the five are rolled one by one: {:?}", g.potential);
+    assert_eq!(g.training, [0; ATTRIBUTE_COUNT]);
+    // the same dice give the same potentials, other dice other ones
+    let mut again = Game::new(T0, Area::Teldrassil);
+    again.advance(T0 + 3 * MIN, Catchup::Live, &mut XorShift32::new(77));
+    assert_eq!(again.potential, g.potential);
+    let mut other = Game::new(T0, Area::Teldrassil);
+    other.advance(T0 + 3 * MIN, Catchup::Live, &mut XorShift32::new(78));
+    assert_ne!(other.potential, g.potential);
+}
+
+#[test]
+fn the_bond_of_the_last_one_improves_the_roll_and_a_new_game_rolls_without_a_bonus() {
+    let mut loved = Game::new(T0, Area::Teldrassil);
+    loved.bond = 100;
+    assert_eq!(loved.care_bonus(), 4);
+    loved.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
+    assert_eq!(loved.potential, [POTENTIAL_MIN + 2; ATTRIBUTE_COUNT], "bonus 4 gives +2 on the lowest dice");
+    assert_eq!(loved.bond, 0, "the bond starts over after hatching");
+
+    let mut fresh = Game::new(T0, Area::Teldrassil);
+    assert_eq!(fresh.care_bonus(), 0);
+    fresh.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
+    assert_eq!(fresh.potential, [POTENTIAL_MIN; ATTRIBUTE_COUNT]);
+}
+
+#[test]
+fn the_value_of_an_attribute_grows_with_level_and_training_and_the_hit_points_are_the_stamina() {
+    let mut g = baby_at_level(16);
+    g.potential = [20; ATTRIBUTE_COUNT];
+    assert_eq!(g.attribute_value(Attribute::Strength), 29);
+    assert_eq!(g.max_hp(), 29);
+    g.training[Attribute::Stamina.index()] = 40;
+    assert_eq!(g.attribute_value(Attribute::Stamina), 69);
+    assert_eq!(g.max_hp(), 69);
+    assert_eq!(g.attribute_value(Attribute::Agility), 29, "the others are untouched");
+}
+
+#[test]
+fn training_stops_at_the_cap_and_reports_what_went_in() {
+    let mut g = baby();
+    g.potential = [8, 8, 31, 31, 31];
+    assert_eq!(g.training_cap(Attribute::Strength), 77);
+    assert_eq!(g.training_cap(Attribute::Intellect), 100);
+    assert_eq!(g.add_training(Attribute::Strength, 18), 18);
+    assert_eq!(g.training[Attribute::Strength.index()], 18);
+    g.training[Attribute::Strength.index()] = 70;
+    assert_eq!(g.add_training(Attribute::Strength, 18), 7, "only the room up to 77");
+    assert_eq!(g.add_training(Attribute::Strength, 18), 0, "at the cap");
+    assert_eq!(g.training[Attribute::Strength.index()], 77);
+    assert_eq!(g.training[Attribute::Agility.index()], 0, "other attributes are not touched");
+    let mut egg = Game::new(T0, Area::Teldrassil);
+    assert_eq!(egg.add_training(Attribute::Strength, 5), 0, "an egg cannot train");
+}
+
+#[test]
+fn stamina_trains_by_itself_one_point_an_hour_while_asleep_or_well_looked_after() {
+    let full = Needs { food: 100, joy: 100, energy: 100, hygiene: 100 };
+    let stamina = Attribute::Stamina.index();
+
+    // awake with every need up: one point per hour of age (the needs are refilled every minute)
+    let mut g = baby();
+    for _ in 0..5 * 60 {
+        g.needs = full;
+        advance_live(&mut g, MIN, &mut no_poop());
+    }
+    assert_eq!(g.training[stamina], 5, "5 hours");
+    assert_eq!(g.training[Attribute::Strength.index()], 0, "only stamina trains by itself");
+
+    // awake with one need below 40: nothing
+    let mut weak = baby();
+    for _ in 0..3 * 60 {
+        weak.needs = Needs { food: 39, ..full };
+        advance_live(&mut weak, MIN, &mut no_poop());
+    }
+    assert_eq!(weak.training[stamina], 0);
+
+    // asleep: whatever the needs are
+    let mut sleeper = baby();
+    sleeper.sleeping = true;
+    sleeper.sleep_origin = SleepOrigin::Player;
+    sleeper.needs = Needs { food: 35, joy: 40, energy: 5, hygiene: 50 };
+    advance_live(&mut sleeper, 180 * MIN, &mut no_poop());
+    assert!(sleeper.sleeping);
+    assert_eq!(sleeper.training[stamina], 3, "3 hours of sleep");
+}
+
+#[test]
+fn stamina_also_trains_while_the_device_is_off_and_stops_at_its_cap() {
+    let mut g = baby();
+    g.potential = [8; ATTRIBUTE_COUNT];
+    g.training[Attribute::Stamina.index()] = 76;
+    g.sleeping = true;
+    g.sleep_origin = SleepOrigin::Player;
+    g.advance(g.last_unix + 10 * 60 * MIN, Catchup::Offline, &mut no_poop());
+    assert_eq!(g.training[Attribute::Stamina.index()], 77, "capped at 77 for potential 8");
+}

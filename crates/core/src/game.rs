@@ -3,6 +3,7 @@
 //! Time comes in as UTC seconds (the RTC chip). [`Game::advance`] works out how many whole minutes
 //! have passed since the last call and applies them one by one, either with the live rules
 //! (the device is running) or the offline rules (it was off or asleep, see [`Catchup`]).
+use crate::attributes::{self, Attribute};
 use crate::rng::Rng;
 use crate::values::*;
 
@@ -105,6 +106,11 @@ pub struct Game {
     pub age_min: u32,
     /// Experience points: time gives them very slowly, training and fights give most of them.
     pub xp: u32,
+    /// The potential of each attribute (index = [`Attribute::index`]), rolled at hatching:
+    /// `POTENTIAL_MIN..=POTENTIAL_MAX`. It sets the training cap.
+    pub potential: [u8; ATTRIBUTE_COUNT],
+    /// Training points of each attribute, at most [`Game::training_cap`].
+    pub training: [u8; ATTRIBUTE_COUNT],
     pub needs: Needs,
     /// 0 to 100; candy adds, playing and time burn it; above [`OVERWEIGHT_LIMIT`] energy drains faster.
     pub weight: u8,
@@ -149,6 +155,8 @@ impl Game {
             area,
             age_min: 0,
             xp: 0,
+            potential: [POTENTIAL_DEFAULT; ATTRIBUTE_COUNT],
+            training: [0; ATTRIBUTE_COUNT],
             needs: Needs::START,
             weight: 0,
             poops: 0,
@@ -177,6 +185,51 @@ impl Game {
     pub fn level(&self) -> u8 {
         let l = 1 + self.xp / XP_PER_LEVEL;
         l.min(MAX_LEVEL as u32) as u8
+    }
+
+    /// The care bonus of the potential roll: the bond over 25 (0 to 4; the streak joins in phase 3).
+    pub fn care_bonus(&self) -> u8 {
+        self.bond / BOND_PER_BONUS_POINT
+    }
+
+    /// The most training points `attribute` can take.
+    pub fn training_cap(&self, attribute: Attribute) -> u8 {
+        attributes::training_cap(self.potential[attribute.index()])
+    }
+
+    /// The value of `attribute` now: base + level + potential * level / 100 + training.
+    pub fn attribute_value(&self, attribute: Attribute) -> u16 {
+        let i = attribute.index();
+        attributes::value(self.potential[i], self.level(), self.training[i], 0)
+    }
+
+    /// The hit points of a fight: the value of stamina.
+    pub fn max_hp(&self) -> u16 {
+        self.attribute_value(Attribute::Stamina)
+    }
+
+    /// Add training points to `attribute`, up to its cap. Returns the points that really went in
+    /// (0 for an egg or at the cap).
+    pub fn add_training(&mut self, attribute: Attribute, points: u8) -> u8 {
+        if self.is_egg() {
+            return 0;
+        }
+        let i = attribute.index();
+        let room = self.training_cap(attribute).saturating_sub(self.training[i]);
+        let gain = points.min(room);
+        self.training[i] += gain;
+        gain
+    }
+
+    /// The passive training of stamina, one point per hour of age (see [`STAMINA_TRAIN_MINUTES`]),
+    /// while the murloc sleeps or, awake, has every need at [`STAMINA_MIN_NEED`] or more.
+    fn train_stamina_by_rest(&mut self) {
+        if self.is_egg() || self.age_min % STAMINA_TRAIN_MINUTES != 0 {
+            return;
+        }
+        if self.sleeping || self.needs.lowest() >= STAMINA_MIN_NEED {
+            self.add_training(Attribute::Stamina, 1);
+        }
     }
 
     /// Give experience points. Returns whether the level rose. Nothing for an egg.
@@ -237,6 +290,12 @@ impl Game {
         self.skin = rng.below(u32::from(SKIN_COUNT)) as u8;
         self.favorite_food = rng.below(u32::from(FOOD_KINDS)) as u8;
         self.favorite_known = false;
+        // the potential is rolled before the bond starts over, so a well loved last one counts
+        let bonus = self.care_bonus();
+        for p in &mut self.potential {
+            *p = attributes::roll_potential(rng, bonus);
+        }
+        self.training = [0; ATTRIBUTE_COUNT];
         self.bond = 0;
         self.bond_today = 0;
         self.sleeping = false;
@@ -309,6 +368,7 @@ impl Game {
                 self.weight -= 1;
             }
             self.sleep_drain();
+            self.train_stamina_by_rest();
             return;
         }
 
@@ -352,6 +412,7 @@ impl Game {
         } else {
             self.neglect_ticks = 0;
         }
+        self.train_stamina_by_rest();
     }
 
     /// The slow drain while asleep: every 2nd minute food and joy, every 3rd hygiene, to floors.
@@ -385,6 +446,7 @@ impl Game {
             if self.sleeping {
                 self.needs.energy = (self.needs.energy + SLEEP_ENERGY_GAIN).min(100);
                 self.sleep_drain();
+                self.train_stamina_by_rest();
                 continue;
             }
             awake_minutes += 1;
@@ -393,6 +455,7 @@ impl Game {
             n.energy = drop_to(n.energy, ENERGY_DRAIN, OFFLINE_FLOOR);
             n.hygiene = drop_to(n.hygiene, HYGIENE_DRAIN, OFFLINE_FLOOR);
             n.joy = drop_to(n.joy, JOY_DRAIN, OFFLINE_FLOOR);
+            self.train_stamina_by_rest();
         }
         // Evolution is not applied offline: it waits for the player. Poop appears in awake minutes.
         if !self.is_egg() {
