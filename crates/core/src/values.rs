@@ -143,3 +143,31 @@ pub const CARESS_BOND_GAIN: u8 = 1;
 pub const BOND_DAILY_CAP: u8 = 20;
 /// Bond for the first care of a new day.
 pub const BOND_DAILY_BONUS: u8 = 4;
+
+// Fights (`docs/planung/10-spielwerte-phase-2.md`, section 6; TP `battle.cpp`).
+/// The strongest enemy level of the first version.
+pub const ENEMY_MAX_LEVEL: u8 = 10;
+/// Every enemy has this potential in each attribute (TP "easy" trainers, `trainers.h`).
+pub const ENEMY_POTENTIAL: u8 = 16;
+/// The power of the one attack there is (TP has a move table).
+pub const BATTLE_MOVE_POWER: u32 = 40;
+/// One strike in this many is a critical hit (TP `battle.cpp`), doing double damage.
+pub const CRIT_ONE_IN: u32 = 16;
+/// The damage is multiplied by `(SPREAD_MIN + 0..SPREAD_SPAN) / SPREAD_DIVISOR` (TP: 217 to 255).
+pub const SPREAD_MIN: u32 = 217;
+pub const SPREAD_SPAN: u32 = 39;
+pub const SPREAD_DIVISOR: u32 = 255;
+/// A fight needs at least this much energy: a defeat costs 20, so the murloc is not sent into a
+/// fight it cannot pay for. Our own.
+pub const FIGHT_MIN_ENERGY: u8 = 20;
+/// Victory: training points `WIN_TRAINING_BASE + 0..WIN_TRAINING_SPAN` (TP "easy"), experience,
+/// bond (through the daily cap) and energy.
+pub const WIN_TRAINING_BASE: u32 = 3;
+pub const WIN_TRAINING_SPAN: u32 = 3;
+pub const WIN_XP: u32 = 20;
+pub const WIN_BOND_GAIN: u8 = 2;
+pub const WIN_ENERGY_COST: u8 = 10;
+/// Defeat: some experience, 20 energy in all (the victory's 10 and 10 more), hygiene, no bond.
+pub const DEFEAT_XP: u32 = 5;
+pub const DEFEAT_ENERGY_COST: u8 = 20;
+pub const DEFEAT_HYGIENE_COST: u8 = 5;
