@@ -36,12 +36,14 @@ const PULSE_MS: u64 = 100;
 pub struct UsbLink {
     rx: UsbSerialJtagRx<'static, Blocking>,
     parser: Parser,
+    /// Lines for the developer console that arrived and are not answered yet.
+    console: Vec<String>,
 }
 
 impl UsbLink {
     pub fn new(usb: USB_DEVICE<'static>) -> Self {
         let (rx, _tx) = UsbSerialJtag::new(usb).split();
-        Self { rx, parser: Parser::new() }
+        Self { rx, parser: Parser::new(), console: Vec::new() }
     }
 
     /// Look at what arrived since the last call (never blocks). `Some((files, bytes))` when the
@@ -53,8 +55,11 @@ impl UsbLink {
         let mut rest = &buf[..n];
         while !rest.is_empty() {
             let (used, event) = self.parser.feed(rest);
-            if let Some(Event::Hello { files, bytes }) = event {
-                hello = Some((files, bytes));
+            match event {
+                Some(Event::Hello { files, bytes }) => hello = Some((files, bytes)),
+                // a few at most: a console is typed by a person
+                Some(Event::Console(line)) if self.console.len() < 4 => self.console.push(line),
+                _ => {}
             }
             rest = &rest[used..];
         }
@@ -65,12 +70,23 @@ impl UsbLink {
     }
 }
 
+impl UsbLink {
+    /// The oldest console line that arrived and was not taken yet.
+    pub fn take_console(&mut self) -> Option<String> {
+        if self.console.is_empty() {
+            None
+        } else {
+            Some(self.console.remove(0))
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     Instant::now().duration_since_epoch().as_millis()
 }
 
 /// One line to the computer, in one write (a fragmented write can lose bytes over USB/IP).
-fn reply(text: &str) {
+pub(crate) fn reply(text: &str) {
     let line = format!("{text}\n");
     esp_println::print!("{}", line);
 }
@@ -272,6 +288,8 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
                     esp_hal::system::software_reset();
                 }
                 Some(Event::BadLine) => reply("ERR bad"),
+                // the console waits while files are being copied
+                Some(Event::Console(_)) => reply("busy: copying files"),
             }
             rest = &rest[used..];
         }

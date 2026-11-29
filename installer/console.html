@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MurlocGotchi Konsole</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0; --accent: #2b6cb0; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842; --accent: #6aa7e8; } }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 16px 4rem; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1rem 0; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; } h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  .muted { color: var(--muted); } small { font-size: .85rem; }
+  button { font: inherit; padding: .4rem .9rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+  form { display: flex; gap: .5rem; } input[type=text] { flex: 1; font: inherit; padding: .4rem .6rem; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .75rem; min-height: 12rem; max-height: 24rem; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .85rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Konsole</h1>
+  <p class="muted">Entwicklungshilfe: Befehle an das laufende Spiel auf dem Board schicken, zum Beispiel um ein Level zu erreichen, ohne Tage zu warten. <a href="index.html">Zurück zum Installer</a></p>
+
+  <section>
+    <h2>1. Verbinden</h2>
+    <div class="row">
+      <button id="connect" class="primary" type="button">Mit dem Board verbinden</button>
+      <span id="state" class="muted">nicht verbunden</span>
+    </div>
+    <p id="cannot" hidden>Dieser Browser kann nicht auf die serielle Schnittstelle zugreifen (Chrome oder Edge, über <code>localhost</code> oder https).</p>
+    <p class="muted"><small>Das Board muss direkt am Computer hängen (nicht per usbipd an WSL), und kein anderes Programm darf den Anschluss halten, auch nicht das Log des Flash-Dialogs. Beim Verbinden kann das Board neu starten, dann kurz warten.</small></p>
+  </section>
+
+  <section>
+    <h2>2. Befehle</h2>
+    <div class="row" id="quick"></div>
+    <form id="form">
+      <input id="line" type="text" autocomplete="off" spellcheck="false" placeholder="level 5" disabled>
+      <button id="send" class="primary" type="submit" disabled>Senden</button>
+    </form>
+    <pre id="log" role="log"></pre>
+    <p class="muted"><small>Die Befehle (kleingeschrieben): <code>status</code>, <code>xp N</code>, <code>addxp N</code>, <code>level N</code>, <code>needs full</code>, <code>needs F J E H</code>, <code>skin N</code>, <code>stage baby|murloc</code>, <code>train str|agi|sta|int|spi N</code>, <code>help</code>. Das Spiel speichert die Änderung selbst.</small></p>
+  </section>
+</main>
+
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let port = null;
+  let writer = null;
+
+  const QUICK = [["status", "status"], ["level 5", "level 5"], ["level 10", "level 10"], ["+100 XP", "addxp 100"], ["Bedürfnisse voll", "needs full"], ["Erwachsener", "stage murloc"], ["help", "help"]];
+
+  function log(text) {
+    const pre = $("log");
+    pre.textContent += text;
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  async function send(line) {
+    if (!writer || !line.trim()) return;
+    log(`> ${line}\n`);
+    // one write per line: a fragmented write can lose bytes
+    await writer.write(encoder.encode(line.trim() + "\n"));
+  }
+
+  for (const [label, command] of QUICK) {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: label, disabled: true });
+    b.addEventListener("click", () => send(command));
+    $("quick").append(b);
+  }
+  const setConnected = (on) => {
+    $("state").textContent = on ? "verbunden" : "nicht verbunden";
+    $("line").disabled = $("send").disabled = !on;
+    $("quick").querySelectorAll("button").forEach((b) => { b.disabled = !on; });
+    $("connect").textContent = on ? "Trennen" : "Mit dem Board verbinden";
+  };
+
+  async function readLoop(reader) {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        // what the board prints: answers to commands (and, in a development build, its status log)
+        log(decoder.decode(value, { stream: true }));
+      }
+    } catch (e) {
+      log(`\n[Verbindung verloren: ${e.message}]\n`);
+    }
+  }
+
+  async function disconnect() {
+    try { writer?.releaseLock(); } catch (e) { /* ignore */ }
+    try { await port?.close(); } catch (e) { /* ignore */ }
+    port = writer = null;
+    setConnected(false);
+  }
+
+  $("connect").addEventListener("click", async () => {
+    if (port) { await disconnect(); return; }
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200, bufferSize: 65536 });
+      writer = port.writable.getWriter();
+      setConnected(true);
+      readLoop(port.readable.getReader());
+      log("[verbunden]\n");
+      // opening the port can restart the board: ask for help a bit later, that shows it listens
+      setTimeout(() => send("help"), 2500);
+    } catch (e) {
+      if (e.name !== "NotFoundError") log(`[Fehler: ${e.message}]\n`);
+      port = writer = null;
+      setConnected(false);
+    }
+  });
+
+  $("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const line = $("line").value;
+    $("line").value = "";
+    send(line);
+  });
+
+  if (!("serial" in navigator)) { $("cannot").hidden = false; $("connect").disabled = true; }
+  setConnected(false);
+</script>
+</body>
+</html>

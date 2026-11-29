@@ -4,6 +4,7 @@
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
 #   import.html, importer.js, importer.wasm   the importer for creatures exported with wow.export
+#   console.html                the developer console (commands like level 5 for the game on the board)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 # Usage: tools/installer/build.sh
 # The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
@@ -89,6 +90,6 @@ EOF
 cd "$REPO"
 CARGO_TARGET_DIR="$HOME/mg-importer-target" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$HOME/mg-importer-target/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
-cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$DIST/"
+cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/console.html" "$DIST/"
 ls -l "$DIST"
 echo "Serve it with: tools/installer/serve.sh"

@@ -388,7 +388,14 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         let unix = unix_at(base_unix, base_ms, ms);
 
         // --- the computer wants to copy files to the card over USB ---
-        if let Some((files, bytes)) = b.usb.poll_hello() {
+        let hello = b.usb.poll_hello();
+        // --- a line of the developer console (level 5, xp 500 ...): the answer goes back as text ---
+        while let Some(line) = b.usb.take_console() {
+            let (answer, events) = app.console(&line);
+            crate::usb_transfer::reply(&answer);
+            apply!(events);
+        }
+        if let Some((files, bytes)) = hello {
             save_now!();
             dimmed = false;
             let _ = b.disp.set_brightness(app.settings.brightness);

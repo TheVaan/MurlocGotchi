@@ -69,3 +69,19 @@ Zuordnung der Animationen (`installer/importer.js`, `SLOTS_BY_STAGE`): **Baby:**
 **Hautfarben:** Jede Farbe hat eine feste Nummer (`COLORS` in `importer.js` und `SKIN_COUNT` in `crates/core`): blau 0, grün 1, orange 2, rosa 3, lila 4, weiß 5, grau 6, schwarz 7; die Datei `spr/b3idle.mgi` ist das rosa Baby. Das Modell `murloc_sahauginskin` ohne Farbe im Namen ist der grüne Erwachsene. **Das Spiel schlüpft nur Farben, die auf der Karte liegen** (es sucht beim Start `spr/b<n>idle.mgi`; eine Karte ohne Bilder lässt alle zu), und **fehlt einer Stufe die Farbe eines Tieres**, zeichnet es für den Erwachsenen die festgelegte Farbe (`GROWN_UP_FALLBACK` in `crates/ui/src/render.rs`: blau, grün, orange und weiß bleiben, **rosa und lila werden grau**; den Erwachsenen gibt es in blau, grün, orange, weiß und grau), und ist auch die nicht da, die erste vorhandene. Alle elf Modelle zusammen sind 61 Dateien und 6,8 MB, das Kopieren dauert etwa 160 Sekunden.
 
 **Prüfen ohne Board** (Entwickler): `node tools/importer/render-check.mjs <Modellordner> <Ausgabeordner> <importer.wasm>` startet die Seite in Chrome, wandelt um und schreibt die `.mgi`-Dateien samt Bildschirmfoto; `MG_IMPORT_OUT=<Ausgabeordner> cargo test -p murlocgotchi-importer-wasm --test real_output -- --ignored --nocapture` liest sie mit dem Dekoder der Firmware wieder ein. Modell und Ausgabe liegen **außerhalb des Repositorys** (Blizzard-Dateien werden nie committet).
+
+## Entwickler-Konsole: Level und Zustand am Gerät setzen
+
+Zum Testen am Board, ohne Tage auf Erfahrung zu warten: Die Seite `console.html` (Link auf der Installer-Seite) schickt Textzeilen über denselben USB-Anschluss an das laufende Spiel, und das Spiel antwortet im Klartext. Das Board muss direkt am Computer hängen, und kein anderes Programm darf den Anschluss halten (auch nicht das Log des Flash-Dialogs); beim Verbinden kann das Board neu starten.
+
+| Befehl | Wirkung |
+|---|---|
+| `status` | Stufe, Level, Erfahrung, Hautfarbe, Bedürfnisse, die fünf Attribute mit Training, Limit und Veranlagung |
+| `level N` / `xp N` / `addxp N` | Level (1 bis 100) oder Erfahrung setzen beziehungsweise erhöhen; ab Level 5 mit allen Bedürfnissen ≥ 40 erscheint der Entwickeln-Pfeil |
+| `needs full` / `needs F J E H` | alle Bedürfnisse auf 100 oder einzeln (0 bis 100) |
+| `skin N` | die Hautfarbe (0 bis 7) |
+| `stage baby` / `stage murloc` | die Stufe wechseln (nicht beim Ei) |
+| `train str\|agi\|sta\|int\|spi N` | Trainingspunkte hinzufügen (bis zum Limit) |
+| `help` | die Liste |
+
+Die Befehle sind kleingeschrieben; Großbuchstaben sind das Kopier-Protokoll (`crates/transfer`). Unbekannte Befehle ändern nichts. Das Spiel speichert nach einer Änderung von selbst. Beim Kopieren von Dateien antwortet das Gerät mit „busy“. Die Befehle laufen in `crates/ui/src/console.rs` (mit Tests, auch ohne Board prüfbar).
