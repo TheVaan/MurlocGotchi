@@ -29,6 +29,9 @@ pub enum Key {
     ClockZone,
     UsbDone,
     UsbFailed,
+    /// The list of mini games and its entries.
+    Games,
+    GameFishing,
     /// The result of the fishing game: the number of fish caught.
     Caught,
     /// The notice at the start: the saved game is from a newer version (lines split by `\n`).
@@ -71,6 +74,8 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::ClockZone => if de { "Zeitzone" } else { "Time zone" },
         Key::UsbDone => if de { "Fertig!" } else { "Done!" },
         Key::UsbFailed => if de { "Fehler" } else { "Error" },
+        Key::Games => if de { "Spiele" } else { "Games" },
+        Key::GameFishing => if de { "Fische fangen" } else { "Catch fish" },
         Key::Caught => if de { "Gefangen" } else { "Caught" },
         Key::NewerTitle => if de { "Neuer Spielstand" } else { "Newer save" },
         Key::NewerBody => if de { "Auf dem Gerät liegt ein\nSpielstand einer neueren\nVersion des Spiels." } else { "The device holds a save\nfrom a newer version\nof the game." },

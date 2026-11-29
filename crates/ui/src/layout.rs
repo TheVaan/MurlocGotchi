@@ -100,6 +100,15 @@ pub fn menu_row(i: usize) -> Rect {
     Rect::new(108, 140 + i as i32 * 66, 250, 54)
 }
 
+/// How many games the list of games has room for, besides its "back" row at the end.
+pub const GAME_SLOTS: usize = 3;
+
+/// Rows of the list of games: the games from the top, then "back". The title sits above them,
+/// below the stage line of the main screen that shows dimmed behind the list.
+pub fn games_row(i: usize) -> Rect {
+    Rect::new(108, 172 + i as i32 * 66, 250, 54)
+}
+
 /// Rows of the settings: few and big, so they are easy to hit.
 pub fn settings_row(i: usize) -> Rect {
     Rect::new(98, 78 + i as i32 * 80, 270, 72)
@@ -175,6 +184,9 @@ mod tests {
         }
         for i in 0..3 {
             rects.push(menu_row(i));
+        }
+        for i in 0..=GAME_SLOTS {
+            rects.push(games_row(i));
         }
         for i in 0..crate::app::SETTINGS_ROWS {
             rects.push(settings_row(i));

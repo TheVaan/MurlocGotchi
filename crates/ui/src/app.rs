@@ -35,6 +35,8 @@ pub enum Scene {
     Feed,
     Menu,
     Settings,
+    /// The list of mini games, opened by the controller icon.
+    Games,
     /// The mini game "catch fish" (its state is in [`App::fishing`]).
     Fishing,
     /// The clock dialog. `first` = the first start, after it the egg shows.
@@ -59,6 +61,20 @@ pub enum Event {
     /// that the new game can be saved from now on.
     EraseSave,
 }
+
+/// The mini games the controller icon offers. A new game: add it here, give it a name in `i18n`
+/// (`Key::GameFishing` is the model) and start it in [`App::start_game`]. The list has room for
+/// [`GAME_SLOTS`] games; more need a scrolling list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MiniGame {
+    Fishing,
+}
+
+impl MiniGame {
+    pub const ALL: [MiniGame; 1] = [MiniGame::Fishing];
+}
+
+const _: () = assert!(MiniGame::ALL.len() <= GAME_SLOTS);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Transient {
@@ -311,7 +327,7 @@ impl App {
             }
         }
         // the night rule put the murloc to bed in the middle of the game: it is over, nothing to give
-        if self.scene == Scene::Fishing && self.game.as_ref().is_some_and(|g| g.sleeping) {
+        if matches!(self.scene, Scene::Fishing | Scene::Games) && self.game.as_ref().is_some_and(|g| g.sleeping) {
             self.fishing = None;
             self.scene = Scene::Main;
         }
@@ -339,6 +355,7 @@ impl App {
             Scene::Feed => self.feed_picker(gesture, now_ms, &mut ev),
             Scene::Menu => self.menu(gesture, now_unix, &mut ev),
             Scene::Settings => self.settings_screen(gesture, &mut ev),
+            Scene::Games => self.games_menu(gesture, now_ms, &mut ev),
             Scene::Fishing => self.fishing_screen(gesture, now_ms, &mut ev),
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
             Scene::NewerSave { confirm } => self.newer_save_screen(gesture, confirm, &mut ev),
@@ -437,7 +454,7 @@ impl App {
             _ => return,
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
-        let App { game, scene, heart_until, bubbles_until, fishing, fishing_settled, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
         if game.evolution_offered() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
@@ -458,11 +475,10 @@ impl App {
             }
             match i {
                 0 => *scene = Scene::Feed,
+                // the controller: a list of the games to choose from
                 1 => match game.can_play() {
                     Ok(()) => {
-                        *fishing = Some(FishGame::new(now_ms));
-                        *fishing_settled = false;
-                        *scene = Scene::Fishing;
+                        *scene = Scene::Games;
                         ev.push(Event::Sound("menu"));
                     }
                     Err(_) => ev.push(Event::Sound("error")),
@@ -485,6 +501,42 @@ impl App {
             let r = game.caress();
             finish(heart_until, r, "caress", now_ms, ev);
         }
+    }
+
+    /// The list of games: a tap on a game starts it, a tap beside the rows, on "back" or any
+    /// other gesture goes back to the murloc.
+    fn games_menu(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+        let Gesture::Tap(p) = g else {
+            self.scene = Scene::Main;
+            return;
+        };
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        self.scene = Scene::Main;
+        for (i, game) in MiniGame::ALL.into_iter().enumerate() {
+            if games_row(i).contains(x, y) {
+                self.start_game(game, now_ms, ev);
+                return;
+            }
+        }
+        if games_row(MiniGame::ALL.len()).contains(x, y) {
+            ev.push(Event::Sound("menu"));
+        }
+    }
+
+    /// Start a mini game, if the murloc is up to it (it may have gone to bed since the list opened).
+    fn start_game(&mut self, game: MiniGame, now_ms: u64, ev: &mut Vec<Event>) {
+        if !self.game.as_ref().is_some_and(|g| g.can_play().is_ok()) {
+            ev.push(Event::Sound("error"));
+            return;
+        }
+        match game {
+            MiniGame::Fishing => {
+                self.fishing = Some(FishGame::new(now_ms));
+                self.fishing_settled = false;
+                self.scene = Scene::Fishing;
+            }
+        }
+        ev.push(Event::Sound("menu"));
     }
 
     /// What a touch does in the fishing game: a tap tries to catch the fish, a swipe down leaves
@@ -762,6 +814,7 @@ impl App {
             Scene::Feed => mix(5),
             Scene::Menu => mix(6),
             Scene::Settings => mix(7),
+            Scene::Games => mix(40),
             Scene::Fishing => {
                 mix(20);
                 mix(u64::from(self.fishing.as_ref().is_some_and(FishGame::is_over)));

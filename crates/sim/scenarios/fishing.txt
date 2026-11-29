@@ -9,8 +9,12 @@ press egg
 wait 2
 expect scene main
 
-# the game starts with an empty pond; the first fish jumps after a moment
+# the controller opens the list of games; the fishing game starts with an empty pond and the
+# first fish jumps after a moment
 press play
+expect scene games
+shot fish_00_games
+press game-fishing
 expect scene fishing
 shot fish_01_start
 wait 0.9

@@ -24,7 +24,7 @@ pub mod transfer;
 pub mod render;
 pub mod text;
 
-pub use app::{App, ClockEdit, Event, Pose, Scene};
+pub use app::{App, ClockEdit, Event, MiniGame, Pose, Scene};
 pub use battery::Battery;
 pub use assets::{Assets, Bytes, CacheStats, CachedAssets, FileSource, MemAssets};
 pub use fb::Framebuffer;
