@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use murlocgotchi_core::{time, Attribute, Game, Language, Settings, Specialization, Stage, Trained, Training};
 
+mod battle;
 mod training;
 
 const WHITE: u16 = rgb565(250, 250, 250);
@@ -71,7 +72,7 @@ pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, V
     for name in SOUNDS {
         now.push(format!("snd/{name}.mgs"));
     }
-    for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "food0", "food1", "food2", "candy"] {
+    for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "afight", "food0", "food1", "food2", "candy"] {
         now.push(format!("icons/{icon}.mgi"));
     }
     (now, later)
@@ -160,6 +161,11 @@ impl Renderer {
             Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => {
                 if let (Some(g), Some(s)) = (&app.game, app.session()) {
                     self.training(app, s, g, fb, assets, lang, now_unix);
+                }
+            }
+            Scene::Battle => {
+                if let (Some(g), Some(v)) = (&app.game, app.fight()) {
+                    self.battle(v, g, fb, assets, lang, now_unix, now_ms);
                 }
             }
             Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm),
@@ -348,6 +354,13 @@ impl Renderer {
             let r = EVOLVE_BUTTON.inflate(pulse);
             fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(30, 90, 50));
             self.icon(fb, assets, "evolve", EVOLVE_BUTTON);
+        }
+
+        // the sword at the left, where the evolve button is at the right: a fight is possible
+        if g.can_fight().is_ok() {
+            let r = FIGHT_BUTTON;
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(70, 36, 36));
+            self.icon(fb, assets, "afight", r);
         }
 
         // effects

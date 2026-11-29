@@ -13,6 +13,7 @@
 //! tap X Y                    tap a pixel
 //! press fish                tap the middle of the fish that is in the air (an error if there is none)
 //! press game-bag|game-fishing|game-runes|game-meditation|games-back   a row of the list of games
+//! press fight|fight-attack|fight-defend|fight-flee   the sword on the main screen, the three choices of a fight
 //! press bag                 tap the middle of the punching bag as it hangs now (an error outside that game)
 //! press rune                tap the rune the rune game wants next (an error if it is not the player's turn)
 //! press rune-wrong          tap a rune that is not the next one
@@ -96,6 +97,10 @@ fn target(name: &str) -> Option<Rect> {
         "game-meditation" => games_row(MiniGame::Meditation.index()),
         "games-back" => games_row(MiniGame::ALL.len()),
         "beat" => SCREEN,
+        "fight" => FIGHT_BUTTON,
+        "fight-attack" => fight_choice(0),
+        "fight-defend" => fight_choice(1),
+        "fight-flee" => fight_choice(2),
         "bath" => action_icon(2),
         "light" => action_icon(3),
         "evolve" => EVOLVE_BUTTON,
@@ -152,6 +157,7 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::Bag => "bag",
         Scene::Runes => "runes",
         Scene::Meditation => "meditation",
+        Scene::Battle => "battle",
         Scene::NewerSave { confirm: false } => "newer-save",
         Scene::NewerSave { confirm: true } => "erase-question",
     }

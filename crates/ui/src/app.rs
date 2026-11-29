@@ -3,6 +3,7 @@
 use crate::battery::Battery;
 use crate::bag::BagGame;
 use crate::creature_meta::CreatureMeta;
+use crate::fight::{FightView, Phase as FightPhase};
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
 use crate::meditation::MeditationGame;
@@ -11,7 +12,7 @@ use crate::runes::RuneGame;
 use crate::training::{Session, Tick};
 use alloc::vec::Vec;
 use murlocgotchi_core::values::SKIN_POOL_ALL;
-use murlocgotchi_core::{ActionError, Area, Catchup, Game, Language, Outcome, Rng, Settings, Stage, Trained};
+use murlocgotchi_core::{ActionError, Area, BattleAction, BattleOutcome, Catchup, Game, Language, Outcome, Rng, Settings, Stage, Trained};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::DateTime;
 
@@ -53,6 +54,8 @@ pub enum Scene {
     Bag,
     Runes,
     Meditation,
+    /// A fight against an enemy (its state is in [`App::fight`]).
+    Battle,
     /// The clock dialog. `first` = the first start, after it the egg shows.
     SetClock { first: bool },
     /// The saved game is from a newer version of the game: play without saving (it stays on the
@@ -219,6 +222,8 @@ pub struct App {
     /// What the importer measured about the creature on the card (mouth, boxes); empty = the
     /// numbers of the placeholder creature.
     creature_meta: CreatureMeta,
+    /// The fight that runs (or shows its result) while the battle scene is on.
+    fight: Option<FightView>,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -245,7 +250,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
     }
 
     /// Continue a saved game.
@@ -256,7 +261,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default() }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
     }
 
     pub fn scene(&self) -> Scene {
@@ -343,6 +348,11 @@ impl App {
             Some(Session::Meditation(g)) => Some(g),
             _ => None,
         }
+    }
+
+    /// The fight that runs now (or shows its result), while there is one.
+    pub fn fight(&self) -> Option<&FightView> {
+        self.fight.as_ref()
     }
 
     /// What the murloc got from the game that has ended (shown on its results screen).
@@ -435,8 +445,9 @@ impl App {
             }
         }
         // the night rule put the murloc to bed in the middle of the game: it is over, nothing to give
-        if (self.scene.is_game() || self.scene == Scene::Games) && self.game.as_ref().is_some_and(|g| g.sleeping) {
+        if (self.scene.is_game() || matches!(self.scene, Scene::Games | Scene::Battle)) && self.game.as_ref().is_some_and(|g| g.sleeping) {
             self.session = None;
+            self.fight = None;
             self.scene = Scene::Main;
         }
         if let Scene::Hatch { start_ms } = self.scene {
@@ -459,7 +470,8 @@ impl App {
                 _ => {}
             },
             Scene::Hatch { .. } => {}
-            Scene::Main => self.main_screen(gesture, now_ms, &mut ev),
+            Scene::Main => self.main_screen(gesture, now_ms, rng, &mut ev),
+            Scene::Battle => self.battle_screen(gesture, now_ms, rng, &mut ev),
             Scene::Feed => self.feed_picker(gesture, now_ms, &mut ev),
             Scene::Menu => self.menu(gesture, now_unix, &mut ev),
             Scene::Settings => self.settings_screen(gesture, &mut ev),
@@ -562,7 +574,7 @@ impl App {
         }
     }
 
-    fn main_screen(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+    fn main_screen<R: Rng + ?Sized>(&mut self, g: Gesture, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
         let p = match g {
             Gesture::Tap(p) => p,
             Gesture::SwipeUp => {
@@ -573,9 +585,18 @@ impl App {
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
         let body = self.creature_meta.body_on_screen(CREATURE_BODY);
-        let App { game, scene, heart_until, bubbles_until, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, fight, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
+        // the sword: a fight, if the murloc is up to one
+        if FIGHT_BUTTON.inflate(8).contains(x, y) && game.can_fight().is_ok() {
+            if let Some(view) = FightView::start(game, rng) {
+                *fight = Some(view);
+                *scene = Scene::Battle;
+                ev.push(Event::Sound("menu"));
+                return;
+            }
+        }
         if game.specialization_offer().is_some() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
             *scene = Scene::Specialize;
             ev.push(Event::Sound("menu"));
@@ -755,10 +776,64 @@ impl App {
         }
     }
 
+    /// The fight: while it waits for a choice a tap on attack, defend or flee plays the round; on
+    /// the result a tap goes back to the murloc (not in the first moments).
+    fn battle_screen<R: Rng + ?Sized>(&mut self, g: Gesture, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
+        let Some(view) = self.fight.as_mut() else {
+            self.scene = Scene::Main;
+            return;
+        };
+        match (view.phase(), g) {
+            (FightPhase::Choose, Gesture::Tap(p)) => {
+                let (x, y) = (i32::from(p.x), i32::from(p.y));
+                let choices = [(BattleAction::Attack, "tap"), (BattleAction::Defend, "menu"), (BattleAction::Flee, "wake")];
+                let Some((_, &(action, sound))) = choices.iter().enumerate().find(|(i, _)| fight_choice(*i).inflate(4).contains(x, y)) else { return };
+                view.choose(action, now_ms, rng);
+                ev.push(Event::Sound(sound));
+                // fleeing has nothing to show: the fight is over at once
+                self.advance_fight(now_ms, rng, ev);
+            }
+            (FightPhase::Result { .. }, Gesture::Tap(_) | Gesture::SwipeDown) if view.may_leave(now_ms) => self.leave_fight(now_ms),
+            _ => {}
+        }
+    }
+
+    /// Move the fight on: after the blows of a round have shown, the next choice or the result
+    /// comes; the reward is given and saved the moment the result comes up.
+    fn advance_fight<R: Rng + ?Sized>(&mut self, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
+        let (Some(view), Some(game)) = (self.fight.as_mut(), self.game.as_mut()) else { return };
+        if !view.step(game, now_ms, rng) {
+            return;
+        }
+        if view.fled() {
+            self.leave_fight(now_ms);
+            return;
+        }
+        let leveled = view.reward().is_some_and(|r| r.leveled_up);
+        ev.push(Event::Sound(match view.outcome() {
+            Some(BattleOutcome::Victory) if leveled => "evolve",
+            Some(BattleOutcome::Victory) => "favorite",
+            _ => "sad",
+        }));
+        ev.push(Event::Save);
+    }
+
+    /// Back to the murloc; a victory shows a heart.
+    fn leave_fight(&mut self, now_ms: u64) {
+        if self.fight.take().is_some_and(|v| v.reward().is_some_and(|r| r.heart)) {
+            self.heart_until = now_ms + HEART_MS;
+        }
+        self.scene = Scene::Main;
+    }
+
     /// Move the training game on to `now_ms` (the host calls this every pass of its loop; it does
     /// nothing in any other scene).
     pub fn tick<R: Rng + ?Sized>(&mut self, now_ms: u64, rng: &mut R) -> Vec<Event> {
         let mut ev = Vec::new();
+        if self.scene == Scene::Battle {
+            self.advance_fight(now_ms, rng, &mut ev);
+            return ev;
+        }
         if !self.scene.is_game() {
             return ev;
         }
@@ -960,6 +1035,8 @@ impl App {
                 }
                 Some(blink(r))
             }
+            // the fight moves everywhere (both sprites, the numbers); it stands still on the result
+            Scene::Battle => self.fight.as_ref().filter(|f| !matches!(f.phase(), FightPhase::Result { .. })).map(|_| SCREEN),
             Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => self.session.as_ref().filter(|s| !s.is_over()).and_then(Session::dirty_area),
             _ => None,
         }
@@ -989,6 +1066,14 @@ impl App {
             Scene::Specialize => mix(41),
             Scene::Stats => mix(42),
             Scene::Games => mix(40),
+            Scene::Battle => {
+                mix(50);
+                mix(self.fight.as_ref().map_or(0, |f| match f.phase() {
+                    FightPhase::Choose => 1,
+                    FightPhase::Showing { .. } => 2,
+                    FightPhase::Result { .. } => 3,
+                }));
+            }
             Scene::Fishing | Scene::Bag | Scene::Runes | Scene::Meditation => {
                 mix(20 + self.session.as_ref().map_or(0, |s| s.kind() as u64));
                 mix(u64::from(self.session.as_ref().is_some_and(Session::is_over)));
@@ -1012,7 +1097,7 @@ impl App {
             mix(u64::from(g.needs.food) | u64::from(g.needs.joy) << 8 | u64::from(g.needs.energy) << 16 | u64::from(g.needs.hygiene) << 24);
             mix(u64::from(g.poops) | u64::from(g.egg_taps) << 8 | u64::from(g.sleeping) << 16 | u64::from(g.skin) << 24);
             mix(u64::from(g.level()) | u64::from(g.area.index()) << 16 | (g.stage as u64) << 24);
-            mix(u64::from(g.evolution_offered()) | u64::from(g.background_is_night(now_unix)) << 8 | u64::from(g.specialization_offer().is_some()) << 16);
+            mix(u64::from(g.evolution_offered()) | u64::from(g.background_is_night(now_unix)) << 8 | u64::from(g.specialization_offer().is_some()) << 16 | u64::from(g.can_fight().is_ok()) << 24);
             // the attributes show on their own screen and the choice
             mix(g.training.iter().fold(0u64, |h, &t| h << 8 ^ u64::from(t)) ^ g.potential.iter().fold(0u64, |h, &t| h << 5 ^ u64::from(t)));
             mix(g.specialization.map_or(0, |s| u64::from(s.index()) + 1) | u64::from(g.specialization_declined_level) << 8);

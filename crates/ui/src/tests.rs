@@ -2095,3 +2095,169 @@ fn the_bag_and_the_meditation_redraw_a_part_of_the_panel_per_picture_and_the_run
         }
     }
 }
+
+// ---- the fight ----
+
+/// One pixel of a drawing.
+fn px(fb: &Framebuffer, x: i32, y: i32) -> u16 {
+    fb.pixels()[y as usize * W + x as usize]
+}
+
+impl Rig {
+    /// Let `ms` pass on the millisecond counter and move the fight on (as the main loop does).
+    fn fight_pass(&mut self, ms: u64) -> Vec<Event> {
+        self.now_ms += ms;
+        self.app.tick(self.now_ms, &mut self.rng)
+    }
+
+    /// The sword, and the fight begins.
+    fn start_fight(&mut self) {
+        self.tap(FIGHT_BUTTON);
+        assert_eq!(self.app.scene(), Scene::Battle);
+    }
+}
+
+#[test]
+fn the_sword_starts_a_fight_only_for_a_murloc_that_is_up_to_it() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    r.start_fight();
+    assert!(r.app.fight().is_some());
+    // too tired: no button, and a tap on the spot does nothing
+    let mut tired = Rig::start_hatched(0);
+    tired.game_mut().needs.energy = 10;
+    tired.tap(FIGHT_BUTTON);
+    assert_eq!(tired.app.scene(), Scene::Main);
+    assert!(tired.app.fight().is_none());
+    // asleep: the same
+    let mut asleep = Rig::start_hatched(0);
+    asleep.game_mut().sleeping = true;
+    asleep.tap(FIGHT_BUTTON);
+    assert_eq!(asleep.app.scene(), Scene::Main);
+}
+
+#[test]
+fn the_sword_is_drawn_only_while_a_fight_is_possible() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    let with = r.render(false);
+    let sig = r.app.visual_signature(r.now_unix);
+    r.game_mut().needs.energy = 10;
+    assert_ne!(sig, r.app.visual_signature(r.now_unix), "the screen is drawn again when the sword goes");
+    let without = r.render(false);
+    let c = FIGHT_BUTTON;
+    let differs = (c.y..c.y + c.h).any(|y| (c.x..c.x + c.w).any(|x| px(&with, x, y) != px(&without, x, y)));
+    assert!(differs, "the sword is in the picture");
+}
+
+#[test]
+fn fleeing_goes_back_at_once_and_costs_nothing() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    let before = (r.game().xp, r.game().needs, r.game().bond);
+    r.start_fight();
+    let ev = r.tap(fight_choice(2));
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(r.app.fight().is_none());
+    assert!(!ev.contains(&Event::Save), "nothing happened that is worth saving");
+    assert_eq!((r.game().xp, r.game().needs, r.game().bond), before);
+}
+
+#[test]
+fn a_fight_played_to_its_end_gives_its_reward_once_and_a_tap_leaves() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    let xp = r.game().xp;
+    r.start_fight();
+    let mut saves = 0;
+    for _ in 0..60 {
+        match r.app.fight().map(|f| f.phase()) {
+            Some(crate::fight::Phase::Choose) => {
+                saves += r.tap(fight_choice(0)).iter().filter(|e| **e == Event::Save).count();
+            }
+            Some(crate::fight::Phase::Showing { .. }) => {
+                saves += r.fight_pass(crate::fight::SHOW_MS).iter().filter(|e| **e == Event::Save).count();
+            }
+            _ => break,
+        }
+    }
+    let view = r.app.fight().expect("the result shows");
+    assert!(matches!(view.phase(), crate::fight::Phase::Result { .. }), "{:?}", view.phase());
+    let reward = view.reward().expect("a reward");
+    assert_eq!(saves, 1, "the reward is saved once, when the result comes up");
+    assert_eq!(r.game().xp, xp + reward.xp);
+    // a tap in the first moments is the one that struck the last blow
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Battle);
+    r.fight_pass(crate::fight::RESULT_GUARD_MS);
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(r.app.fight().is_none());
+    assert_eq!(r.game().xp, xp + reward.xp, "leaving gives nothing more");
+}
+
+#[test]
+fn a_choice_while_the_blows_show_is_ignored_and_the_screen_moves_by_itself() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    r.start_fight();
+    r.tap(fight_choice(1));
+    let turns = r.app.fight().unwrap().battle().turns();
+    r.tap(fight_choice(0));
+    assert_eq!(r.app.fight().unwrap().battle().turns(), turns);
+    assert_eq!(r.app.animated_area(r.now_ms), Some(SCREEN), "it moves all over");
+    r.fight_pass(crate::fight::SHOW_MS);
+    assert!(matches!(r.app.fight().unwrap().phase(), crate::fight::Phase::Choose | crate::fight::Phase::Result { .. }));
+}
+
+#[test]
+fn the_fight_is_drawn_in_all_its_phases_with_and_without_the_pictures_of_a_card() {
+    for cards in [true, false] {
+        let mut r = Rig::start_hatched(0);
+        r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+        r.start_fight();
+        let draw = |r: &Rig| {
+            let mut fb = Framebuffer::new(false);
+            if cards {
+                Renderer::new().render(&r.app, &mut fb, assets(), r.now_unix, r.now_ms);
+            } else {
+                Renderer::new().render(&r.app, &mut fb, &MemAssets::new(), r.now_unix, r.now_ms);
+            }
+            fb
+        };
+        let choose = draw(&r);
+        let sig_choose = r.app.visual_signature(r.now_unix);
+        r.tap(fight_choice(1));
+        let showing = draw(&r);
+        assert_ne!(sig_choose, r.app.visual_signature(r.now_unix), "the buttons go: another picture");
+        // the buttons are in the first picture only
+        let b = fight_choice(0);
+        assert!((b.y..b.y + b.h).any(|y| (b.x..b.x + b.w).any(|x| px(&choose, x, y) != px(&showing, x, y))));
+        for _ in 0..40 {
+            match r.app.fight().map(|f| f.phase()) {
+                Some(crate::fight::Phase::Choose) => {
+                    r.tap(fight_choice(0));
+                }
+                Some(crate::fight::Phase::Showing { .. }) => {
+                    r.fight_pass(crate::fight::SHOW_MS);
+                }
+                _ => break,
+            }
+        }
+        let sig_before = r.app.visual_signature(r.now_unix);
+        let result = draw(&r);
+        assert_ne!(px(&choose, CENTER_X, 120), px(&result, CENTER_X, 120), "cards={cards}: the result is written on top");
+        assert_eq!(r.app.animated_area(r.now_ms), None, "the result stands still");
+        assert_eq!(sig_before, r.app.visual_signature(r.now_unix));
+    }
+}
+
+#[test]
+fn the_choices_of_a_fight_are_three_separate_buttons() {
+    for i in 0..2 {
+        let (a, b) = (fight_choice(i).inflate(4), fight_choice(i + 1).inflate(4));
+        assert!(a.x + a.w <= b.x, "{i} and {} overlap", i + 1);
+    }
+    // none of them is on a button of the main screen that stays when the fight is left
+    assert!(!fight_choice(0).inflate(4).contains(CENTER_X, 120));
+}

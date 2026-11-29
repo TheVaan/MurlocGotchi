@@ -74,6 +74,14 @@ pub enum Key {
     EraseBody,
     EraseYes,
     EraseNo,
+    /// The fight: the three choices, the result titles, "critical" and "level up".
+    FightAttack,
+    FightDefend,
+    FightFlee,
+    FightWon,
+    FightLost,
+    FightCritical,
+    FightLevelUp,
 }
 
 pub fn tr(lang: Language, key: Key) -> &'static str {
@@ -140,6 +148,26 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::EraseBody => if de { "Der alte Spielstand ist\ndann für immer weg." } else { "The old save will be\ngone for good." },
         Key::EraseYes => if de { "Ja, löschen" } else { "Yes, erase" },
         Key::EraseNo => if de { "Abbrechen" } else { "Cancel" },
+        Key::FightAttack => if de { "Schlag" } else { "Hit" },
+        Key::FightDefend => if de { "Block" } else { "Guard" },
+        Key::FightFlee => if de { "Flucht" } else { "Run" },
+        Key::FightWon => if de { "Sieg!" } else { "Victory!" },
+        Key::FightLost => if de { "Niederlage" } else { "Defeat" },
+        Key::FightCritical => if de { "Treffer!" } else { "Critical!" },
+        Key::FightLevelUp => if de { "Stufe hoch!" } else { "Level up!" },
+    }
+}
+
+/// The name of an enemy kind.
+pub fn enemy_name(lang: Language, kind: murlocgotchi_core::EnemyKind) -> &'static str {
+    use murlocgotchi_core::EnemyKind;
+    let de = lang == Language::De;
+    match kind {
+        EnemyKind::Boar => if de { "Keiler" } else { "Boar" },
+        EnemyKind::Wolf => "Wolf",
+        EnemyKind::Kobold => "Kobold",
+        EnemyKind::Crab => if de { "Krabbe" } else { "Crab" },
+        EnemyKind::Spider => if de { "Spinne" } else { "Spider" },
     }
 }
 

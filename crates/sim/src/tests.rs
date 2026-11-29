@@ -103,6 +103,11 @@ fn the_press_targets_of_the_games_need_their_game_to_run() {
 }
 
 #[test]
+fn the_fight_scenario_plays_rounds_and_flees_and_writes_its_pictures() {
+    run_scenario("fight", include_str!("../scenarios/fight.txt"), 6, &["menu", "tap", "wake"]);
+}
+
+#[test]
 fn every_game_row_in_the_list_starts_its_own_scene() {
     for (row, scene) in [("game-bag", "bag"), ("game-fishing", "fishing"), ("game-runes", "runes"), ("game-meditation", "meditation")] {
         let mut s = sim();

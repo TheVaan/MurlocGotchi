@@ -95,6 +95,25 @@ pub const POOP_SIZE: i32 = 64;
 
 pub const EVOLVE_BUTTON: Rect = Rect::new(372, 186, ICON, ICON);
 
+/// The sword that starts a fight, mirrored to the evolve button (left of the creature); it shows
+/// while the murloc is up to a fight.
+pub const FIGHT_BUTTON: Rect = Rect::new(46, 186, ICON, ICON);
+
+/// The fight: the enemy at the top right and the murloc at the bottom left, each with a bar of hit
+/// points, and the three choices (attack, defend, flee) in a row at the bottom. The frames are the
+/// size of the pictures (160 x 160 for an enemy, 240 x 240 for the murloc); the corners of a frame
+/// may lie outside the round panel, since pictures are transparent there.
+pub const ENEMY_FRAME: Rect = Rect::new(232, 66, 160, 160);
+pub const ENEMY_BAR: Rect = Rect::new(240, 232, 140, 10);
+pub const PLAYER_FRAME: Rect = Rect::new(40, 108, 240, 240);
+pub const PLAYER_BAR: Rect = Rect::new(60, 340, 140, 10);
+
+/// The choices of the fight: attack, defend, flee. The row ends at y = 424, where the panel is
+/// still 266 px wide.
+pub fn fight_choice(i: usize) -> Rect {
+    Rect::new(102 + i as i32 * 90, 380, 82, 44)
+}
+
 /// The four actions at the bottom: feed, play, bath, light.
 pub fn action_icon(i: usize) -> Rect {
     Rect::new(116 + i as i32 * 62, 386, ICON, ICON)
@@ -206,6 +225,7 @@ mod tests {
         for i in 0..=GAME_SLOTS {
             rects.push(games_row(i));
         }
+        rects.extend([FIGHT_BUTTON, ENEMY_BAR, PLAYER_BAR, fight_choice(0), fight_choice(1), fight_choice(2)]);
         for i in 0..crate::app::SETTINGS_ROWS {
             rects.push(settings_row(i));
         }

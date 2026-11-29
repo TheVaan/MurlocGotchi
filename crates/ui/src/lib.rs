@@ -19,6 +19,7 @@ pub mod console;
 pub mod creature_meta;
 pub mod effects;
 pub mod fb;
+pub mod fight;
 pub mod fishing;
 pub mod format;
 pub mod i18n;
