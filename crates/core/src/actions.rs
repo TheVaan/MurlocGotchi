@@ -2,6 +2,8 @@
 //!
 //! Numbers: `docs/planung/05-spielwerte-phase-1.md`. An action that does not apply (the murloc is an
 //! egg or asleep, it is full) returns an [`ActionError`] and changes nothing.
+use crate::attributes::Attribute;
+use crate::battle::BattleOutcome;
 use crate::game::{Game, SleepOrigin, Stage};
 use crate::rng::Rng;
 use crate::values::*;
@@ -18,6 +20,21 @@ pub enum ActionError {
     Full,
     /// A food kind outside `0..FOOD_KINDS`.
     UnknownFood,
+    /// Not enough energy for a fight (see [`FIGHT_MIN_ENERGY`]).
+    TooTired,
+}
+
+/// What a fight gave the murloc, for the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FightReward {
+    /// The attribute that got training points (a victory, and only if one was below its cap).
+    pub trained: Option<Attribute>,
+    /// The training points that really went in.
+    pub training: u8,
+    pub xp: u32,
+    pub leveled_up: bool,
+    /// Show the heart (a victory).
+    pub heart: bool,
 }
 
 /// What the screen and the speaker should show after an action.
@@ -146,6 +163,58 @@ impl Game {
         self.add_bond(PLAY_BOND_GAIN);
         self.register_care();
         Ok(Outcome { heart: score >= PLAY_GAME_HEART_SCORE, ..Outcome::default() })
+    }
+
+    /// Whether a fight may be started now: not in the egg, not asleep, and with at least
+    /// [`FIGHT_MIN_ENERGY`] energy (20: a defeat costs 20, so energy never has to be cut off;
+    /// our own number). The screens check this before they offer a fight.
+    pub fn can_fight(&self) -> Result<(), ActionError> {
+        self.require_awake_baby()?;
+        if self.needs.energy < FIGHT_MIN_ENERGY {
+            return Err(ActionError::TooTired);
+        }
+        Ok(())
+    }
+
+    /// Apply the end of a fight (`docs/planung/10-spielwerte-phase-2.md`, section 6). Needs stay in
+    /// `0..=100`.
+    /// - Victory: `3 + 0..=2` training points on a random attribute below its cap (none if all are
+    ///   at the cap), 20 experience, 2 bond (daily cap), 10 energy.
+    /// - Defeat: 5 experience, 20 energy in all, 5 hygiene, no bond; no death, no loss of values.
+    /// - Fled: nothing.
+    ///
+    /// Not an egg and not asleep, as for the other actions; the energy is not checked here (the
+    /// fight was allowed when it began).
+    pub fn finish_fight<R: Rng + ?Sized>(&mut self, outcome: BattleOutcome, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.require_awake_baby()?;
+        let mut reward = FightReward::default();
+        match outcome {
+            BattleOutcome::Fled => {}
+            BattleOutcome::Victory => {
+                let open = |g: &Game, i: usize| g.training[i] < g.training_cap(Attribute::ALL[i]);
+                let count = (0..ATTRIBUTE_COUNT).filter(|&i| open(self, i)).count() as u32;
+                if count > 0 {
+                    let nth = rng.below(count) as usize;
+                    let i = (0..ATTRIBUTE_COUNT).filter(|&i| open(self, i)).nth(nth).unwrap_or(0);
+                    let points = (WIN_TRAINING_BASE + rng.below(WIN_TRAINING_SPAN)) as u8;
+                    reward.trained = Some(Attribute::ALL[i]);
+                    reward.training = self.add_training(Attribute::ALL[i], points);
+                }
+                reward.xp = WIN_XP;
+                reward.leveled_up = self.add_xp(WIN_XP);
+                reward.heart = true;
+                self.needs.energy = self.needs.energy.saturating_sub(WIN_ENERGY_COST);
+                self.add_bond(WIN_BOND_GAIN);
+                self.register_care();
+            }
+            BattleOutcome::Defeat => {
+                reward.xp = DEFEAT_XP;
+                reward.leveled_up = self.add_xp(DEFEAT_XP);
+                self.needs.energy = self.needs.energy.saturating_sub(DEFEAT_ENERGY_COST);
+                self.needs.hygiene = self.needs.hygiene.saturating_sub(DEFEAT_HYGIENE_COST);
+            }
+        }
+        Ok(reward)
     }
 
     /// Bath: clears the poops, hygiene to 100. Works asleep too (as in TamaPoke), not in the egg.

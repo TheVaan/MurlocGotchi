@@ -307,3 +307,159 @@ fn tapping_the_egg_does_not_count_as_care() {
     g.tap_egg(&mut Fixed(0)).unwrap();
     assert_eq!((g.streak, g.bond), (0, 0));
 }
+
+// ---- fights ----
+
+/// A baby that is allowed to fight: energy 70, and already cared for today (so the first care
+/// of the day does not add its bond bonus and the numbers below are the fight's own).
+fn fighter() -> Game {
+    let mut g = baby();
+    g.caress().unwrap();
+    g.needs = needs(50, 60, 70, 80);
+    g.bond = 10;
+    g.bond_today = 0;
+    g
+}
+
+#[test]
+fn a_fight_needs_an_awake_murloc_with_at_least_20_energy() {
+    let mut g = fighter();
+    assert_eq!(g.can_fight(), Ok(()));
+    g.needs.energy = 20;
+    assert_eq!(g.can_fight(), Ok(()));
+    g.needs.energy = 19;
+    assert_eq!(g.can_fight(), Err(ActionError::TooTired));
+    g.needs.energy = 80;
+    g.sleeping = true;
+    assert_eq!(g.can_fight(), Err(ActionError::Asleep));
+    let egg = Game::new(T0, Area::Mulgore);
+    assert_eq!(egg.can_fight(), Err(ActionError::IsEgg));
+}
+
+#[test]
+fn a_victory_trains_an_attribute_gives_experience_and_bond_and_costs_energy() {
+    let mut g = fighter();
+    // the scripted dice: attribute number 1 (agility) of the five, then 3 + 1 points
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    assert_eq!(r, FightReward { trained: Some(Attribute::Agility), training: 4, xp: 20, leveled_up: false, heart: true });
+    assert_eq!(g.training, [0, 4, 0, 0, 0]);
+    assert_eq!(g.xp, 20);
+    assert_eq!(g.bond, 12);
+    assert_eq!(g.needs, needs(50, 60, 60, 80), "only the energy goes down: 10");
+}
+
+#[test]
+fn a_victory_gives_three_to_five_points() {
+    struct Rolls(u32);
+    impl Rng for Rolls {
+        fn below(&mut self, n: u32) -> u32 {
+            // the first call picks the attribute (5 open), the second the extra points (3)
+            if n == 3 { self.0 } else { 0 }
+        }
+    }
+    for (roll, points) in [(0, 3), (1, 4), (2, 5)] {
+        let mut g = fighter();
+        let r = g.finish_fight(BattleOutcome::Victory, &mut Rolls(roll)).unwrap();
+        assert_eq!(r.training, points);
+    }
+}
+
+#[test]
+fn a_victory_that_fills_the_level_up_reports_it() {
+    let mut g = fighter();
+    g.xp = 90;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert!(r.leveled_up);
+    assert_eq!(g.level(), 2);
+}
+
+#[test]
+fn a_victory_only_trains_attributes_below_their_cap() {
+    let mut g = fighter();
+    let cap = g.training_cap(Attribute::Strength);
+    for a in [Attribute::Strength, Attribute::Agility, Attribute::Stamina, Attribute::Intellect] {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    // whatever the dice say, the only one with room is spirit
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(3)).unwrap();
+    assert_eq!(r.trained, Some(Attribute::Spirit));
+    assert_eq!(g.training[Attribute::Strength.index()], cap);
+
+    // the points are cut to the room that is left
+    let mut g = fighter();
+    for a in Attribute::ALL {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    g.training[Attribute::Stamina.index()] -= 2;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(2)).unwrap();
+    assert_eq!((r.trained, r.training), (Some(Attribute::Stamina), 2));
+
+    // everything at the cap: no training, but the rest of the victory stays
+    let mut g = fighter();
+    for a in Attribute::ALL {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    let before = g.training;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!((r.trained, r.training, r.xp), (None, 0, 20));
+    assert_eq!(g.training, before);
+    assert_eq!((g.xp, g.bond, g.needs.energy), (20, 12, 60));
+}
+
+#[test]
+fn the_bond_of_a_victory_obeys_the_daily_cap() {
+    let mut g = fighter();
+    g.bond_today = BOND_DAILY_CAP;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.bond, 10, "the cap of the day is used up");
+    // the first fight of a new day counts for the care of the day, like the other actions
+    let mut g = fighter();
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.bond, 10 + WIN_BOND_GAIN + BOND_DAILY_BONUS);
+    assert_eq!(g.streak, 2);
+}
+
+#[test]
+fn a_defeat_gives_a_little_experience_and_costs_energy_and_hygiene_but_no_bond() {
+    let mut g = fighter();
+    let before = g.clone();
+    let r = g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!(r, FightReward { trained: None, training: 0, xp: 5, leveled_up: false, heart: false });
+    assert_eq!(g.xp, 5);
+    assert_eq!(g.needs, needs(50, 60, 50, 75), "20 energy and 5 hygiene");
+    assert_eq!((g.bond, g.training, g.stage, g.weight), (before.bond, before.training, before.stage, before.weight));
+    assert_eq!(g.potential, before.potential, "no loss of values");
+}
+
+#[test]
+fn a_defeat_does_not_push_a_need_below_zero() {
+    let mut g = fighter();
+    g.needs = needs(50, 60, 10, 3);
+    g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((g.needs.energy, g.needs.hygiene), (0, 0));
+    let mut g = fighter();
+    g.needs.energy = 5;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.needs.energy, 0);
+}
+
+#[test]
+fn fleeing_changes_nothing() {
+    let mut g = fighter();
+    let before = g.clone();
+    let r = g.finish_fight(BattleOutcome::Fled, &mut Fixed(1)).unwrap();
+    assert_eq!(r, FightReward::default());
+    assert_eq!(g, before);
+}
+
+#[test]
+fn the_result_of_a_fight_is_refused_for_an_egg_and_for_a_sleeper() {
+    let mut egg = Game::new(T0, Area::Mulgore);
+    assert_eq!(egg.finish_fight(BattleOutcome::Victory, &mut Fixed(0)), Err(ActionError::IsEgg));
+    let mut g = fighter();
+    g.sleeping = true;
+    let before = g.clone();
+    assert_eq!(g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)), Err(ActionError::Asleep));
+    assert_eq!(g, before);
+}
