@@ -18,18 +18,25 @@ const PAD = 8;
  * in the model stays as the placeholder.
  */
 export const SLOTS_BY_STAGE = {
-  // baby murloc: it dances for joy and cowers when sad
+  // baby murloc: it dances for joy and cowers when sad; it has no eating, sleeping or hatching
+  // clip, so eating is the Stand variation in which the mouth opens, sleeping the last picture of
+  // Death (lying on its side, breathing a little) and hatching a growing Stand
   b: [
     { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
+    { slot: "eat", clip: "Stand", variation: 3, fps: 6 },
     { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
     { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
+    { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
+    { slot: "hatch", clip: "Stand", variation: 0, fps: 8, kind: "grow", count: 12 },
   ],
   // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
-  // (hunched over) is the sad one
+  // (hunched over) is the sad one; no eating clip either (its Stand variation 1 has to do)
   a: [
     { slot: "idle", clip: "Stand", variation: 0, fps: 4 },
+    { slot: "eat", clip: "Stand", variation: 1, fps: 4 },
     { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8 },
     { slot: "sad", clip: "Stun", variation: 0, fps: 3 },
+    { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
   ],
 };
 
@@ -151,16 +158,31 @@ export async function convert(files, gltfName, encoder, options = {}) {
   const mixer = new THREE.AnimationMixer(root);
   const slots = SLOTS.map((s) => ({ ...s, source: findClip(gltf, s) })).filter((s) => s.source);
   const missing = SLOTS.filter((s) => !findClip(gltf, s)).map((s) => s.slot);
-  for (const s of slots) s.count = Math.max(2, Math.round(s.source.duration * s.fps));
+  for (const s of slots) s.count = s.count ?? Math.max(2, Math.round(s.source.duration * s.fps));
 
   // One fixed picture section for the whole creature (not per animation): the union of the
   // space it takes in any frame of any animation, seen from the 3/4 view the game uses.
   const dir = new THREE.Vector3(Math.sin(0.5), 0.25, Math.cos(0.5)).normalize();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
+  // A slot is a clip played from the start, or: `lying` (the last picture of the clip, with a
+  // slow breathing), `grow` (the clip while the creature grows from small, with a little
+  // overshoot, to its size: the hatching).
   const pose = (s, i) => {
     mixer.stopAllAction();
     mixer.clipAction(s.source).reset().play();
-    mixer.setTime(i / s.fps);
+    let t = i / s.fps;
+    let k = 1;
+    if (s.kind === "lying") {
+      t = Math.max(0, s.source.duration - 0.01);
+      k = 1 + 0.03 * [0, 0.5, 1, 0.5][i % 4];
+    } else if (s.kind === "grow") {
+      const u = i / (s.count - 1) - 1;
+      const c1 = 1.70158;
+      k = 0.12 + 0.88 * (1 + (c1 + 1) * u * u * u + c1 * u * u);
+    }
+    mixer.setTime(t);
+    // the model stands on its origin, so scaling about it keeps the feet on the ground
+    root.scale.setScalar(k);
     root.updateMatrixWorld(true);
   };
   pose(slots[0], 0);
@@ -169,7 +191,8 @@ export async function convert(files, gltfName, encoder, options = {}) {
   camera.lookAt(center);
   camera.updateMatrixWorld(true);
   const view = camera.matrixWorldInverse;
-  const extent = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  const emptyExtent = () => ({ minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+  const extent = emptyExtent();
   // The vertices that belong to the visible meshes (a mesh uses part of a shared buffer).
   const parts = [];
   root.traverse((o) => {
@@ -180,7 +203,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
   const vertex = new THREE.Vector3();
   const perSlot = {};
   for (const s of slots) {
-    perSlot[s.slot] = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    perSlot[s.slot] = emptyExtent();
     for (let i = 0; i < s.count; i++) {
       onProgress(`Ausschnitt: ${s.slot} ${i + 1}/${s.count}`);
       pose(s, i);
@@ -189,7 +212,9 @@ export async function convert(files, gltfName, encoder, options = {}) {
           // the real, animated position of the vertex, seen from the camera
           (mesh.isSkinnedMesh ? mesh.getVertexPosition(v, vertex) : vertex.fromBufferAttribute(mesh.geometry.attributes.position, v))
             .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
-          for (const q of [extent, perSlot[s.slot]]) {
+          // the common section follows the standing animations; a lying creature and a growing
+          // one get their place from those (the growing one ends as the standing one)
+          for (const q of s.kind ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
             if (vertex.x < q.minX) q.minX = vertex.x;
             if (vertex.x > q.maxX) q.maxX = vertex.x;
             if (vertex.y < q.minY) q.minY = vertex.y;
@@ -199,19 +224,29 @@ export async function convert(files, gltfName, encoder, options = {}) {
       }
     }
   }
-  const scale = Math.min((SIZE - 2 * PAD) / (extent.maxX - extent.minX), (FEET_ROW - PAD) / (extent.maxY - extent.minY));
-  const cx = (extent.minX + extent.maxX) / 2;
-  camera.left = cx - SIZE / 2 / scale;
-  camera.right = cx + SIZE / 2 / scale;
-  camera.bottom = extent.minY - (SIZE - FEET_ROW) / scale;
-  camera.top = camera.bottom + SIZE / scale;
-  camera.updateProjectionMatrix();
+  const fit = (q) => Math.min((SIZE - 2 * PAD) / (q.maxX - q.minX), (FEET_ROW - PAD) / (q.maxY - q.minY));
+  const scale = fit(extent);
+  // The section of a slot: the standing animations share one (same scale, same middle, feet on
+  // the same row); a lying creature keeps the scale but is centered on itself and rests on that
+  // row (smaller only if it would not fit).
+  const framing = (s) => {
+    const q = s.kind === "lying" ? perSlot[s.slot] : extent;
+    return { scale: s.kind === "lying" ? Math.min(scale, fit(q)) : scale, cx: (q.minX + q.maxX) / 2, minY: q.minY };
+  };
+  const frame = (f) => {
+    camera.left = f.cx - SIZE / 2 / f.scale;
+    camera.right = f.cx + SIZE / 2 / f.scale;
+    camera.bottom = f.minY - (SIZE - FEET_ROW) / f.scale;
+    camera.top = camera.bottom + SIZE / f.scale;
+    camera.updateProjectionMatrix();
+  };
 
   const gl = renderer.getContext();
   const raw = new Uint8Array(SIZE * SIZE * 4);
   const { stage, skin } = model;
   const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, perSlot };
   for (const s of slots) {
+    frame(framing(s));
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
     for (let i = 0; i < s.count; i++) {
       onProgress(`Bilder: ${s.slot} ${i + 1}/${s.count}`);
