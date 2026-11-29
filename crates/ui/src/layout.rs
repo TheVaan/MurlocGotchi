@@ -32,6 +32,13 @@ impl Rect {
 pub const CENTER_X: i32 = W as i32 / 2;
 pub const ICON: i32 = 48;
 
+/// The battery indicator, centered at the very top (body 46 px, then the contact of 4 px). The row
+/// is narrow up here (about 120 px at its top edge), so it carries nothing else.
+pub const BATTERY: Rect = Rect::new(208, 8, 50, 20);
+
+/// What is redrawn while the indicator blinks.
+pub const BATTERY_AREA: Rect = Rect::new(204, 4, 58, 28);
+
 /// The four need icons at the top: food, joy, energy, hygiene.
 pub fn need_icon(i: usize) -> Rect {
     Rect::new(122 + i as i32 * 58, 34, ICON, ICON)
@@ -159,7 +166,7 @@ mod tests {
 
     #[test]
     fn everything_stays_inside_the_round_panel() {
-        let mut rects = vec![TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK, LANG_DE, LANG_EN, NOTICE_TOP, NOTICE_BOTTOM];
+        let mut rects = vec![BATTERY, BATTERY_AREA, TITLE, EVOLVE_BUTTON, AREA_OK, CLOCK_TZ_MINUS, CLOCK_TZ_PLUS, CLOCK_OK, LANG_DE, LANG_EN, NOTICE_TOP, NOTICE_BOTTOM];
         for i in 0..CLOCK_FIELDS {
             rects.extend([clock_up(i), clock_value(i), clock_down(i)]);
         }

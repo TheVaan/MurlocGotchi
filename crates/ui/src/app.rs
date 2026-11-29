@@ -1,5 +1,6 @@
 //! The state of the screens and what a touch does. No pixels in here (see `render`), and no game
 //! rules (see `murlocgotchi_core`): this connects the two.
+use crate::battery::Battery;
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
 use alloc::vec::Vec;
@@ -163,6 +164,8 @@ pub struct App {
     fishing_heart: bool,
     /// The saved game is from a newer version: the notice comes after the language choice.
     newer_save: bool,
+    /// What the power chip reports; `None` when there is no battery or it could not be read.
+    battery: Option<Battery>,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -189,14 +192,14 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None }
     }
 
     /// Continue a saved game.
     pub fn with_game(game: Game, settings: Settings) -> Self {
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None }
     }
 
     pub fn scene(&self) -> Scene {
@@ -205,6 +208,16 @@ impl App {
 
     pub fn language(&self) -> Language {
         self.settings.language
+    }
+
+    /// Tell the app what the battery reports (the host reads it every few seconds). A new value
+    /// shows on the next full drawing.
+    pub fn set_battery(&mut self, battery: Option<Battery>) {
+        self.battery = battery;
+    }
+
+    pub fn battery(&self) -> Option<Battery> {
+        self.battery
     }
 
     /// The fishing game, while there is one.
@@ -707,8 +720,11 @@ impl App {
             Rect::new(x0, y0, x1 - x0, y1 - y0)
         };
         let _ = now_ms;
+        // a nearly empty battery blinks at the top, where the needs blink too
+        let blink = |r: Rect| if self.battery.is_some_and(|b| b.blinks()) { bounds(r, BATTERY_AREA) } else { r };
         match self.scene {
-            Scene::Egg | Scene::Hatch { .. } => Some(creature),
+            Scene::Egg => Some(blink(creature)),
+            Scene::Hatch { .. } => Some(creature),
             Scene::Main => {
                 let mut r = CREATURE_ANIM;
                 if g.needs.lowest() < SAD_BELOW {
@@ -718,7 +734,7 @@ impl App {
                 if g.evolution_offered() {
                     r = bounds(r, EVOLVE_BUTTON.inflate(10));
                 }
-                Some(r)
+                Some(blink(r))
             }
             Scene::Fishing => self.fishing.as_ref().filter(|f| !f.is_over()).and_then(FishGame::dirty_area),
             _ => None,
@@ -764,6 +780,7 @@ impl App {
         mix(u64::from(s.brightness) << 16 | u64::from(s.volume) << 8 | u64::from(s.sound_on));
         mix(self.clock.utc_unix());
         mix(self.clock.tz_min as u64);
+        mix(self.battery.map_or(u64::MAX, |b| u64::from(b.percent) | u64::from(b.charging) << 8));
         if let Some(g) = &self.game {
             mix(u64::from(g.needs.food) | u64::from(g.needs.joy) << 8 | u64::from(g.needs.energy) << 16 | u64::from(g.needs.hygiene) << 24);
             mix(u64::from(g.poops) | u64::from(g.egg_taps) << 8 | u64::from(g.sleeping) << 16 | u64::from(g.skin) << 24);

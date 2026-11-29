@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod app;
 pub mod assets;
+pub mod battery;
 pub mod fb;
 pub mod fishing;
 pub mod format;
@@ -24,6 +25,7 @@ pub mod render;
 pub mod text;
 
 pub use app::{App, ClockEdit, Event, Pose, Scene};
+pub use battery::Battery;
 pub use assets::{Assets, Bytes, CacheStats, CachedAssets, FileSource, MemAssets};
 pub use fb::Framebuffer;
 pub use format::{FormatChoice, FormatState};
