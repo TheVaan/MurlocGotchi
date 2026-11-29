@@ -1,6 +1,7 @@
 // Runs the importer page in headless Chrome against a wow.export model folder and writes what it
 // makes (the .mgi files and a screenshot of the previews) to an output folder.
-// Usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm> [both|0|1]
+// Usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm>
+// Converts every model of the folder the importer knows (all colors, baby and grown up).
 // Needs Chrome (the path below) and network access (the page loads three.js from unpkg).
 // The model folder holds game files of someone else: keep it and the output outside the repository.
 import { chromium } from "playwright-core";
@@ -9,9 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [modelDir, outDir, wasmPath, skin = "both"] = process.argv.slice(2);
+const [modelDir, outDir, wasmPath] = process.argv.slice(2);
 if (!modelDir || !outDir || !wasmPath) {
-  console.error("usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm> [skin]");
+  console.error("usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm>");
   process.exit(1);
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +40,6 @@ try {
   page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
   await page.goto(`http://localhost:${port}/import.html`);
   await page.setInputFiles("#folder", modelDir);
-  await page.selectOption("#skin", skin);
   const t0 = Date.now();
   await page.click("#convert");
   await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 180000 });
@@ -58,7 +58,6 @@ try {
     console.log(p, fs.statSync(target).size, "bytes");
   }
   console.log(await page.textContent("#missing"));
-  console.log("extent/scale:", JSON.stringify(await page.evaluate(() => ({ extent: window.mgResult.extent, scale: window.mgResult.scale, perSlot: window.mgResult.perSlot }))));
   fs.mkdirSync(outDir, { recursive: true });
   await page.screenshot({ path: path.join(outDir, "previews.png"), fullPage: true });
 } finally {

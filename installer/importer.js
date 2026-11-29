@@ -17,11 +17,28 @@ const PAD = 8;
  * wow.export gives (`Stand (ID 0 variation 0)` is `Stand` and variation 0). A slot without a clip
  * in the model stays as the placeholder.
  */
-export const SLOTS = [
-  { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
-  { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
-  { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
-];
+export const SLOTS_BY_STAGE = {
+  // baby murloc: it dances for joy and cowers when sad
+  b: [
+    { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
+    { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
+    { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
+  ],
+  // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
+  // (hunched over) is the sad one
+  a: [
+    { slot: "idle", clip: "Stand", variation: 0, fps: 4 },
+    { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8 },
+    { slot: "sad", clip: "Stun", variation: 0, fps: 3 },
+  ],
+};
+
+/**
+ * The skin colors of the game and their fixed numbers (the file `spr/b3idle.mgi` is the pink
+ * baby): the same list as `SKIN_COUNT` in crates/core. The firmware hatches only colors that are
+ * on the card, and draws another one when a stage lacks a color.
+ */
+export const COLORS = ["blue", "green", "orange", "pink", "purple", "white", "gray", "black"];
 
 /** Materials that are accessories (hat, stick): hidden unless the player asks for them. */
 export const ACCESSORY_MATERIALS = ["tophat"];
@@ -54,9 +71,20 @@ export function findModels(files) {
   return [...files.keys()].filter((n) => n.toLowerCase().endsWith(".gltf"));
 }
 
-/** `babymurloc_murlocbabyblue.gltf` is a baby (`b`); anything else is taken as a grown one (`a`). */
-export function stageLetter(gltfName) {
-  return gltfName.toLowerCase().startsWith("babymurloc") ? "b" : "a";
+/**
+ * What a model file is: `{ stage: "b" | "a", color, skin }`, or null when this importer does not
+ * know it. `babymurloc_murlocbabypink.gltf` is the pink baby (`b`, skin 3); `murloc_sahauginskinblue.gltf`
+ * the blue grown one (`a`); `murloc_sahauginskin.gltf` has no color in its name and is the green one.
+ */
+export function describeModel(gltfName) {
+  const name = gltfName.toLowerCase();
+  let stage = null;
+  let color = null;
+  let m;
+  if ((m = /^babymurloc_murlocbaby([a-z]+)\.gltf$/.exec(name))) [stage, color] = ["b", m[1]];
+  else if ((m = /^murloc_sahauginskin([a-z]*)\.gltf$/.exec(name))) [stage, color] = ["a", m[1] || "green"];
+  const skin = COLORS.indexOf(color);
+  return stage && skin >= 0 ? { stage, color, skin } : null;
 }
 
 async function loadGltf(files, gltfName) {
@@ -85,13 +113,15 @@ function findClip(gltf, { clip, variation }) {
 
 /**
  * Render the frames of every slot the model can fill and encode them.
- * `options`: `{ skins: [0, 1], accessories: boolean, onProgress(text) }`. A game draws the creature
- * with the skin it rolled at hatching, so by default the same pictures are written for both skins
- * (until there are real variants for them).
+ * `options`: `{ accessories: boolean, onProgress(text) }`. The files are named after the model:
+ * `spr/<stage><skin><slot>.mgi` (see [`describeModel`]).
  * Returns `{ files: Map(path -> Uint8Array), previews: Map(slot -> { rgba, width, height }), report: [...] }`.
  */
 export async function convert(files, gltfName, encoder, options = {}) {
-  const { skins = [0, 1], accessories = false, onProgress = () => {} } = options;
+  const { accessories = false, onProgress = () => {} } = options;
+  const model = describeModel(gltfName);
+  if (!model) throw new Error(`${gltfName}: Modell wird noch nicht unterstützt`);
+  const SLOTS = SLOTS_BY_STAGE[model.stage];
   onProgress("Modell wird gelesen");
   const gltf = await loadGltf(files, gltfName);
   const root = gltf.scene;
@@ -169,9 +199,6 @@ export async function convert(files, gltfName, encoder, options = {}) {
       }
     }
   }
-  const meshes = [];
-  pose(slots[0], 0);
-  root.traverse((o) => { if (o.isMesh) { const b = new THREE.Box3().expandByObject(o, true); meshes.push({ name: o.name, material: materialName(o), visible: o.visible, size: b.getSize(new THREE.Vector3()).toArray().map((v) => +v.toFixed(2)) }); } });
   const scale = Math.min((SIZE - 2 * PAD) / (extent.maxX - extent.minX), (FEET_ROW - PAD) / (extent.maxY - extent.minY));
   const cx = (extent.minX + extent.maxX) / 2;
   camera.left = cx - SIZE / 2 / scale;
@@ -182,8 +209,8 @@ export async function convert(files, gltfName, encoder, options = {}) {
 
   const gl = renderer.getContext();
   const raw = new Uint8Array(SIZE * SIZE * 4);
-  const stage = stageLetter(gltfName);
-  const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, meshes, perSlot };
+  const { stage, skin } = model;
+  const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, perSlot };
   for (const s of slots) {
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
     for (let i = 0; i < s.count; i++) {
@@ -198,11 +225,9 @@ export async function convert(files, gltfName, encoder, options = {}) {
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
-    for (const skin of skins) {
-      const path = `spr/${stage}${skin}${s.slot}.mgi`;
-      out.files.set(path, bytes);
-      out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
-    }
+    const path = `spr/${stage}${skin}${s.slot}.mgi`;
+    out.files.set(path, bytes);
+    out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
   }
   renderer.dispose();
   return out;

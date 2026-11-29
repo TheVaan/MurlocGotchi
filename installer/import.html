@@ -16,9 +16,11 @@
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
   .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .5rem 0; }
+  .models { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .25rem .75rem; margin: .5rem 0; }
+  .models label.unsupported { color: var(--muted); }
   .previews { display: flex; flex-wrap: wrap; gap: .75rem; }
   .previews figure { margin: 0; text-align: center; }
-  .previews canvas { width: 120px; height: 120px; border: 1px solid var(--line); border-radius: 8px; background: repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0 / 16px 16px; }
+  .previews canvas { width: 96px; height: 96px; border: 1px solid var(--line); border-radius: 8px; background: repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0 / 16px 16px; }
   table { border-collapse: collapse; width: 100%; font-size: .9rem; } td, th { text-align: left; padding: .2rem .5rem; border-bottom: 1px solid var(--line); }
   progress { width: 100%; }
   [hidden] { display: none !important; }
@@ -46,11 +48,13 @@
   </section>
 
   <section id="options" hidden>
-    <h2>2. Umwandeln</h2>
+    <h2>2. Farben wählen und umwandeln</h2>
+    <p class="muted">Jede Farbe ist eine eigene Farbe. Das Spiel schlüpft nur Farben, die auf der Karte liegen; fehlt einer Stufe eine Farbe, nimmt es eine vorhandene. Jede Farbe kostet je Stufe rund 15 Sekunden Kopieren.</p>
+    <div id="models" class="models"></div>
     <div class="row">
-      <label>Modell <select id="model"></select></label>
-      <label>Hautfarbe im Spiel <select id="skin"><option value="both">beide (gleiche Bilder)</option><option value="0">nur 0</option><option value="1">nur 1</option></select></label>
       <label><input id="accessories" type="checkbox"> Zubehör (Hut, Stock)</label>
+      <button id="all" type="button">Alle</button>
+      <button id="none" type="button">Keine</button>
     </div>
     <div class="row"><button id="convert" class="primary" type="button">Umwandeln</button></div>
     <progress id="bar" hidden></progress>
@@ -71,35 +75,55 @@
 </main>
 
 <script type="module">
-  import { convert, findModels, loadEncoder, toStraight } from "./importer.js";
+  import { convert, describeModel, findModels, loadEncoder, toStraight } from "./importer.js";
   import { copyFiles } from "./usb-copy.js";
 
   const $ = (id) => document.getElementById(id);
   const files = new Map();
   let result = null;
+  const STAGE = { b: "Baby", a: "Erwachsener" };
+  const COLOR_DE = { blue: "blau", green: "grün", orange: "orange", pink: "rosa", purple: "lila", white: "weiß", gray: "grau", black: "schwarz" };
 
   function take(list) {
     files.clear();
     for (const f of list) files.set(f.name, f);
-    const models = findModels(files);
-    $("model").replaceChildren(...models.map((m) => Object.assign(document.createElement("option"), { value: m, textContent: m })));
+    const models = findModels(files).sort();
+    $("models").replaceChildren(...models.map((m) => {
+      const info = describeModel(m);
+      const label = document.createElement("label");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: !!info, disabled: !info });
+      box.dataset.model = m;
+      label.append(box, " ", info ? `${STAGE[info.stage]}, ${COLOR_DE[info.color]} (Farbe ${info.skin})` : `${m}: noch nicht unterstützt`);
+      if (!info) label.className = "unsupported";
+      return label;
+    }));
     $("found").textContent = `${files.size} Dateien, ${models.length} Modell(e) gefunden`;
     $("options").hidden = models.length === 0;
   }
   $("folder").addEventListener("change", (e) => take(e.target.files));
   document.addEventListener("dragover", (e) => e.preventDefault());
   document.addEventListener("drop", (e) => { e.preventDefault(); take(e.dataTransfer.files); });
+  const setAll = (on) => document.querySelectorAll("#models input:not(:disabled)").forEach((b) => { b.checked = on; });
+  $("all").addEventListener("click", () => setAll(true));
+  $("none").addEventListener("click", () => setAll(false));
 
   $("convert").addEventListener("click", async () => {
+    const chosen = [...document.querySelectorAll("#models input:checked")].map((b) => b.dataset.model);
+    if (!chosen.length) { $("status").textContent = "Keine Farbe gewählt."; return; }
     $("convert").disabled = true;
     $("bar").hidden = false;
     try {
       const encoder = await loadEncoder("importer.wasm");
-      result = await convert(files, $("model").value, encoder, {
-        skins: $("skin").value === "both" ? [0, 1] : [Number($("skin").value)],
-        accessories: $("accessories").checked,
-        onProgress: (t) => { $("status").textContent = t; },
-      });
+      result = { files: new Map(), models: [], report: [] };
+      for (const [i, name] of chosen.entries()) {
+        const one = await convert(files, name, encoder, {
+          accessories: $("accessories").checked,
+          onProgress: (t) => { $("status").textContent = `${name} (${i + 1}/${chosen.length}): ${t}`; },
+        });
+        for (const [p, b] of one.files) result.files.set(p, b);
+        result.report.push(...one.report);
+        result.models.push({ name, info: describeModel(name), previews: one.previews, missing: one.missing });
+      }
       $("status").textContent = "Fertig.";
       show();
     } catch (e) {
@@ -113,17 +137,20 @@
 
   function show() {
     $("result").hidden = false;
-    $("previews").replaceChildren(...[...result.previews].map(([slot, p]) => {
+    $("previews").replaceChildren(...result.models.flatMap(({ info, previews }) => [...previews].map(([slot, p]) => {
       const fig = document.createElement("figure");
       const c = Object.assign(document.createElement("canvas"), { width: p.width, height: p.height });
       c.getContext("2d").putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
-      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: slot }));
+      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: `${info.stage}${info.skin} ${slot}` }));
       return fig;
-    }));
+    })));
     const kb = (n) => (n / 1024).toFixed(1) + " KB";
+    const total = [...result.files.values()].reduce((n, b) => n + b.length, 0);
     $("report").innerHTML = "<tr><th>Datei</th><th>Animation im Modell</th><th>Bilder</th><th>Größe</th></tr>" +
       result.report.map((r) => `<tr><td>${r.path}</td><td>${r.clip}</td><td>${r.frames} (${r.fps}/s)</td><td>${kb(r.bytes)}</td></tr>`).join("");
-    $("missing").textContent = result.missing.length ? `Nicht im Modell, bleibt Platzhalter: ${result.missing.join(", ")}` : "";
+    const missing = [...new Set(result.models.flatMap((m) => m.missing))];
+    $("missing").textContent = `${result.files.size} Dateien, ${kb(total)} (Kopieren etwa ${Math.round(total / 1024 / 42)} Sekunden).` +
+      (missing.length ? ` Nicht im Modell, bleibt Platzhalter: ${missing.join(", ")}.` : "");
     window.mgResult = result;
   }
 
