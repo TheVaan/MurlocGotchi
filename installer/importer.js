@@ -85,11 +85,13 @@ function findClip(gltf, { clip, variation }) {
 
 /**
  * Render the frames of every slot the model can fill and encode them.
- * `options`: `{ skin: 0 | 1, accessories: boolean, onProgress(text) }`.
+ * `options`: `{ skins: [0, 1], accessories: boolean, onProgress(text) }`. A game draws the creature
+ * with the skin it rolled at hatching, so by default the same pictures are written for both skins
+ * (until there are real variants for them).
  * Returns `{ files: Map(path -> Uint8Array), previews: Map(slot -> { rgba, width, height }), report: [...] }`.
  */
 export async function convert(files, gltfName, encoder, options = {}) {
-  const { skin = 0, accessories = false, onProgress = () => {} } = options;
+  const { skins = [0, 1], accessories = false, onProgress = () => {} } = options;
   onProgress("Modell wird gelesen");
   const gltf = await loadGltf(files, gltfName);
   const root = gltf.scene;
@@ -195,10 +197,12 @@ export async function convert(files, gltfName, encoder, options = {}) {
       }
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
-    const path = `spr/${stage}${skin}${s.slot}.mgi`;
-    out.files.set(path, bytes);
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
-    out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
+    for (const skin of skins) {
+      const path = `spr/${stage}${skin}${s.slot}.mgi`;
+      out.files.set(path, bytes);
+      out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
+    }
   }
   renderer.dispose();
   return out;

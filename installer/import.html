@@ -49,7 +49,7 @@
     <h2>2. Umwandeln</h2>
     <div class="row">
       <label>Modell <select id="model"></select></label>
-      <label>Hautfarbe im Spiel <select id="skin"><option value="0">0 (blau)</option><option value="1">1 (grün)</option></select></label>
+      <label>Hautfarbe im Spiel <select id="skin"><option value="both">beide (gleiche Bilder)</option><option value="0">nur 0</option><option value="1">nur 1</option></select></label>
       <label><input id="accessories" type="checkbox"> Zubehör (Hut, Stock)</label>
     </div>
     <div class="row"><button id="convert" class="primary" type="button">Umwandeln</button></div>
@@ -96,7 +96,7 @@
     try {
       const encoder = await loadEncoder("importer.wasm");
       result = await convert(files, $("model").value, encoder, {
-        skin: Number($("skin").value),
+        skins: $("skin").value === "both" ? [0, 1] : [Number($("skin").value)],
         accessories: $("accessories").checked,
         onProgress: (t) => { $("status").textContent = t; },
       });

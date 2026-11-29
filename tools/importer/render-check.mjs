@@ -1,6 +1,6 @@
 // Runs the importer page in headless Chrome against a wow.export model folder and writes what it
 // makes (the .mgi files and a screenshot of the previews) to an output folder.
-// Usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm> [skin]
+// Usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm> [both|0|1]
 // Needs Chrome (the path below) and network access (the page loads three.js from unpkg).
 // The model folder holds game files of someone else: keep it and the output outside the repository.
 import { chromium } from "playwright-core";
@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [modelDir, outDir, wasmPath, skin = "0"] = process.argv.slice(2);
+const [modelDir, outDir, wasmPath, skin = "both"] = process.argv.slice(2);
 if (!modelDir || !outDir || !wasmPath) {
   console.error("usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm> [skin]");
   process.exit(1);
