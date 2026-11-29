@@ -59,10 +59,11 @@ PY
 # The version on the installer page is the one in Cargo.toml (0.1.0-alpha.N, bumped by hand). The
 # commit the build came from, plus "-dirty" when the working tree had uncommitted changes, goes
 # into build-commit.txt: serve.sh compares it with the checkout to catch a stale build.
-COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
+# (git in WSL cannot read a worktree made by Windows git: then MG_COMMIT names the commit)
+COMMIT="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "${MG_COMMIT:-unknown}")"
 # (core.autocrlf=true: the checkout is on Windows with CRLF line ends, which WSL's git would
 # otherwise report as a change in nearly every file)
-if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no)" ]; then COMMIT="$COMMIT-dirty"; fi
+if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
 VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
 echo "$COMMIT" > "$DIST/build-commit.txt"
 cat > "$DIST/manifest.json" <<EOF
