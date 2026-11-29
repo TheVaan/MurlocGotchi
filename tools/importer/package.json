@@ -1,0 +1,10 @@
+{
+  "name": "murlocgotchi-importer-check",
+  "private": true,
+  "description": "Drives installer/import.html in a real Chrome to check the importer against a wow.export folder",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}
