@@ -24,6 +24,9 @@
   table { border-collapse: collapse; width: 100%; font-size: .9rem; } td, th { text-align: left; padding: .2rem .5rem; border-bottom: 1px solid var(--line); }
   progress { width: 100%; }
   [hidden] { display: none !important; }
+  /* font (step B7) */
+  .previews canvas.fontsample { width: auto; max-width: 100%; height: auto; background: none; }
+  /* end font */
 </style>
 <script type="importmap">
 { "imports": {
@@ -78,6 +81,9 @@
 <script type="module">
   import { convert, describeModel, findModels, loadEncoder, toStraight } from "./importer.js";
   import { copyFiles } from "./usb-copy.js";
+  // font (step B7): a TrueType file in the folder becomes the font files of the game
+  import { convertFont, findFonts, loadFontEncoder } from "./fontimport.js";
+  // end font
 
   const $ = (id) => document.getElementById(id);
   const files = new Map();
@@ -99,7 +105,18 @@
       return label;
     }));
     $("found").textContent = `${files.size} Dateien, ${models.length} Modell(e) gefunden`;
-    $("options").hidden = models.length === 0;
+    // font (step B7): one entry for the .ttf files of the folder, next to the models
+    const ttf = findFonts(files).sort();
+    if (ttf.length) {
+      const label = document.createElement("label");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: true });
+      box.dataset.font = ttf[0];
+      label.append(box, ` Schrift (TrueType): ${ttf[0]}`);
+      $("models").append(label);
+      $("found").textContent += `, Schrift ${ttf[0]}`;
+    }
+    // end font
+    $("options").hidden = models.length === 0 && ttf.length === 0;
   }
   $("folder").addEventListener("change", (e) => take(e.target.files));
   document.addEventListener("dragover", (e) => e.preventDefault());
@@ -109,8 +126,9 @@
   $("none").addEventListener("click", () => setAll(false));
 
   $("convert").addEventListener("click", async () => {
-    const chosen = [...document.querySelectorAll("#models input:checked")].map((b) => b.dataset.model);
-    if (!chosen.length) { $("status").textContent = "Keine Farbe gewählt."; return; }
+    const chosen = [...document.querySelectorAll("#models input[data-model]:checked")].map((b) => b.dataset.model);
+    const fontChosen = document.querySelector("#models input[data-font]:checked")?.dataset.font; // font (step B7)
+    if (!chosen.length && !fontChosen) { $("status").textContent = "Keine Farbe gewählt."; return; }
     $("convert").disabled = true;
     $("bar").hidden = false;
     try {
@@ -126,6 +144,16 @@
         result.report.push(...one.report);
         result.models.push({ name, info: describeModel(name), previews: one.previews, missing: one.missing, mouth: one.mouth });
       }
+      // font (step B7)
+      if (fontChosen) {
+        const one = await convertFont(files, fontChosen, await loadFontEncoder("importer.wasm"), {
+          onProgress: (t) => { $("status").textContent = `${fontChosen}: ${t}`; },
+        });
+        for (const [p, b] of one.files) result.files.set(p, b);
+        result.report.push(...one.report);
+        result.font = one;
+      }
+      // end font
       $("status").textContent = "Fertig.";
       show();
     } catch (e) {
@@ -149,13 +177,27 @@
       fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: info.stage === "e" ? slot : `${info.stage}${info.skin} ${slot}` }));
       return fig;
     })));
+    // font (step B7): the sample line from the made files, read back
+    if (result.font) {
+      const f = result.font.preview;
+      const fig = document.createElement("figure");
+      const c = Object.assign(document.createElement("canvas"), { width: f.width, height: f.height, className: "fontsample" });
+      c.getContext("2d").putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
+      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: `Schrift: ${result.font.sizes.map((s) => s.size).join(", ")} px` }));
+      $("previews").append(fig);
+    }
+    // end font
     const kb = (n) => (n / 1024).toFixed(1) + " KB";
     const total = [...result.files.values()].reduce((n, b) => n + b.length, 0);
     $("report").innerHTML = "<tr><th>Datei</th><th>Animation im Modell</th><th>Bilder</th><th>Größe</th></tr>" +
-      result.report.map((r) => `<tr><td>${r.path}</td><td>${r.clip}</td><td>${r.frames} (${r.fps}/s)</td><td>${kb(r.bytes)}</td></tr>`).join("");
+      result.report.map((r) => r.detail // font (step B7): a row without animation
+        ? `<tr><td>${r.path}</td><td colspan="2">${r.detail}</td><td>${kb(r.bytes)}</td></tr>`
+        : `<tr><td>${r.path}</td><td>${r.clip}</td><td>${r.frames} (${r.fps}/s)</td><td>${kb(r.bytes)}</td></tr>`).join("");
     const missing = [...new Set(result.models.flatMap((m) => m.missing))];
     $("missing").textContent = `${result.files.size} Dateien, ${kb(total)} (Kopieren etwa ${Math.round(total / 1024 / 42)} Sekunden).` +
-      (missing.length ? ` Nicht im Modell, bleibt Platzhalter: ${missing.join(", ")}.` : "");
+      (missing.length ? ` Nicht im Modell, bleibt Platzhalter: ${missing.join(", ")}.` : "") +
+      // font (step B7)
+      (result.font?.skipped.length ? ` Zeichen, die die Schrift nicht hat und die fehlen: ${result.font.skipped.length}.` : "");
     window.mgResult = result;
   }
 
