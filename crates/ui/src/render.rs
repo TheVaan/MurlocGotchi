@@ -112,7 +112,7 @@ impl Renderer {
                     self.fishing(f, g, fb, assets, lang, now_unix);
                 }
             }
-            Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm),
+            Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm, app.save_is_unreadable()),
             Scene::SetClock { .. } => {
                 if let Some(g) = &app.game {
                     self.background(fb, assets, g, now_unix);
@@ -166,10 +166,14 @@ impl Renderer {
     }
 
     /// The notice about a saved game of a newer version, and the question before it is erased.
-    fn newer_save(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, confirm: bool) {
+    fn newer_save(&mut self, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, confirm: bool, unreadable: bool) {
         self.background_for(fb, assets, 0, false);
         fb.dim(1, 3);
-        let (title, body) = if confirm { (Key::EraseTitle, Key::EraseBody) } else { (Key::NewerTitle, Key::NewerBody) };
+        let (title, body) = match (confirm, unreadable) {
+            (true, _) => (Key::EraseTitle, Key::EraseBody),
+            (false, false) => (Key::NewerTitle, Key::NewerBody),
+            (false, true) => (Key::UnreadableTitle, Key::UnreadableBody),
+        };
         draw_label(fb, CENTER_X, 86, tr(lang, title), 3, WHITE);
         for (i, line) in tr(lang, body).lines().enumerate() {
             draw_label(fb, CENTER_X, 132 + i as i32 * 26, line, 2, WHITE);

@@ -39,6 +39,9 @@ pub enum Key {
     NewerBody,
     NewerPlay,
     NewerErase,
+    /// The same notice for a save of an older version or a damaged one.
+    UnreadableTitle,
+    UnreadableBody,
     /// The question before the old save is erased.
     EraseTitle,
     EraseBody,
@@ -81,6 +84,8 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::NewerBody => if de { "Auf dem Gerät liegt ein\nSpielstand einer neueren\nVersion des Spiels." } else { "The device holds a save\nfrom a newer version\nof the game." },
         Key::NewerPlay => if de { "Ohne Speichern spielen" } else { "Play without saving" },
         Key::NewerErase => if de { "Alten Stand löschen" } else { "Erase the old save" },
+        Key::UnreadableTitle => if de { "Alter Spielstand" } else { "Old save" },
+        Key::UnreadableBody => if de { "Der Spielstand auf dem\nGerät ist nicht mehr\nlesbar (alt oder defekt)." } else { "The save on the device\ncannot be read any more\n(old version or damaged)." },
         Key::EraseTitle => if de { "Wirklich löschen?" } else { "Really erase?" },
         Key::EraseBody => if de { "Der alte Spielstand ist\ndann für immer weg." } else { "The old save will be\ngone for good." },
         Key::EraseYes => if de { "Ja, löschen" } else { "Yes, erase" },

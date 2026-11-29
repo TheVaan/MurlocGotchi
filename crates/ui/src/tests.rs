@@ -1216,6 +1216,58 @@ fn the_notice_and_the_question_draw_in_both_languages_with_a_red_erase_button() 
     }
 }
 
+// An older or damaged save: the same choice as for a newer one, never replaced silently.
+
+fn unreadable_save_rig(language_button: Rect) -> Rig {
+    let mut r = Rig::new();
+    r.app = App::unreadable_save_start(Settings::default());
+    r.tap(language_button);
+    r
+}
+
+#[test]
+fn an_older_or_damaged_save_shows_the_notice_and_erases_only_on_the_yes_of_the_question() {
+    let mut r = unreadable_save_rig(LANG_EN);
+    assert_eq!(r.app.scene(), Scene::NewerSave { confirm: false });
+    assert!(r.app.save_is_unreadable());
+    // the question, then cancel: nothing is erased
+    let mut ev = r.tap(NOTICE_BOTTOM);
+    ev.extend(r.tap(NOTICE_BOTTOM));
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+    // play without saving: a new game, the flag is gone, nothing erased
+    let ev = r.tap(NOTICE_TOP);
+    assert!(!ev.contains(&Event::EraseSave), "{ev:?}");
+    assert!(!r.app.save_is_unreadable());
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+    // the yes of the question erases once
+    let mut r = unreadable_save_rig(LANG_DE);
+    r.tap(NOTICE_BOTTOM);
+    let ev = r.tap(NOTICE_TOP);
+    assert_eq!(ev.iter().filter(|e| **e == Event::EraseSave).count(), 1, "{ev:?}");
+}
+
+#[test]
+fn the_notice_for_an_older_save_has_its_own_wording_in_both_languages() {
+    for button in [LANG_DE, LANG_EN] {
+        let newer = newer_save_rig(button).render(true);
+        let older = unreadable_save_rig(button).render(true);
+        assert_ne!(newer.pixels(), older.pixels(), "the text must differ");
+        // the buttons are the same
+        let edge = |fb: &Framebuffer, b: Rect| fb.get(b.x + b.w / 2, b.y);
+        assert_eq!(edge(&older, NOTICE_TOP), rgb565(120, 140, 205));
+        assert_eq!(edge(&older, NOTICE_BOTTOM), rgb565(220, 110, 110));
+    }
+}
+
+#[test]
+fn a_normal_new_game_start_does_not_show_a_notice() {
+    let mut r = Rig::new();
+    r.app = App::first_start(Settings::default());
+    r.tap(LANG_EN);
+    assert!(!r.app.save_is_unreadable());
+    assert_eq!(r.app.scene(), Scene::AreaSelect { choice: 0 });
+}
+
 #[test]
 fn the_two_screens_of_the_notice_look_different_to_the_host() {
     let mut r = newer_save_rig(LANG_DE);
