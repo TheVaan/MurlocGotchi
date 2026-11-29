@@ -26,37 +26,51 @@ pub const SOUNDS: [&str; 16] = ["tap", "menu", "feed", "favorite", "candy", "pla
 /// them before the first drawing, so a slow source does not stall the game later. Without a game
 /// (area choice) just the first background.
 pub fn preload_paths(game: Option<&Game>, assets: &dyn Assets) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
+    let (mut now, later) = preload_plan(game, assets);
+    now.extend(later);
+    now
+}
+
+/// The same files in two parts: what the screen needs at once (loaded before drawing) and what
+/// can wait (the other animations of the stage, loaded one by one when the game has time, so a
+/// change of stage does not stall the game for as long as the big pictures of a real creature
+/// take). Without a game (area choice) just the first background.
+pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, Vec<String>) {
+    let (mut now, mut later): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     let Some(g) = game else {
-        v.push(String::from("bg/a0d.mgi"));
-        return v;
+        now.push(String::from("bg/a0d.mgi"));
+        return (now, later);
     };
     let area = g.area.index();
-    let baby_skin = effective_skin(assets, 'b', g.skin);
-    v.push(format!("bg/a{area}d.mgi"));
-    v.push(format!("bg/a{area}n.mgi"));
-    match g.stage {
-        Stage::Egg => {
-            v.extend(["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"].map(String::from));
-            v.push(format!("spr/b{baby_skin}hatch.mgi"));
-        }
-        stage => {
-            let s = if stage == Stage::Baby { 'b' } else { 'a' };
-            let skin = effective_skin(assets, s, g.skin);
-            for anim in ["idle", "eat", "play", "sleep", "sad"] {
-                v.push(format!("spr/{s}{skin}{anim}.mgi"));
-            }
-        }
+    now.push(format!("bg/a{area}d.mgi"));
+    now.push(format!("bg/a{area}n.mgi"));
+    // (stage letter, skin) of the pictures of the creature as it is now and, for an egg, as the baby
+    // it becomes: the color was chosen when the egg was made
+    let (letter, skin) = match g.stage {
+        Stage::Egg => ('b', effective_skin(assets, 'b', g.skin)),
+        Stage::Baby => ('b', effective_skin(assets, 'b', g.skin)),
+        Stage::Murloc => ('a', effective_skin(assets, 'a', g.skin)),
+    };
+    if g.stage == Stage::Egg {
+        now.extend(["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"].map(String::from));
+        now.push(format!("spr/b{skin}hatch.mgi"));
+        // the baby is needed the moment the egg breaks, so its idle comes first
+        later.push(format!("spr/b{skin}idle.mgi"));
+    } else {
+        now.push(format!("spr/{letter}{skin}idle.mgi"));
     }
-    v.push(String::from("spr/poop.mgi"));
+    for anim in ["eat", "play", "sleep", "sad"] {
+        later.push(format!("spr/{letter}{skin}{anim}.mgi"));
+    }
+    now.push(String::from("spr/poop.mgi"));
     // the sounds: loaded now, so the first one does not wait for the card in the middle of a game
     for name in SOUNDS {
-        v.push(format!("snd/{name}.mgs"));
+        now.push(format!("snd/{name}.mgs"));
     }
     for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "food0", "food1", "food2", "candy"] {
-        v.push(format!("icons/{icon}.mgi"));
+        now.push(format!("icons/{icon}.mgi"));
     }
-    v
+    (now, later)
 }
 
 /// The skins that have a picture set for a baby on the card (bit n = skin n): what can hatch. A

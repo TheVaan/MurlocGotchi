@@ -615,3 +615,18 @@ fn an_empty_pool_and_bits_beyond_the_skin_count_hatch_skin_0() {
     g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
     assert_eq!(g.skin, SKIN_COUNT - 1, "bit 7 is skin 7, the last of 8");
 }
+
+#[test]
+fn a_skin_chosen_for_the_egg_stays_through_hatching() {
+    let mut g = Game::new(T0, Area::Tirisfal);
+    g.set_skin_pool(0b0011_0010);
+    g.choose_skin(&mut Fixed(1));
+    assert_eq!(g.skin, 4, "the second skin of the pool");
+    // other dice at hatching change nothing, only the favourite food is rolled then
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
+    assert_eq!((g.stage, g.skin), (Stage::Baby, 4));
+    // without a choice the skin is rolled at hatching as before
+    let mut g = Game::new(T0, Area::Tirisfal);
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(1));
+    assert_eq!(g.skin, 1);
+}

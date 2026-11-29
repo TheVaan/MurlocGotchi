@@ -123,6 +123,9 @@ pub struct Game {
     /// the files on the SD card ([`Game::set_skin_pool`]), so a device with only some colors
     /// installed hatches only those. An empty pool counts as skin 0.
     pub skin_pool: u8,
+    /// The skin was rolled already (when the egg was made, see [`Game::choose_skin`]): hatching
+    /// keeps it. Not saved; an egg that is loaded counts as chosen.
+    pub skin_chosen: bool,
     /// Favourite food, rolled at hatching, `0..FOOD_KINDS`.
     pub favorite_food: u8,
     pub favorite_known: bool,
@@ -168,6 +171,7 @@ impl Game {
             sleep_origin: SleepOrigin::None,
             skin: 0,
             skin_pool: SKIN_POOL_ALL,
+            skin_chosen: false,
             favorite_food: 0,
             favorite_known: false,
             egg_taps: 0,
@@ -293,6 +297,14 @@ impl Game {
         self.skin_pool = pool;
     }
 
+    /// Roll the skin now, from the pool, instead of at hatching. The device does this when the egg
+    /// is made, so it knows which pictures the baby needs and can load them while the egg is
+    /// being tapped (the sprites of a real creature are big).
+    pub fn choose_skin<R: Rng + ?Sized>(&mut self, rng: &mut R) {
+        self.skin = self.roll_skin(rng);
+        self.skin_chosen = true;
+    }
+
     /// One of the skins in the pool, evenly; skin 0 when the pool is empty.
     fn roll_skin<R: Rng + ?Sized>(&self, rng: &mut R) -> u8 {
         let allowed = |i: u8| i < SKIN_COUNT && self.skin_pool & (1 << i) != 0;
@@ -308,7 +320,9 @@ impl Game {
     pub(crate) fn hatch<R: Rng + ?Sized>(&mut self, rng: &mut R) {
         self.stage = Stage::Baby;
         self.egg_taps = 0;
-        self.skin = self.roll_skin(rng);
+        if !self.skin_chosen {
+            self.skin = self.roll_skin(rng);
+        }
         self.favorite_food = rng.below(u32::from(FOOD_KINDS)) as u8;
         self.favorite_known = false;
         // the potential is rolled before the bond starts over, so a well loved last one counts

@@ -47,7 +47,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{installed_skins, preload_paths, App, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{installed_skins, preload_paths, preload_plan, App, Scene, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -139,6 +139,9 @@ pub(crate) fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Resul
     Ok(())
 }
 
+/// A file that can wait is loaded after the player has not touched the screen for this long.
+const LAZY_QUIET_MS: u64 = 400;
+
 /// How often the battery is read. The power chip must not be asked more than about every 2 s (the
 /// panel flickers), and the charge hardly changes in ten.
 const BATTERY_MS: u64 = 10_000;
@@ -218,6 +221,9 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     app.set_skin_pool(installed_skins(&assets));
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
+    // Files that can wait (the other animations of the stage): loaded one by one when the game
+    // has time, so a change of stage does not stall it for long.
+    let mut lazy_files: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
     // The rune keeps pulsing while the files are read: the card reports after every piece it reads.
     let mut preload_ms = {
         let t = Instant::now();
@@ -570,8 +576,14 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         if key != preload_key {
             preload_key = key;
             let t = Instant::now();
-            assets.prefetch(preload_paths(app.game.as_ref(), &assets).iter().map(alloc::string::String::as_str));
+            let (now, later) = preload_plan(app.game.as_ref(), &assets);
+            assets.prefetch(now.iter().map(alloc::string::String::as_str));
+            lazy_files = later;
             preload_ms = t.elapsed().as_millis();
+            // a hatching animation must not run out while the pictures load
+            if preload_ms > 100 {
+                app.restart_hatch(now_ms());
+            }
             last_sig = None;
         }
         let unix = unix_at(base_unix, base_ms, ms);
@@ -624,6 +636,12 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 last_anim_ms = ms;
                 app.mark_drawn();
             }
+        }
+
+        // --- one of the files that can wait, when nothing is going on ---
+        if !lazy_files.is_empty() && ms.saturating_sub(last_touch_ms) >= LAZY_QUIET_MS && idle_audio && matches!(app.scene(), Scene::Main | Scene::Egg) {
+            let path = lazy_files.remove(0);
+            assets.prefetch([path.as_str()]);
         }
 
         // --- a status line every few seconds (timings are averages in microseconds) ---

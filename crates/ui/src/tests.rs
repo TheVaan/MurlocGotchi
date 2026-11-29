@@ -1425,3 +1425,56 @@ fn a_grown_up_without_its_own_color_gets_the_color_chosen_for_it() {
     // babies take no fixed color: the first that exists
     assert_eq!(effective_skin(&with('b', &[2, 4]), 'b', 3), 2);
 }
+
+#[test]
+fn the_color_of_a_new_egg_is_known_before_it_hatches_and_the_baby_has_it() {
+    let mut r = Rig::new();
+    r.app.set_skin_pool(0b0010_0000); // only skin 5 is installed
+    r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
+    assert!(r.game().is_egg());
+    assert_eq!(r.game().skin, 5, "chosen with the egg");
+    for _ in 0..3 {
+        r.tap(SCREEN);
+    }
+    r.pass(2);
+    assert_eq!(r.game().skin, 5, "the baby keeps it");
+}
+
+#[test]
+fn the_preload_plan_loads_the_egg_and_the_hatching_first_and_the_rest_of_the_baby_later() {
+    let a = assets();
+    let mut g = Game::new(T0, Area::ALL[0]);
+    let (now, later) = preload_plan(Some(&g), a);
+    assert!(now.iter().any(|p| p == "spr/egg.mgi") && now.iter().any(|p| p == "spr/b0hatch.mgi"), "{now:?}");
+    assert_eq!(later.first().map(String::as_str), Some("spr/b0idle.mgi"), "the baby idle is the first thing to load after");
+    assert!(later.iter().any(|p| p == "spr/b0sleep.mgi") && !now.iter().any(|p| p.starts_with("spr/") && p.contains("sleep")));
+    // a baby: its idle at once, the other animations later
+    g.stage = Stage::Baby;
+    let (now, later) = preload_plan(Some(&g), a);
+    assert!(now.iter().any(|p| p == "spr/b0idle.mgi") && !now.iter().any(|p| p == "spr/b0eat.mgi"));
+    assert_eq!(later, ["eat", "play", "sleep", "sad"].map(|n| format!("spr/b0{n}.mgi")));
+    // both parts together are what the full preload gives (and all of it exists)
+    let all = preload_paths(Some(&g), a);
+    assert_eq!(all.len(), now.len() + later.len());
+    assert!(all.iter().all(|p| a.get(p).is_some()));
+}
+
+#[test]
+fn the_hatching_starts_again_after_a_slow_load() {
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
+    for _ in 0..3 {
+        r.tap(SCREEN);
+    }
+    assert!(matches!(r.app.scene(), Scene::Hatch { .. }));
+    r.now_ms += 1400; // the host was loading
+    r.app.restart_hatch(r.now_ms);
+    r.now_ms += 400;
+    r.app.update(r.now_unix, r.now_ms, &mut r.rng);
+    assert!(matches!(r.app.scene(), Scene::Hatch { .. }), "400 ms after the restart it is still hatching");
+    r.now_ms += 1200;
+    r.app.update(r.now_unix, r.now_ms, &mut r.rng);
+    assert_eq!(r.app.scene(), Scene::Main);
+}

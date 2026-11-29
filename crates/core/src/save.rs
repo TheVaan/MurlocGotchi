@@ -318,6 +318,7 @@ fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
             sleep_origin,
             skin,
             skin_pool: SKIN_POOL_ALL,
+            skin_chosen: false,
             favorite_food,
             favorite_known,
             egg_taps,

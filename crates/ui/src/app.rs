@@ -215,7 +215,11 @@ impl App {
     }
 
     /// Continue a saved game.
-    pub fn with_game(game: Game, settings: Settings) -> Self {
+    pub fn with_game(mut game: Game, settings: Settings) -> Self {
+        // an egg that is loaded keeps the color it has (the one chosen when it was made)
+        if game.is_egg() {
+            game.skin_chosen = true;
+        }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
         Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, fishing: None, fishing_settled: false, fishing_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL }
@@ -245,6 +249,14 @@ impl App {
         self.skin_pool = if pool == 0 { SKIN_POOL_ALL } else { pool };
         if let Some(g) = self.game.as_mut() {
             g.set_skin_pool(self.skin_pool);
+        }
+    }
+
+    /// The host was busy for a while (a slow load): the hatching animation starts again from
+    /// here instead of having run out meanwhile.
+    pub fn restart_hatch(&mut self, now_ms: u64) {
+        if let Scene::Hatch { start_ms } = &mut self.scene {
+            *start_ms = now_ms;
         }
     }
 
@@ -356,7 +368,7 @@ impl App {
         let mut ev = Vec::new();
         match self.scene {
             Scene::LanguageSelect => self.language_select(gesture, &mut ev),
-            Scene::AreaSelect { choice } => self.area_select(gesture, choice, now_unix, &mut ev),
+            Scene::AreaSelect { choice } => self.area_select(gesture, choice, now_unix, rng, &mut ev),
             Scene::Egg => match gesture {
                 Gesture::Tap(_) => self.tap_egg(now_ms, rng, &mut ev),
                 Gesture::SwipeUp => self.scene = Scene::Menu,
@@ -418,7 +430,7 @@ impl App {
         ev.push(Event::Sound("menu"));
     }
 
-    fn area_select(&mut self, g: Gesture, choice: u8, now_unix: u64, ev: &mut Vec<Event>) {
+    fn area_select<R: Rng + ?Sized>(&mut self, g: Gesture, choice: u8, now_unix: u64, rng: &mut R, ev: &mut Vec<Event>) {
         let count = Area::ALL.len() as u8;
         let step = |d: i8| Scene::AreaSelect { choice: (choice as i8 + d).rem_euclid(count as i8) as u8 };
         match g {
@@ -434,6 +446,9 @@ impl App {
                     let area = Area::from_index(choice).unwrap_or(Area::ALL[0]);
                     let mut game = Game::new(now_unix, area);
                     game.set_skin_pool(self.skin_pool);
+                    // the color is rolled now, not at hatching: the device can load its pictures
+                    // while the egg is tapped
+                    game.choose_skin(rng);
                     self.game = Some(game);
                     self.clock = ClockEdit::new(now_unix, 0);
                     self.scene = Scene::SetClock { first: true };
