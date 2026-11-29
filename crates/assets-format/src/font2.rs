@@ -41,9 +41,11 @@
 //! | `11cccccc` | `c + 1` pixels (1 to 64) with alpha 255 | none |
 //!
 //! Text is mostly empty ground or the solid inside of a stroke, so runs of 0 and 255 make most of
-//! it; only the soft edge stays literal. What the importer measured (Friz Quadrata, 213 glyphs):
-//! see `docs/INSTALLATION.md`. Which one a file uses is the choice of the encoder; the decoder
-//! reads both and hands out the pixels the same way ([`Glyph::for_each_pixel`], no buffer needed).
+//! it; only the soft edge stays literal. Measured with Friz Quadrata (201 glyphs, the four sizes
+//! 16, 24, 32 and 48 px): 176 KiB run-length coded against 314 KiB raw (the 48 px file 75 KiB
+//! against 165 KiB), so the importer writes run-length files. Which one a file uses is the choice of the
+//! encoder; the decoder reads both and hands out the pixels the same way
+//! ([`Glyph::for_each_pixel`], no buffer needed; a raw file also gives its rows, [`Glyph::raw_row`]).
 //!
 //! Kerning is not stored: the width of a text is the sum of the advances.
 use crate::FormatError;
