@@ -66,7 +66,7 @@ fn hatching_rolls_skin_and_favourite_food_from_the_dice() {
     assert!(!g.favorite_known);
 
     let mut g = Game::new(T0, Area::Tirisfal);
-    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(2)); // clipped to the last skin
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(99)); // clipped to the last skin
     assert_eq!((g.skin, g.favorite_food), (SKIN_COUNT - 1, 2));
 }
 
@@ -575,4 +575,43 @@ fn stamina_also_trains_while_the_device_is_off_and_stops_at_its_cap() {
     g.sleep_origin = SleepOrigin::Player;
     g.advance(g.last_unix + 10 * 60 * MIN, Catchup::Offline, &mut no_poop());
     assert_eq!(g.training[Attribute::Stamina.index()], 77, "capped at 77 for potential 8");
+}
+
+// ---- the skin pool ----
+
+/// The skin a game hatches with for a pool and a scripted die.
+fn hatched_skin(pool: u8, die: u32) -> u8 {
+    let mut g = Game::new(T0, Area::Tirisfal);
+    g.set_skin_pool(pool);
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(die));
+    g.skin
+}
+
+#[test]
+fn only_the_skins_in_the_pool_can_hatch_and_each_is_equally_likely() {
+    // skins 1, 4 and 5 installed
+    let pool = 0b0011_0010;
+    assert_eq!([0, 1, 2].map(|d| hatched_skin(pool, d)), [1, 4, 5]);
+    assert_eq!(hatched_skin(pool, 99), 5, "a die beyond the end is clipped to the last one");
+    // a single skin: always that one
+    assert_eq!([0, 1, 5].map(|d| hatched_skin(0b0100_0000, d)), [6, 6, 6]);
+    // all skins: the die is the skin, as before the pool existed
+    assert_eq!([0, 3, 7].map(|d| hatched_skin(SKIN_POOL_ALL, d)), [0, 3, 7]);
+    // each of the real dice gives a skin of the pool
+    let mut rng = XorShift32::new(9);
+    for _ in 0..200 {
+        let mut g = Game::new(T0, Area::Tirisfal);
+        g.set_skin_pool(pool);
+        g.advance(T0 + 3 * MIN, Catchup::Live, &mut rng);
+        assert!([1, 4, 5].contains(&g.skin), "{}", g.skin);
+    }
+}
+
+#[test]
+fn an_empty_pool_and_bits_beyond_the_skin_count_hatch_skin_0() {
+    assert_eq!(hatched_skin(0, 3), 0);
+    let mut g = Game::new(T0, Area::Tirisfal);
+    g.skin_pool = 0b1000_0000;
+    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
+    assert_eq!(g.skin, SKIN_COUNT - 1, "bit 7 is skin 7, the last of 8");
 }

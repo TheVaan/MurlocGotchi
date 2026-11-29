@@ -169,7 +169,7 @@ fn an_intact_record_with_impossible_values_is_refused() {
         (25, 4),  // poops
         (26, 2),  // sleeping is a bool
         (27, 7),  // sleep origin
-        (28, 5),  // skin
+        (28, 8),  // skin (there are 8)
         (29, 3),  // favourite food
         (31, 3),  // egg taps
         (38, 101), // bond

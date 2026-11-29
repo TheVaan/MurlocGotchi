@@ -119,6 +119,10 @@ pub struct Game {
     pub sleep_origin: SleepOrigin,
     /// Skin colour, rolled at hatching, `0..SKIN_COUNT`.
     pub skin: u8,
+    /// The skins that may hatch, one bit each (bit 0 = skin 0). Not saved: the host sets it from
+    /// the files on the SD card ([`Game::set_skin_pool`]), so a device with only some colors
+    /// installed hatches only those. An empty pool counts as skin 0.
+    pub skin_pool: u8,
     /// Favourite food, rolled at hatching, `0..FOOD_KINDS`.
     pub favorite_food: u8,
     pub favorite_known: bool,
@@ -163,6 +167,7 @@ impl Game {
             sleeping: false,
             sleep_origin: SleepOrigin::None,
             skin: 0,
+            skin_pool: SKIN_POOL_ALL,
             favorite_food: 0,
             favorite_known: false,
             egg_taps: 0,
@@ -283,11 +288,27 @@ impl Game {
         self.evolution_declined_level = self.level();
     }
 
+    /// Tell the game which skins are available (one bit each); it takes effect at the next hatching.
+    pub fn set_skin_pool(&mut self, pool: u8) {
+        self.skin_pool = pool;
+    }
+
+    /// One of the skins in the pool, evenly; skin 0 when the pool is empty.
+    fn roll_skin<R: Rng + ?Sized>(&self, rng: &mut R) -> u8 {
+        let allowed = |i: u8| i < SKIN_COUNT && self.skin_pool & (1 << i) != 0;
+        let count = (0..8).filter(|&i| allowed(i)).count() as u32;
+        if count == 0 {
+            return 0;
+        }
+        let nth = rng.below(count) as usize;
+        (0..8).filter(|&i| allowed(i)).nth(nth).unwrap_or(0)
+    }
+
     /// Hatch: the egg becomes a baby; skin and favourite food are rolled, needs stay as they are.
     pub(crate) fn hatch<R: Rng + ?Sized>(&mut self, rng: &mut R) {
         self.stage = Stage::Baby;
         self.egg_taps = 0;
-        self.skin = rng.below(u32::from(SKIN_COUNT)) as u8;
+        self.skin = self.roll_skin(rng);
         self.favorite_food = rng.below(u32::from(FOOD_KINDS)) as u8;
         self.favorite_known = false;
         // the potential is rolled before the bond starts over, so a well loved last one counts
