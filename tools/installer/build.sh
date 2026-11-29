@@ -56,7 +56,11 @@ json.dump(files, open(os.path.join(root, "files.json"), "w"))
 print(f"{len(files)} files in assets/files.json")
 PY
 
-VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')+$(git -C "$REPO" rev-parse --short HEAD)"
+# The version shows on the installer page: the commit it was built from, plus "-dirty" when the
+# working tree had uncommitted changes, so a stale or local build can be told from the current one.
+COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
+if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then COMMIT="$COMMIT-dirty"; fi
+VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')+$COMMIT"
 cat > "$DIST/manifest.json" <<EOF
 {
   "name": "MurlocGotchi",
