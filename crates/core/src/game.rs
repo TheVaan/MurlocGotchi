@@ -100,8 +100,11 @@ pub struct Advance {
 pub struct Game {
     pub stage: Stage,
     pub area: Area,
-    /// Age in minutes, counted from the egg; also while asleep and offline.
+    /// Age in minutes, counted from the egg; also while asleep and offline. It is the clock for
+    /// the egg, the weight and the sleep drain; the level comes from [`Game::xp`].
     pub age_min: u32,
+    /// Experience points: time gives them very slowly, training and fights give most of them.
+    pub xp: u32,
     pub needs: Needs,
     /// 0 to 100; candy adds, playing and time burn it; above [`OVERWEIGHT_LIMIT`] energy drains faster.
     pub weight: u8,
@@ -145,6 +148,7 @@ impl Game {
             stage: Stage::Egg,
             area,
             age_min: 0,
+            xp: 0,
             needs: Needs::START,
             weight: 0,
             poops: 0,
@@ -169,10 +173,29 @@ impl Game {
         }
     }
 
-    /// 1 at hatching, +1 per hour of age, at most [`MAX_LEVEL`].
+    /// 1 at hatching, +1 per [`XP_PER_LEVEL`] experience points, at most [`MAX_LEVEL`].
     pub fn level(&self) -> u8 {
-        let l = 1 + self.age_min / MINUTES_PER_LEVEL;
+        let l = 1 + self.xp / XP_PER_LEVEL;
         l.min(MAX_LEVEL as u32) as u8
+    }
+
+    /// Give experience points. Returns whether the level rose. Nothing for an egg.
+    pub fn add_xp(&mut self, points: u32) -> bool {
+        if self.is_egg() {
+            return false;
+        }
+        let before = self.level();
+        self.xp = self.xp.saturating_add(points);
+        self.level() != before
+    }
+
+    /// One minute older: the age counts, and after hatching every [`XP_TIME_MINUTES`] minutes of
+    /// age the time gives one experience point. Reports a rise of the level.
+    fn age_one_minute(&mut self, report: &mut Advance) {
+        self.age_min += 1;
+        if !self.is_egg() && self.age_min % XP_TIME_MINUTES == 0 && self.add_xp(XP_PER_TIME) {
+            report.leveled_up = true;
+        }
     }
 
     pub fn is_egg(&self) -> bool {
@@ -266,11 +289,7 @@ impl Game {
 
     /// One minute with the live rules (TP `tick`).
     fn tick_minute<R: Rng + ?Sized>(&mut self, minute_unix: u64, rng: &mut R, report: &mut Advance) {
-        let level_before = self.level();
-        self.age_min += 1;
-        if self.level() != level_before {
-            report.leveled_up = true;
-        }
+        self.age_one_minute(report);
 
         if self.is_egg() {
             if self.age_min >= EGG_HATCH_MINUTES {
@@ -350,11 +369,7 @@ impl Game {
     fn offline_minutes<R: Rng + ?Sized>(&mut self, end_unix: u64, minutes: u32, rng: &mut R, report: &mut Advance) {
         let mut awake_minutes = 0u32;
         for i in 0..minutes {
-            let level_before = self.level();
-            self.age_min += 1;
-            if self.level() != level_before {
-                report.leveled_up = true;
-            }
+            self.age_one_minute(report);
             if self.is_egg() {
                 if self.age_min >= EGG_HATCH_MINUTES {
                     self.hatch(rng);

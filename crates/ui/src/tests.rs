@@ -492,7 +492,7 @@ fn the_evolve_button_works_only_when_it_is_offered() {
     let mut r = Rig::start_hatched(0);
     r.tap(EVOLVE_BUTTON); // not offered: this is no button
     assert_eq!(r.game().stage, Stage::Baby);
-    r.game_mut().age_min = 16 * 60;
+    r.game_mut().xp = 5 * 100;
     r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
     assert!(r.game().evolution_offered());
     let ev = r.tap(EVOLVE_BUTTON);
@@ -768,7 +768,7 @@ fn the_time_zone_is_written_as_hours_and_minutes() {
 /// Plays the game through the touch screen for a day, caring the way a player would, and checks
 /// that it stays healthy and evolves.
 #[test]
-fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves_it() {
+fn four_days_of_good_care_through_the_touch_screen_keep_the_murloc_well_and_evolve_it() {
     let mut r = Rig::new();
     r.gesture(Gesture::SwipeLeft);
     r.gesture(Gesture::SwipeLeft);
@@ -781,7 +781,7 @@ fn a_day_of_good_care_through_the_touch_screen_keeps_the_murloc_well_and_evolves
     assert_eq!(r.app.scene(), Scene::Main);
 
     let mut evolved_at = None;
-    for step in 0..20 * 12 {
+    for step in 0..110 * 12 {
         let before = (r.game().needs, r.game().sleeping, r.game().poops, r.game().weight);
         r.pass(300); // five minutes
         assert_eq!(r.game().care_mistakes, 0, "step {step}: before {before:?}, after {:?}", r.game().needs);
@@ -952,7 +952,7 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
         }
         if step == 150 {
             let g = r.game_mut();
-            g.age_min = 3600;
+            g.xp = 5 * 100;
             g.needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
         }
         let ev = r.pass(if step % 7 == 0 { 600 } else { 3 });

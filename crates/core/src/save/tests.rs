@@ -83,6 +83,7 @@ fn every_stage_origin_area_and_language_survives_the_roundtrip() {
 fn extreme_values_survive() {
     let mut d = sample();
     d.game.age_min = u32::MAX;
+    d.game.xp = u32::MAX;
     d.game.care_mistakes = u32::MAX;
     d.game.last_unix = u64::MAX;
     d.game.streak = u16::MAX;
@@ -150,21 +151,21 @@ fn every_single_bit_flip_is_detected() {
 #[test]
 fn an_intact_record_with_impossible_values_is_refused() {
     let base = encoded(&sample(), 1);
-    // (payload offset, bad value)
+    // (payload offset, bad value); the age is bytes 2 to 5 and the experience points 6 to 9
     let cases = [
         (0, 9),   // stage
         (1, 9),   // area
-        (6, 101), // food
-        (10, 101), // weight
-        (11, 4),  // poops
-        (12, 2),  // sleeping is a bool
-        (13, 7),  // sleep origin
-        (14, 5),  // skin
-        (15, 3),  // favourite food
-        (17, 3),  // egg taps
-        (24, 101), // bond
-        (46, 9),  // language
-        (48, 101), // volume
+        (10, 101), // food
+        (14, 101), // weight
+        (15, 4),  // poops
+        (16, 2),  // sleeping is a bool
+        (17, 7),  // sleep origin
+        (18, 5),  // skin
+        (19, 3),  // favourite food
+        (21, 3),  // egg taps
+        (28, 101), // bond
+        (50, 9),  // language
+        (52, 101), // volume
     ];
     for (offset, value) in cases {
         let mut rec = base.clone();
@@ -173,7 +174,7 @@ fn an_intact_record_with_impossible_values_is_refused() {
     }
     // A time zone that is not a step of 15 minutes.
     let mut rec = base.clone();
-    rec[PAYLOAD_AT + 36..PAYLOAD_AT + 38].copy_from_slice(&10i16.to_le_bytes());
+    rec[PAYLOAD_AT + 40..PAYLOAD_AT + 42].copy_from_slice(&10i16.to_le_bytes());
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::Invalid));
 }
 
@@ -216,6 +217,10 @@ fn a_newer_version_is_refused_clearly_and_an_older_one_too() {
     let mut rec = encoded(&sample(), 1);
     rec[4..6].copy_from_slice(&0u16.to_le_bytes());
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::OlderVersion(0)));
+    // a version 1 record (before the experience points) is not read: there are no such saves
+    let mut rec = encoded(&sample(), 1);
+    rec[4..6].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(decode(&reseal(rec)), Err(DecodeError::OlderVersion(1)));
 }
 
 #[test]
@@ -384,6 +389,10 @@ fn a_ring_of_sixteen_slots_wears_evenly_and_survives_a_cut_write_at_any_point() 
         let rec = encoded(&d, seq);
         // cut at a few points, including the very start and one byte short of the end
         for done in [0, 1, rec.len() / 2, rec.len() - 1] {
+            // a cut that only leaves out bytes equal to the erased flash (0xFF) is no cut at all
+            if rec[done..].iter().all(|&b| b == 0xFF) {
+                continue;
+            }
             let mut torn = Flash { slots: flash.slots.clone() };
             torn.write_partial(slot, &rec, done);
             match (&latest, torn.load()) {

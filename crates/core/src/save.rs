@@ -27,7 +27,7 @@ use crate::time::valid_timezone;
 use crate::values::*;
 
 pub const MAGIC: [u8; 4] = *b"MGSV";
-pub const FORMAT_VERSION: u16 = 1;
+pub const FORMAT_VERSION: u16 = 2;
 const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
@@ -200,13 +200,14 @@ fn origin_from(i: u8) -> Option<SleepOrigin> {
     }
 }
 
-// ---- payload, version 1 ----
+// ---- payload, version 2 (1 had no experience points; there are no saves to migrate) ----
 
 fn write_payload(w: &mut Writer, d: &SaveData) {
     let g = &d.game;
     w.u8(stage_index(g.stage));
     w.u8(g.area.index());
     w.u32(g.age_min);
+    w.u32(g.xp);
     w.u8(g.needs.food);
     w.u8(g.needs.joy);
     w.u8(g.needs.energy);
@@ -238,12 +239,13 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.bool(s.sound_on);
 }
 
-/// Read a version 1 payload; `None` if it is cut short or holds values the game cannot have.
-fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
+/// Read a version 2 payload; `None` if it is cut short or holds values the game cannot have.
+fn read_payload_v2(payload: &[u8]) -> Option<SaveData> {
     let mut r = Reader { buf: payload, pos: 0 };
     let stage = stage_from(r.u8()?)?;
     let area = Area::from_index(r.u8()?)?;
     let age_min = r.u32()?;
+    let xp = r.u32()?;
     let needs = Needs { food: r.u8()?, joy: r.u8()?, energy: r.u8()?, hygiene: r.u8()? };
     let weight = r.u8()?;
     let poops = r.u8()?;
@@ -296,6 +298,7 @@ fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
             stage,
             area,
             age_min,
+            xp,
             needs,
             weight,
             poops,
@@ -369,7 +372,7 @@ pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
     let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
     // Migration: one reader per version, all producing the current `SaveData`.
     let data = match version {
-        FORMAT_VERSION => read_payload_v1(payload).ok_or(DecodeError::Invalid)?,
+        FORMAT_VERSION => read_payload_v2(payload).ok_or(DecodeError::Invalid)?,
         v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
         v => return Err(DecodeError::OlderVersion(v)),
     };

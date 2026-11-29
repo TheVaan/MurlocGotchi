@@ -67,8 +67,8 @@ expect sleeping no
 
 # --- growing up ---
 wait 2
-# (a day of neglect left many care mistakes, each one delays the evolution by a level)
-set age 3600 food 90 joy 90 energy 90 hygiene 90 poops 0
+# (a day of neglect left many care mistakes, each one delays the evolution by a level: plenty of experience)
+set xp 9000 food 90 joy 90 energy 90 hygiene 90 poops 0
 shot 17_ready_to_evolve
 press evolve
 expect stage murloc

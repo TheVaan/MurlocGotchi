@@ -284,7 +284,7 @@ fn an_egg_can_hatch_while_the_device_is_off_and_the_rest_counts_as_baby_time() {
 fn offline_does_not_burn_weight_or_evolve() {
     let mut g = baby();
     g.weight = 30;
-    g.age_min = 16 * 60;
+    g.xp = 5 * XP_PER_LEVEL;
     g.needs = Needs { food: 100, joy: 100, energy: 100, hygiene: 100 };
     g.advance(g.last_unix + 5 * MIN, Catchup::Offline, &mut no_poop());
     assert_eq!(g.weight, 30);
@@ -340,46 +340,77 @@ fn the_same_time_applies_nothing() {
 // ---- level, evolution ----
 
 #[test]
-fn level_rises_every_hour_and_stops_at_one_hundred() {
+fn level_comes_from_experience_and_stops_at_one_hundred() {
     let mut g = baby();
     assert_eq!(g.level(), 1);
-    g.age_min = 59;
-    let r = advance_live(&mut g, MIN, &mut no_poop());
-    assert!(r.leveled_up);
+    g.xp = XP_PER_LEVEL - 1;
+    assert_eq!(g.level(), 1);
+    assert!(g.add_xp(1), "the 100th point is level 2");
     assert_eq!(g.level(), 2);
-    g.age_min = 99 * 60 - 1;
+    assert!(!g.add_xp(5), "no new level");
+    g.xp = 98 * XP_PER_LEVEL + 99;
     assert_eq!(g.level(), 99);
-    g.age_min = 99 * 60;
+    g.xp = 99 * XP_PER_LEVEL;
     assert_eq!(g.level(), 100);
-    g.age_min = 1_000_000;
+    g.xp = u32::MAX - 1;
     assert_eq!(g.level(), 100);
+    g.add_xp(10);
+    assert_eq!(g.xp, u32::MAX, "the points saturate, the level stays at 100");
+}
+
+#[test]
+fn an_egg_earns_no_experience() {
+    let mut g = Game::new(T0, Area::Teldrassil);
+    assert!(!g.add_xp(500));
+    assert_eq!(g.xp, 0);
+}
+
+#[test]
+fn time_gives_one_point_per_15_minutes_live_and_offline_and_a_level_takes_about_a_day() {
+    let mut g = baby();
+    g.needs = Needs { food: 100, joy: 100, energy: 100, hygiene: 100 };
+    let start = g.xp;
+    let age = g.age_min;
+    let r = advance_live(&mut g, 150 * MIN, &mut no_poop());
+    assert_eq!(g.age_min, age + 150);
+    let expected = (age + 150) / XP_TIME_MINUTES - age / XP_TIME_MINUTES;
+    assert_eq!(g.xp - start, expected);
+    assert!(!r.leveled_up);
+
+    let mut off = baby();
+    off.advance(off.last_unix + 1500 * MIN, Catchup::Offline, &mut no_poop());
+    assert_eq!(off.xp, (off.age_min / XP_TIME_MINUTES), "1500 minutes offline give 100 points: a level");
+    assert_eq!(off.level(), 2);
+
+    // a murloc that does nothing needs 25 hours per level
+    assert_eq!(XP_PER_LEVEL * XP_TIME_MINUTES / 60, 25);
 }
 
 /// A well cared-for baby of the given level.
 fn baby_at_level(level: u32) -> Game {
     let mut g = baby();
-    g.age_min = (level - 1) * MINUTES_PER_LEVEL;
+    g.xp = (level - 1) * XP_PER_LEVEL;
     g.needs = Needs { food: 100, joy: 100, energy: 100, hygiene: 100 };
     g
 }
 
 #[test]
-fn evolution_needs_level_16_plus_the_mistakes_and_every_need_at_40() {
-    let mut g = baby_at_level(15);
+fn evolution_needs_level_5_plus_the_mistakes_and_every_need_at_40() {
+    let mut g = baby_at_level(4);
     assert!(!g.can_evolve());
-    let mut g16 = baby_at_level(16);
-    assert!(g16.can_evolve());
-    g16.needs.joy = 39;
-    assert!(!g16.can_evolve());
-    g16.needs.joy = 40;
-    assert!(g16.can_evolve());
+    let mut g5 = baby_at_level(5);
+    assert!(g5.can_evolve());
+    g5.needs.joy = 39;
+    assert!(!g5.can_evolve());
+    g5.needs.joy = 40;
+    assert!(g5.can_evolve());
 
-    g = baby_at_level(16);
+    g = baby_at_level(5);
     g.care_mistakes = 2;
-    assert!(!g.can_evolve(), "two mistakes push it to level 18");
-    g.age_min = 16 * MINUTES_PER_LEVEL; // level 17
+    assert!(!g.can_evolve(), "two mistakes push it to level 7");
+    g.xp = 5 * XP_PER_LEVEL; // level 6
     assert!(!g.can_evolve());
-    g.age_min = 17 * MINUTES_PER_LEVEL; // level 18
+    g.xp = 6 * XP_PER_LEVEL; // level 7
     assert!(g.can_evolve());
 }
 
@@ -406,12 +437,12 @@ fn evolving_turns_the_baby_into_a_murloc_once() {
 
 #[test]
 fn declining_the_evolution_offers_it_again_at_the_next_level() {
-    let mut g = baby_at_level(16);
+    let mut g = baby_at_level(5);
     assert!(g.evolution_offered());
     g.decline_evolution();
     assert!(g.can_evolve());
     assert!(!g.evolution_offered());
-    g.age_min = 16 * MINUTES_PER_LEVEL; // level 17
+    g.xp = 5 * XP_PER_LEVEL; // level 6
     assert!(g.evolution_offered());
 }
 

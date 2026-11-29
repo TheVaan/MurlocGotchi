@@ -3,7 +3,7 @@
 Aufgabe 5 aus `docs/auftraege/phase-1-mvp.md`; Code in `crates/core/src/save.rs` (Format, Lesen, Schreiben, Slot-Wahl) und `settings.rs`.
 
 ## Was gespeichert wird
-- **Der Murloc** (`Game`): Phase, Gebiet, Alter, vier Bedürfnisse, Gewicht, Kot, Schlaf (Zustand und Ursache), Hautfarbe, Lieblingssorte (und ob entdeckt), Ei-Tipper, Pflegefehler samt Sperrzeit, Vernachlässigung, Bindung, Serie, abgelehnte Entwicklung, **Bildschirm aus**, **Zeitzone** und der **Zeitbezug** (`last_unix`, bis wohin die Minuten schon gerechnet sind)
+- **Der Murloc** (`Game`): Phase, Gebiet, Alter, **Erfahrung** (ab Version 2), vier Bedürfnisse, Gewicht, Kot, Schlaf (Zustand und Ursache), Hautfarbe, Lieblingssorte (und ob entdeckt), Ei-Tipper, Pflegefehler samt Sperrzeit, Vernachlässigung, Bindung, Serie, abgelehnte Entwicklung, **Bildschirm aus**, **Zeitzone** und der **Zeitbezug** (`last_unix`, bis wohin die Minuten schon gerechnet sind)
 - **Einstellungen** (`Settings`): Sprache (DE/EN), Helligkeit (0–255), Lautstärke (0–100), Ton an/aus. Zeitzone und Gebiet liegen im Murloc, weil die Regeln sie brauchen
 - Nicht gespeichert: Zufallszustand (die Firmware setzt ihn beim Start aus der Uhrzeit), alles, was nur gezeichnet wird
 
@@ -41,7 +41,7 @@ Das Prüfen läuft in der Reihenfolge Länge, Kennung, CRC, Version, Nutzdaten. 
 1. `FORMAT_VERSION` erhöhen, das neue `write_payload` schreiben
 2. Das bisherige Lesen als `read_payload_v1` behalten und in `decode` einen Zweig `1 => umwandeln(read_payload_v1(..))` ergänzen, der den alten Stand in die neue Struktur überführt (neue Felder mit Vorgabewerten)
 3. Test: ein mit der alten Version erzeugter Eintrag muss in der neuen Firmware laden
-In Version 1 gibt es nur einen Leser; die Umwandlung ist damit vorbereitet, aber noch nicht gebraucht und noch nicht getestet. Der Test `a_newer_version_is_refused_clearly_and_an_older_one_too` prüft das Verhalten an den Grenzen.
+**Stand:** Die Version ist 2 (neu: Erfahrung `xp` nach dem Alter). Es gibt **keinen Leser für Version 1** und keine Umwandlung: Es existierten keine Spielstände, der Auftraggeber beginnt neu. Ein Eintrag der Version 1 ergibt `OlderVersion(1)`, das Gerät startet ein neues Spiel (ein Test sichert das ab). Jede weitere Änderung der Felder in Phase 2 hebt die Version an, ohne Umwandlung, solange es keine Spielstände gibt, die man behalten will. Der Test `a_newer_version_is_refused_clearly_and_an_older_one_too` prüft das Verhalten an den Grenzen.
 
 ## Umsetzung in der Firmware (Aufgabe 9, geprüft am 2026-11-27)
 - **Partition:** `firmware/partitions.csv` legt hinter der App (ab `0x400000`) die Datenpartition `mgsave` mit 64 KB an: **16 Sektoren zu 4 KB als Ring**. Geflasht wird mit `espflash flash --partition-table partitions.csv …` (das Skript `mg-flash.sh` tut das); ein neues Programm lässt den Spielstand unberührt. Die Firmware findet die Partition über die Partitionstabelle im Flash (`esp-bootloader-esp-idf`), mit Rückfall auf den festen Offset, falls sie mit der Standardtabelle geflasht wurde. Der Untertyp heißt `undefined`, weil die Bibliothek keine eigenen Untertypen kennt

@@ -1,14 +1,19 @@
 //! Game numbers (`docs/planung/05-spielwerte-phase-1.md`). TP = TamaPoke, the reference.
 
-/// Real minutes per level (TP `MINUTES_PER_LEVEL`).
-pub const MINUTES_PER_LEVEL: u32 = 60;
+/// Experience points per level: the level is `1 + xp / XP_PER_LEVEL` (`docs/planung/10-spielwerte-phase-2.md`).
+pub const XP_PER_LEVEL: u32 = 100;
+/// Time alone gives [`XP_PER_TIME`] point every this many minutes of age after hatching, so a
+/// murloc that neither trains nor fights needs about a day per level.
+pub const XP_TIME_MINUTES: u32 = 15;
+pub const XP_PER_TIME: u32 = 1;
 pub const MAX_LEVEL: u8 = 100;
 /// An egg hatches by itself at this age in minutes (TP).
 pub const EGG_HATCH_MINUTES: u32 = 3;
 pub const EGG_TAPS_TO_HATCH: u8 = 3;
 
-/// Level at which a baby may evolve; each care mistake adds one level (TP `canEvolveNow`).
-pub const EVOLVE_LEVEL: u32 = 16;
+/// Level at which a baby may evolve; each care mistake adds one level (TP `canEvolveNow`). The
+/// specialization comes at level 10, so the baby stage ends earlier than in TP (16).
+pub const EVOLVE_LEVEL: u32 = 5;
 /// Every need must be at least this high to evolve.
 pub const EVOLVE_MIN_NEED: u8 = 40;
 

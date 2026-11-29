@@ -264,6 +264,7 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                         "poops" => g.poops = b.min(3),
                         "weight" => g.weight = b.min(100),
                         "age" => g.age_min = n,
+                        "xp" => g.xp = n,
                         "favorite" => g.favorite_food = b.min(2),
                         "skin" => g.skin = b.min(1),
                         other => return err(line, format!("cannot set {other}")),
