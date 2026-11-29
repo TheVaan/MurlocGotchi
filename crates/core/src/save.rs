@@ -72,6 +72,21 @@ pub enum LoadError {
     OlderVersion(u16),
 }
 
+impl LoadError {
+    /// True if the flash holds something that is not a plain "never saved": the host must not
+    /// start a new game over it unasked and must not write until the player agrees (a notice
+    /// offers "play without saving" or "erase"). Only [`LoadError::Empty`] is a safe new game.
+    pub fn keeps_old_save(self) -> bool {
+        !matches!(self, LoadError::Empty)
+    }
+
+    /// True if the notice should say "newer version"; false if the old save is of an older
+    /// version or damaged (the firmware cannot tell those apart for the player any better).
+    pub fn is_newer_version(self) -> bool {
+        matches!(self, LoadError::NewerVersion(_))
+    }
+}
+
 /// A record that was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loaded {

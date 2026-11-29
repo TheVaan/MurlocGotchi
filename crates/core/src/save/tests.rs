@@ -238,6 +238,35 @@ fn an_old_unreadable_version_next_to_a_good_record_does_not_matter() {
     assert_eq!(load_best(&[&old, &old]), Err(LoadError::OlderVersion(0)));
 }
 
+#[test]
+fn only_a_never_saved_device_may_start_a_new_game_without_asking() {
+    // The version-bump bug: a save of an older version made the device start a new game and
+    // overwrite the old save without a word.
+    let mut old = encoded(&sample(), 4);
+    old[4..6].copy_from_slice(&0u16.to_le_bytes());
+    let old = reseal(old);
+    let erased = vec![0xFFu8; 4096];
+    let err = load_best(&[&old, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::OlderVersion(0));
+    assert!(err.keeps_old_save());
+    assert!(!err.is_newer_version());
+
+    let mut newer = encoded(&sample(), 4);
+    newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+    let err = load_best(&[&reseal(newer), &erased]).unwrap_err();
+    assert!(err.keeps_old_save() && err.is_newer_version());
+
+    let mut broken = encoded(&sample(), 4);
+    broken[20] ^= 0x10;
+    let err = load_best(&[&broken, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::Corrupt);
+    assert!(err.keeps_old_save() && !err.is_newer_version());
+
+    let err = load_best(&[&erased, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::Empty);
+    assert!(!err.keeps_old_save());
+}
+
 // ---- choosing a slot ----
 
 #[test]
