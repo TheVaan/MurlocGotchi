@@ -29,6 +29,7 @@ pub mod icons;
 pub mod murloc;
 pub mod png;
 pub mod sounds;
+pub mod testfont;
 
 /// One generated file.
 pub struct Asset {
