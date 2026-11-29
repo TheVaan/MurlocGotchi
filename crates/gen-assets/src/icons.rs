@@ -55,10 +55,24 @@ pub fn all() -> Vec<(&'static str, Canvas)> {
         cv.ellipse(18.0, 24.0, 3.5, 5.5, rgb(255, 255, 255), 0.4);
     });
     add("aplay", &|cv| {
-        cv.circle(24.0, 24.0, 18.0, rgb(240, 240, 245));
-        cv.shape((4.0, 4.0, 44.0, 44.0), |x, y| ((x - 24.0).powi(2) + (y - 24.0).powi(2)) <= 324.0 && y > 21.0 && y < 27.0, rgb(225, 70, 60), 1.0);
-        cv.circle(24.0, 24.0, 5.5, rgb(240, 240, 245));
-        cv.circle(24.0, 24.0, 3.2, INK);
+        // a game controller: a dark edge, a light body with two grips, a cross on the left and
+        // two buttons on the right
+        let body = rgb(205, 212, 232);
+        for (edge, grow) in [(true, 1.6), (false, 0.0)] {
+            let c = if edge { INK } else { body };
+            cv.ellipse(24.0, 25.0, 19.0 + grow, 11.0 + grow, c, 1.0);
+            cv.circle(10.5, 32.0, 7.5 + grow, c);
+            cv.circle(37.5, 32.0, 7.5 + grow, c);
+        }
+        // the cross
+        cv.rect(8.0, 22.0, 20.0, 26.0, INK);
+        cv.rect(12.0, 18.0, 16.0, 30.0, INK);
+        // the buttons
+        cv.circle(34.0, 22.0, 3.2, rgb(225, 70, 60));
+        cv.circle(39.5, 27.5, 3.2, rgb(90, 175, 240));
+        // the two small keys in the middle
+        cv.rect(21.0, 24.0, 23.0, 28.0, INK);
+        cv.rect(25.0, 24.0, 27.0, 28.0, INK);
     });
     add("abath", &|cv| {
         for (x, y, r) in [(16.0, 30.0, 10.0), (31.0, 25.0, 12.0), (24.0, 12.0, 7.0), (36.0, 40.0, 5.0)] {
