@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MurlocGotchi Importer</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0; --accent: #2b6cb0; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842; --accent: #6aa7e8; } }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 16px 4rem; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1rem 0; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; } h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  .muted { color: var(--muted); } small { font-size: .85rem; }
+  button, .button { font: inherit; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .5rem 0; }
+  .previews { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .previews figure { margin: 0; text-align: center; }
+  .previews canvas { width: 120px; height: 120px; border: 1px solid var(--line); border-radius: 8px; background: repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0 / 16px 16px; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; } td, th { text-align: left; padding: .2rem .5rem; border-bottom: 1px solid var(--line); }
+  progress { width: 100%; }
+  [hidden] { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<main>
+  <h1>Importer</h1>
+  <p class="muted">Wandelt ein mit <strong>wow.export</strong> exportiertes Modell (glTF mit Animationen und Texturen) in die Sprite-Dateien des Spiels um. Alles läuft in diesem Browser, nichts wird hochgeladen. <a href="index.html">Zurück zum Installer</a></p>
+
+  <section>
+    <h2>1. Export-Ordner wählen</h2>
+    <p>Den Ordner mit der <code>.gltf</code>-Datei wählen (zum Beispiel <code>creature/murloc</code>) oder die Dateien hierher ziehen.</p>
+    <div class="row">
+      <input id="folder" type="file" webkitdirectory multiple>
+      <input id="pick" type="file" multiple hidden>
+    </div>
+    <p id="found" class="muted"></p>
+  </section>
+
+  <section id="options" hidden>
+    <h2>2. Umwandeln</h2>
+    <div class="row">
+      <label>Modell <select id="model"></select></label>
+      <label>Hautfarbe im Spiel <select id="skin"><option value="0">0 (blau)</option><option value="1">1 (grün)</option></select></label>
+      <label><input id="accessories" type="checkbox"> Zubehör (Hut, Stock)</label>
+    </div>
+    <div class="row"><button id="convert" class="primary" type="button">Umwandeln</button></div>
+    <progress id="bar" hidden></progress>
+    <p id="status" role="status" class="muted"></p>
+  </section>
+
+  <section id="result" hidden>
+    <h2>3. Ergebnis</h2>
+    <div id="previews" class="previews"></div>
+    <table id="report"></table>
+    <p id="missing" class="muted"></p>
+    <div class="row">
+      <button id="usb" class="primary" type="button">Per USB auf die Karte kopieren</button>
+    </div>
+    <p id="usbstatus" role="status" class="muted"></p>
+    <p class="muted"><small>Das Spiel muss auf dem Board laufen und die Karte im Board stecken (wie beim Kopieren auf der Installer-Seite). Dateien ohne Animation im Modell bleiben die Platzhalter.</small></p>
+  </section>
+</main>
+
+<script type="module">
+  import { convert, findModels, loadEncoder, toStraight } from "./importer.js";
+  import { copyFiles } from "./usb-copy.js";
+
+  const $ = (id) => document.getElementById(id);
+  const files = new Map();
+  let result = null;
+
+  function take(list) {
+    files.clear();
+    for (const f of list) files.set(f.name, f);
+    const models = findModels(files);
+    $("model").replaceChildren(...models.map((m) => Object.assign(document.createElement("option"), { value: m, textContent: m })));
+    $("found").textContent = `${files.size} Dateien, ${models.length} Modell(e) gefunden`;
+    $("options").hidden = models.length === 0;
+  }
+  $("folder").addEventListener("change", (e) => take(e.target.files));
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => { e.preventDefault(); take(e.dataTransfer.files); });
+
+  $("convert").addEventListener("click", async () => {
+    $("convert").disabled = true;
+    $("bar").hidden = false;
+    try {
+      const encoder = await loadEncoder("importer.wasm");
+      result = await convert(files, $("model").value, encoder, {
+        skin: Number($("skin").value),
+        accessories: $("accessories").checked,
+        onProgress: (t) => { $("status").textContent = t; },
+      });
+      $("status").textContent = "Fertig.";
+      show();
+    } catch (e) {
+      $("status").textContent = "Fehler: " + e.message;
+      console.error(e);
+    } finally {
+      $("convert").disabled = false;
+      $("bar").hidden = true;
+    }
+  });
+
+  function show() {
+    $("result").hidden = false;
+    $("previews").replaceChildren(...[...result.previews].map(([slot, p]) => {
+      const fig = document.createElement("figure");
+      const c = Object.assign(document.createElement("canvas"), { width: p.width, height: p.height });
+      c.getContext("2d").putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
+      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: slot }));
+      return fig;
+    }));
+    const kb = (n) => (n / 1024).toFixed(1) + " KB";
+    $("report").innerHTML = "<tr><th>Datei</th><th>Animation im Modell</th><th>Bilder</th><th>Größe</th></tr>" +
+      result.report.map((r) => `<tr><td>${r.path}</td><td>${r.clip}</td><td>${r.frames} (${r.fps}/s)</td><td>${kb(r.bytes)}</td></tr>`).join("");
+    $("missing").textContent = result.missing.length ? `Nicht im Modell, bleibt Platzhalter: ${result.missing.join(", ")}` : "";
+    window.mgResult = result;
+  }
+
+  $("usb").addEventListener("click", async () => {
+    const say = (t) => { $("usbstatus").textContent = t; };
+    try {
+      const port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200, bufferSize: 65536 });
+      const list = [...result.files].map(([path, bytes]) => ({ path, size: bytes.length, load: async () => bytes }));
+      await copyFiles(port, list, {
+        waiting: () => say("Warte auf das Spiel auf dem Board…"),
+        progress: (p) => say(`Kopiere ${p.path} (${p.index + 1}/${p.count})`),
+      });
+      say(`Fertig: ${list.length} Dateien liegen auf der Karte. Das Board startet neu.`);
+    } catch (e) {
+      say("Fehler: " + (e.message || e));
+    }
+  });
+</script>
+</body>
+</html>

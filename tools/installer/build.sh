@@ -3,11 +3,12 @@
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
+#   import.html, importer.js, importer.wasm   the importer for creatures exported with wow.export
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 # Usage: tools/installer/build.sh
-# The repository lives on the Windows disk; the path below is the WSL view of it.
+# The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
 set -e
-REPO=/mnt/c/Users/Janva/Development/MurlocGotchi
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$HOME/.cargo/env"
 . "$HOME/export-esp.sh"
 export CARGO_TARGET_DIR="$HOME/murlocgotchi-target"
@@ -77,6 +78,10 @@ cat > "$DIST/manifest.json" <<EOF
   ]
 }
 EOF
-cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$DIST/"
+# The importer page and its encoder (the Rust code of the firmware's file format, as WebAssembly).
+cd "$REPO"
+CARGO_TARGET_DIR="$HOME/mg-importer-target" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
+cp "$HOME/mg-importer-target/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
+cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$DIST/"
 ls -l "$DIST"
 echo "Serve it with: tools/installer/serve.sh"

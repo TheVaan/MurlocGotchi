@@ -1,0 +1,216 @@
+// The importer: a wow.export folder (glTF with animations and textures) to the sprite files of the
+// game (`spr/<stage><skin><animation>.mgi`). Everything happens in the browser and nothing leaves
+// it: the model is read from the files the player chose, the frames are rendered offscreen with
+// three.js and encoded by the same Rust code the firmware reads them with (importer.wasm).
+// No DOM in here, so a test can drive it (tools/importer/render-check.mjs).
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+/** Size of a creature frame in the game and the row its feet stand on (crates/ui layout). */
+export const SIZE = 240;
+export const FEET_ROW = 220;
+/** Free space kept around the creature. */
+const PAD = 8;
+
+/**
+ * The animations of the game and which animation of the model fills them. `clip` is the name
+ * wow.export gives (`Stand (ID 0 variation 0)` is `Stand` and variation 0). A slot without a clip
+ * in the model stays as the placeholder.
+ */
+export const SLOTS = [
+  { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
+  { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
+  { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
+];
+
+/** Materials that are accessories (hat, stick): hidden unless the player asks for them. */
+export const ACCESSORY_MATERIALS = ["tophat"];
+
+const baseName = (path) => decodeURIComponent(path.split("?")[0].split("/").pop()).toLowerCase();
+
+/** The encoder as WebAssembly: `encode(rgba, width, height, frames, fps)` returns the .mgi bytes. */
+export async function loadEncoder(url) {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(url));
+  const x = instance.exports;
+  return {
+    encode(rgba, width, height, frames, fps) {
+      const input = x.mg_alloc(rgba.length);
+      new Uint8Array(x.memory.buffer, input, rgba.length).set(rgba);
+      const lenAt = x.mg_alloc(4);
+      const out = x.mg_encode_animation(input, width, height, frames, fps, 1, lenAt);
+      const len = new Uint32Array(x.memory.buffer, lenAt, 1)[0];
+      x.mg_free(input, rgba.length);
+      x.mg_free(lenAt, 4);
+      if (!out) throw new Error("the encoder refused the frames");
+      const bytes = new Uint8Array(x.memory.buffer, out, len).slice();
+      x.mg_free(out, len);
+      return bytes;
+    },
+  };
+}
+
+/** Which model files are in the chosen files (a Map of file name to Blob): the .gltf files. */
+export function findModels(files) {
+  return [...files.keys()].filter((n) => n.toLowerCase().endsWith(".gltf"));
+}
+
+/** `babymurloc_murlocbabyblue.gltf` is a baby (`b`); anything else is taken as a grown one (`a`). */
+export function stageLetter(gltfName) {
+  return gltfName.toLowerCase().startsWith("babymurloc") ? "b" : "a";
+}
+
+async function loadGltf(files, gltfName) {
+  const urls = new Map([...files].map(([name, blob]) => [name.toLowerCase(), URL.createObjectURL(blob)]));
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((u) => urls.get(baseName(u)) ?? u);
+  try {
+    return await new GLTFLoader(manager).parseAsync(await files.get(gltfName).text(), "");
+  } finally {
+    // the loader has read everything when parseAsync is done
+    for (const u of urls.values()) URL.revokeObjectURL(u);
+  }
+}
+
+/** The space the visible meshes take in the current pose (a hidden accessory must not count). */
+function visibleBox(root) {
+  const box = new THREE.Box3();
+  root.traverse((o) => { if (o.isMesh && o.visible) box.expandByObject(o, true); });
+  return box;
+}
+
+function findClip(gltf, { clip, variation }) {
+  const want = `${clip} (ID `;
+  return gltf.animations.find((a) => a.name.startsWith(want) && a.name.endsWith(`variation ${variation})`));
+}
+
+/**
+ * Render the frames of every slot the model can fill and encode them.
+ * `options`: `{ skin: 0 | 1, accessories: boolean, onProgress(text) }`.
+ * Returns `{ files: Map(path -> Uint8Array), previews: Map(slot -> { rgba, width, height }), report: [...] }`.
+ */
+export async function convert(files, gltfName, encoder, options = {}) {
+  const { skin = 0, accessories = false, onProgress = () => {} } = options;
+  onProgress("Modell wird gelesen");
+  const gltf = await loadGltf(files, gltfName);
+  const root = gltf.scene;
+  const materialName = (o) => (o.material && o.material.name ? o.material.name.toLowerCase() : "");
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    // the textures of the fins have holes: cut at half alpha like the game's own art
+    o.material.alphaTest = 0.5;
+    o.material.transparent = false;
+    if (!accessories && ACCESSORY_MATERIALS.includes(materialName(o))) o.visible = false;
+  });
+
+  const canvas = document.createElement("canvas");
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(SIZE, SIZE, false);
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+  sun.position.set(2, 3, 4);
+  scene.add(sun);
+  scene.add(root);
+
+  const mixer = new THREE.AnimationMixer(root);
+  const slots = SLOTS.map((s) => ({ ...s, source: findClip(gltf, s) })).filter((s) => s.source);
+  const missing = SLOTS.filter((s) => !findClip(gltf, s)).map((s) => s.slot);
+  for (const s of slots) s.count = Math.max(2, Math.round(s.source.duration * s.fps));
+
+  // One fixed picture section for the whole creature (not per animation): the union of the
+  // space it takes in any frame of any animation, seen from the 3/4 view the game uses.
+  const dir = new THREE.Vector3(Math.sin(0.5), 0.25, Math.cos(0.5)).normalize();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
+  const pose = (s, i) => {
+    mixer.stopAllAction();
+    mixer.clipAction(s.source).reset().play();
+    mixer.setTime(i / s.fps);
+    root.updateMatrixWorld(true);
+  };
+  pose(slots[0], 0);
+  const center = visibleBox(root).getCenter(new THREE.Vector3());
+  camera.position.copy(center).addScaledVector(dir, 50);
+  camera.lookAt(center);
+  camera.updateMatrixWorld(true);
+  const view = camera.matrixWorldInverse;
+  const extent = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  // The vertices that belong to the visible meshes (a mesh uses part of a shared buffer).
+  const parts = [];
+  root.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    const used = new Set(o.geometry.index ? o.geometry.index.array : []);
+    parts.push({ mesh: o, vertices: Uint32Array.from(used) });
+  });
+  const vertex = new THREE.Vector3();
+  const perSlot = {};
+  for (const s of slots) {
+    perSlot[s.slot] = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    for (let i = 0; i < s.count; i++) {
+      onProgress(`Ausschnitt: ${s.slot} ${i + 1}/${s.count}`);
+      pose(s, i);
+      for (const { mesh, vertices } of parts) {
+        for (const v of vertices) {
+          // the real, animated position of the vertex, seen from the camera
+          (mesh.isSkinnedMesh ? mesh.getVertexPosition(v, vertex) : vertex.fromBufferAttribute(mesh.geometry.attributes.position, v))
+            .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
+          for (const q of [extent, perSlot[s.slot]]) {
+            if (vertex.x < q.minX) q.minX = vertex.x;
+            if (vertex.x > q.maxX) q.maxX = vertex.x;
+            if (vertex.y < q.minY) q.minY = vertex.y;
+            if (vertex.y > q.maxY) q.maxY = vertex.y;
+          }
+        }
+      }
+    }
+  }
+  const meshes = [];
+  pose(slots[0], 0);
+  root.traverse((o) => { if (o.isMesh) { const b = new THREE.Box3().expandByObject(o, true); meshes.push({ name: o.name, material: materialName(o), visible: o.visible, size: b.getSize(new THREE.Vector3()).toArray().map((v) => +v.toFixed(2)) }); } });
+  const scale = Math.min((SIZE - 2 * PAD) / (extent.maxX - extent.minX), (FEET_ROW - PAD) / (extent.maxY - extent.minY));
+  const cx = (extent.minX + extent.maxX) / 2;
+  camera.left = cx - SIZE / 2 / scale;
+  camera.right = cx + SIZE / 2 / scale;
+  camera.bottom = extent.minY - (SIZE - FEET_ROW) / scale;
+  camera.top = camera.bottom + SIZE / scale;
+  camera.updateProjectionMatrix();
+
+  const gl = renderer.getContext();
+  const raw = new Uint8Array(SIZE * SIZE * 4);
+  const stage = stageLetter(gltfName);
+  const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, meshes, perSlot };
+  for (const s of slots) {
+    const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
+    for (let i = 0; i < s.count; i++) {
+      onProgress(`Bilder: ${s.slot} ${i + 1}/${s.count}`);
+      pose(s, i);
+      renderer.render(scene, camera);
+      gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      // WebGL reads from the bottom row up, the file wants the top row first
+      for (let y = 0; y < SIZE; y++) {
+        all.set(raw.subarray((SIZE - 1 - y) * SIZE * 4, (SIZE - y) * SIZE * 4), (i * SIZE + y) * SIZE * 4);
+      }
+    }
+    const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
+    const path = `spr/${stage}${skin}${s.slot}.mgi`;
+    out.files.set(path, bytes);
+    out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
+    out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
+  }
+  renderer.dispose();
+  return out;
+}
+
+/** A frame with straight alpha for a canvas (WebGL gives colors multiplied with alpha). */
+export function toStraight(rgba) {
+  const out = new Uint8ClampedArray(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3];
+    out[i + 3] = a;
+    for (let c = 0; c < 3; c++) out[i + c] = a ? Math.min(255, Math.round((rgba[i + c] * 255) / a)) : 0;
+  }
+  return out;
+}

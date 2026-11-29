@@ -54,3 +54,16 @@ Das Protokoll steht in `crates/transfer` (Parser, am PC getestet) und im Kopf vo
 ## Noch nicht gebaut
 
 - Der Import eigener Kreaturen aus den WoW-Dateien (Phase 1b)
+
+## Eigene Kreaturen importieren (Importer, Stand Spike)
+
+Die Platzhalter-Kreaturen lassen sich durch echte Modelle ersetzen. Das Modell exportiert der Nutzer selbst mit **wow.export** (Format glTF mit Animationen, Texturen als PNG; Beispiel: `creature/murloc` mit dem Baby-Murloc). Die Seite `import.html` (Link auf der Installer-Seite) wandelt es **im Browser** um, nichts wird hochgeladen:
+
+1. Den Ordner mit der `.gltf`-Datei wählen (oder die Dateien in die Seite ziehen).
+2. Hautfarbe im Spiel (0 oder 1) und, falls gewünscht, das Zubehör (Hut, Stock; standardmäßig aus) wählen, **Umwandeln**.
+3. Die Seite rendert jede Animation mit three.js vorab in Einzelbilder (240 × 240, 3/4-Ansicht, ein fester Ausschnitt für alle Animationen, Füße auf Zeile 220), kodiert sie mit demselben Rust-Code wie die Firmware (`crates/importer-wasm`, WebAssembly) und zeigt je Datei eine Miniatur.
+4. **Per USB auf die Karte kopieren** (wie auf der Installer-Seite, das Spiel muss auf dem Board laufen).
+
+Zuordnung der Animationen (`installer/importer.js`, `SLOTS`): `idle` = Stand (6 Bilder/s), `play` = EmoteDance (10/s), `sad` = Cower (4/s). Was das Modell nicht hat (beim Baby-Murloc: Essen, Schlafen, Schlüpfen), bleibt der Platzhalter. Gemessen am Baby-Murloc: rund 19 KB je Bild, drei Dateien zusammen etwa 430 KB.
+
+**Prüfen ohne Board** (Entwickler): `node tools/importer/render-check.mjs <Modellordner> <Ausgabeordner> <importer.wasm>` startet die Seite in Chrome, wandelt um und schreibt die `.mgi`-Dateien samt Bildschirmfoto; `MG_IMPORT_OUT=<Ausgabeordner> cargo test -p murlocgotchi-importer-wasm --test real_output -- --ignored --nocapture` liest sie mit dem Dekoder der Firmware wieder ein. Modell und Ausgabe liegen **außerhalb des Repositorys** (Blizzard-Dateien werden nie committet).
