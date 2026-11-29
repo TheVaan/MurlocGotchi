@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod app;
 pub mod assets;
+pub mod bag;
 pub mod battery;
 pub mod console;
 pub mod creature_meta;
@@ -23,9 +24,12 @@ pub mod format;
 pub mod i18n;
 pub mod layout;
 pub mod loading;
+pub mod meditation;
 pub mod transfer;
 pub mod render;
+pub mod runes;
 pub mod text;
+pub mod training;
 
 pub use app::{App, ClockEdit, Event, MiniGame, Pose, Scene};
 pub use battery::Battery;
@@ -35,6 +39,7 @@ pub use fb::Framebuffer;
 pub use format::{FormatChoice, FormatState};
 pub use loading::LoadingScreen;
 pub use transfer::{TransferScreen, TransferStatus, TransferView, PROGRESS_AREA, PULSE_AREA};
+pub use training::Session;
 pub use render::{effective_skin, installed_skins, preload_paths, preload_plan, Renderer};
 
 #[cfg(test)]
