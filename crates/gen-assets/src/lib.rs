@@ -23,6 +23,7 @@ use murlocgotchi_assets_format::{
 
 pub mod backgrounds;
 pub mod canvas;
+pub mod enemies;
 pub mod fontdata;
 pub mod icons;
 pub mod murloc;
@@ -122,6 +123,13 @@ pub fn generate_all() -> Vec<Asset> {
     out.push(image_asset("spr/egg1.mgi".into(), "egg, one crack".into(), &[murloc::egg(0.0, 1)], 0, true, Encoding::Rle, 2));
     out.push(image_asset("spr/egg2.mgi".into(), "egg, two cracks".into(), &[murloc::egg(0.0, 2)], 0, true, Encoding::Rle, 2));
     out.push(image_asset("spr/poop.mgi".into(), "poop".into(), &[murloc::poop()], 0, true, Encoding::Rle, 1));
+
+    // the enemies of the battle: five kinds with four animations each (`spr/e<kind><name>.mgi`, at most 8 characters: `e0attack`)
+    for kind in 0..enemies::KINDS {
+        for (name, fps, frames) in enemies::animations(kind) {
+            out.push(image_asset(format!("spr/e{kind}{name}.mgi"), format!("enemy {} ({kind}), {name}", enemies::NAMES[kind]), &frames, fps, true, Encoding::Rle, 2));
+        }
+    }
 
     // icons
     for (name, cv) in icons::all() {

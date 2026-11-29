@@ -80,6 +80,16 @@ pub fn all() -> Vec<(&'static str, Canvas)> {
             cv.ellipse(x - r * 0.35, y - r * 0.4, r * 0.25, r * 0.4, rgb(255, 255, 255), 0.8);
         }
     });
+    add("afight", &|cv| {
+        // two crossed swords
+        let (blade, hilt) = (rgb(215, 220, 232), rgb(150, 100, 60));
+        for (x0, x1) in [(10.0, 38.0), (38.0, 10.0)] {
+            cv.line(x0, 40.0, x1, 8.0, 3.4, blade);
+            let (hx, hy) = (x0 + (x1 - x0) * 0.78, 40.0 - 32.0 * 0.78);
+            cv.line(hx - 6.0, hy + 5.0, hx + 6.0, hy - 5.0, 2.6, hilt);
+        }
+        cv.circle(24.0, 24.0, 3.0, rgb(250, 215, 90));
+    });
     add("alight", &|cv| {
         // a crescent: a disc without the part covered by a second disc
         cv.shape(
@@ -145,13 +155,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn there_are_fifteen_distinct_named_icons_of_the_same_size() {
+    fn there_are_sixteen_distinct_named_icons_of_the_same_size() {
         let icons = all();
-        assert_eq!(icons.len(), 15);
+        assert_eq!(icons.len(), 16);
         let mut names: Vec<_> = icons.iter().map(|i| i.0).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 16);
         for (name, cv) in &icons {
             assert_eq!((cv.w, cv.h), (SIZE, SIZE), "{name}");
             let n = cv.to_frame().1.iter().filter(|&&a| a > 0).count();
