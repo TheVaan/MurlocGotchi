@@ -61,7 +61,7 @@ Danach, je ein Paket: Fähigkeiten der Spezialisierungen, Rare Spawns, Bestiariu
 5. Jedes Paket auf einem frischen Branch von `origin/main`, ein PR je Block, keine gestapelten PRs.
 
 ## Offene Fragen an den Auftraggeber
-- Spielwerte: Abnahme der Punkte E8 bis E10 in `10-spielwerte-phase-2.md` (die übrigen sind am 2026-11-29 beantwortet).
+- Spielwerte: **abgenommen** am 2026-11-29 (`10-spielwerte-phase-2.md`, einschließlich E8 bis E10).
 - Kämpfe: Eintrag in der Spiele-Liste oder eigenes Symbol? (erst mit Block C)
 
 Beantwortet: Pfade (WoW `G:\World of Warcraft\`, `wow.export` in `G:\wow.export\`, Exporte in `C:\Users\Janva\wow.export\`); keine Umstellung alter Spielstände; Fische fangen wird Beweglichkeitstraining.
