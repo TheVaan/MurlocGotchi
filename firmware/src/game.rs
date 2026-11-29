@@ -208,12 +208,15 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         Ok(l) => alloc::format!("loaded seq {} from slot {}", l.seq, l.slot),
         Err(LoadError::Empty) => alloc::string::String::from("nothing saved: new game"),
         Err(LoadError::NewerVersion(v)) => alloc::format!("save of a newer version ({v}): notice, nothing is written unless the player erases it"),
-        Err(e) => alloc::format!("save not usable ({e:?}): new game"),
+        Err(e) => alloc::format!("save not readable ({e:?}): notice, nothing is written unless the player erases it"),
     };
     let mut app = match found {
         Ok(l) => App::with_game(l.data.game, l.data.settings),
         // a save of a newer version: language, then the choice to play without saving or erase it
         Err(LoadError::NewerVersion(_)) => App::newer_save_start(Settings::default()),
+        // a save of an older version or a damaged one: never replaced silently, the same choice
+        // with its own wording
+        Err(e) if e.keeps_old_save() => App::unreadable_save_start(Settings::default()),
         // nothing saved: the very first start, the language is asked first
         Err(_) => App::first_start(Settings::default()),
     };
@@ -362,7 +365,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     macro_rules! save_now {
         () => {{
             if !store.writable() {
-                // a save of a newer version stays untouched: playing without saving
+                // an unreadable save (newer, older, damaged) stays untouched: playing without saving
                 save_pending = false;
                 last_save_ms = now_ms();
             } else if let Some(game) = app.game.as_ref() {

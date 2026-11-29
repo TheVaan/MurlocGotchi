@@ -215,6 +215,8 @@ pub struct App {
     training_heart: bool,
     /// The saved game is from a newer version: the notice comes after the language choice.
     newer_save: bool,
+    /// With `newer_save`: the save is older or damaged instead (other wording in the notice).
+    unreadable_save: bool,
     /// What the power chip reports; `None` when there is no battery or it could not be read.
     battery: Option<Battery>,
     /// The skins that may hatch (see [`Game::skin_pool`]); given to every game this app makes.
@@ -247,10 +249,24 @@ impl App {
         app
     }
 
+    /// Like [`App::newer_save_start`], for a save of an OLDER version or a damaged one: the same
+    /// choice (play without saving, or erase), other wording. The old save is never replaced
+    /// silently.
+    pub fn unreadable_save_start(settings: Settings) -> Self {
+        let mut app = Self::newer_save_start(settings);
+        app.unreadable_save = true;
+        app
+    }
+
+    /// True while the notice is about an older or damaged save, not a newer one.
+    pub fn save_is_unreadable(&self) -> bool {
+        self.unreadable_save
+    }
+
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
     }
 
     /// Continue a saved game.
@@ -261,7 +277,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
     }
 
     pub fn scene(&self) -> Scene {
@@ -504,11 +520,13 @@ impl App {
         match (confirm, top) {
             (false, true) => {
                 self.newer_save = false;
+                self.unreadable_save = false;
                 self.scene = Scene::AreaSelect { choice: 0 };
             }
             (false, false) => self.scene = Scene::NewerSave { confirm: true },
             (true, true) => {
                 self.newer_save = false;
+                self.unreadable_save = false;
                 self.scene = Scene::AreaSelect { choice: 0 };
                 ev.push(Event::EraseSave);
             }
