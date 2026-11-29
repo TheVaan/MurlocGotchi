@@ -266,3 +266,15 @@ fn a_bad_battery_command_is_an_error() {
         assert!(e.message.contains("battery"), "{bad}: {e}");
     }
 }
+
+// ---- the specialization ----
+
+#[test]
+fn the_specialization_scenario_chooses_and_shows_the_attributes() {
+    let out = temp_dir("specialize");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/specialize.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 4);
+    assert!(s.app.game.as_ref().unwrap().specialization.is_some());
+    let _ = std::fs::remove_dir_all(&out);
+}

@@ -9,7 +9,7 @@ use crate::text::{draw_label, draw_text_centered};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use murlocgotchi_core::{time, Game, Language, Settings, Stage};
+use murlocgotchi_core::{time, Attribute, Game, Language, Settings, Specialization, Stage};
 
 const WHITE: u16 = rgb565(250, 250, 250);
 const BUTTON: u16 = rgb565(38, 46, 82);
@@ -168,7 +168,7 @@ impl Renderer {
                     self.clock_dialog(app, fb, lang);
                 }
             }
-            Scene::Main | Scene::Feed | Scene::Menu | Scene::Games | Scene::Settings => {
+            Scene::Main | Scene::Feed | Scene::Menu | Scene::Games | Scene::Specialize | Scene::Stats | Scene::Settings => {
                 if let Some(g) = &app.game {
                     self.main_screen(app, g, fb, assets, now_unix, now_ms, tick);
                 }
@@ -176,6 +176,8 @@ impl Renderer {
                     Scene::Feed => self.feed_picker(fb, assets, lang),
                     Scene::Menu => self.menu(fb, lang),
                     Scene::Games => self.games_menu(fb, lang),
+                    Scene::Specialize => self.specialize(app, fb, lang),
+                    Scene::Stats => self.stats(app, fb, lang),
                     Scene::Settings => self.settings(app, fb, lang),
                     _ => {}
                 }
@@ -339,7 +341,7 @@ impl Renderer {
         let line = format!("{stage} {} {}", tr(lang, Key::Level), g.level());
         draw_label(fb, CENTER_X, 102, &line, 2, WHITE);
 
-        if g.evolution_offered() {
+        if g.evolution_offered() || g.specialization_offer().is_some() {
             let pulse = if (now_ms / 400) % 2 == 0 { 4 } else { 0 };
             let r = EVOLVE_BUTTON.inflate(pulse);
             fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(30, 90, 50));
@@ -416,8 +418,56 @@ impl Renderer {
 
     fn menu(&mut self, fb: &mut Framebuffer, lang: Language) {
         fb.dim(2, 5);
-        for (i, key) in [Key::MenuSetClock, Key::MenuSettings, Key::MenuClose].iter().enumerate() {
+        for (i, key) in [Key::MenuSetClock, Key::MenuSettings, Key::MenuStats, Key::MenuClose].iter().enumerate() {
             button(fb, menu_row(i), tr(lang, *key), 3);
+        }
+    }
+
+    /// The choice of a specialization over the dimmed main screen: the title, one button per
+    /// choice (name and the sum of its two attributes, the strongest first), then "later".
+    fn specialize(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
+        fb.dim(2, 5);
+        draw_label(fb, CENTER_X, 104, tr(lang, Key::SpecTitle), 3, WHITE);
+        let Some(offer) = app.game.as_ref().and_then(Game::specialization_offer) else { return };
+        let g = app.game.as_ref().expect("an offer comes from a game");
+        for (i, choice) in offer.choices().enumerate() {
+            let key = match choice {
+                Specialization::Warrior => Key::SpecWarrior,
+                Specialization::Tidehunter => Key::SpecTidehunter,
+                Specialization::Oracle => Key::SpecOracle,
+            };
+            let (a, b) = choice.pair();
+            let sum = u32::from(g.attribute_value(a)) + u32::from(g.attribute_value(b));
+            button(fb, specialize_row(i), &format!("{} {sum}", tr(lang, key)), 2);
+        }
+        button(fb, specialize_row(offer.len()), tr(lang, Key::SpecLater), 2);
+    }
+
+    /// The five attributes over the dimmed main screen: name, value and the training against its limit.
+    fn stats(&mut self, app: &App, fb: &mut Framebuffer, lang: Language) {
+        // darker than the other overlays: the level line behind would show through the title
+        fb.dim(1, 7);
+        let Some(g) = app.game.as_ref() else { return };
+        // a dark plate behind the title hides the level line of the main screen
+        fb.fill_rect(CENTER_X - 100, 98, 200, 30, rgb565(12, 14, 28));
+        draw_label(fb, CENTER_X, 96, tr(lang, Key::MenuStats), 3, WHITE);
+        if let Some(s) = g.specialization {
+            let key = match s {
+                Specialization::Warrior => Key::SpecWarrior,
+                Specialization::Tidehunter => Key::SpecTidehunter,
+                Specialization::Oracle => Key::SpecOracle,
+            };
+            draw_label(fb, CENTER_X, 126, tr(lang, key), 2, rgb565(240, 200, 100));
+        }
+        let rows = [(Key::AttrStrength, Attribute::Strength), (Key::AttrAgility, Attribute::Agility), (Key::AttrStamina, Attribute::Stamina), (Key::AttrIntellect, Attribute::Intellect), (Key::AttrSpirit, Attribute::Spirit)];
+        for (i, (key, attr)) in rows.iter().enumerate() {
+            let y = 158 + i as i32 * 44;
+            let boosted = g.specialization.is_some_and(|s| s.boosts(*attr));
+            crate::text::draw_text(fb, 80, y + 6, tr(lang, *key), 2, WHITE);
+            let value = format!("{}", g.attribute_value(*attr));
+            crate::text::draw_text(fb, 296 - crate::text::text_width(&value, 3), y, &value, 3, if boosted { rgb565(240, 200, 100) } else { WHITE });
+            let training = format!("{}/{}", g.training[attr.index()], g.training_cap(*attr));
+            crate::text::draw_text(fb, 386 - crate::text::text_width(&training, 2), y + 6, &training, 2, rgb565(170, 190, 230));
         }
     }
 

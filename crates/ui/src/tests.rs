@@ -4,7 +4,7 @@ use crate::fb::{rgb565, H, W};
 use crate::i18n::area_name;
 use crate::layout::*;
 use murlocgotchi_core::values::SKIN_COUNT;
-use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Stage, XorShift32};
+use murlocgotchi_core::{Area, Game, Language, Needs, Settings, Specialization, Stage, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
@@ -508,7 +508,7 @@ fn the_title_and_a_swipe_up_open_the_menu_and_its_rows_work() {
     let mut r = Rig::start_hatched(0);
     r.tap(TITLE);
     assert_eq!(r.app.scene(), Scene::Menu);
-    r.tap(menu_row(2)); // close
+    r.tap(menu_row(3)); // close
     assert_eq!(r.app.scene(), Scene::Main);
 
     r.gesture(Gesture::SwipeUp);
@@ -1548,4 +1548,95 @@ fn a_sleeper_gets_the_zzz_and_the_screen_redraws_where_they_rise() {
     assert!(differs, "the Zzz show in their area");
     let area = r.app.animated_area(r.now_ms).expect("a sleeper still moves (the Zzz)");
     assert!(area.contains(z.x, z.y) && area.contains(z.x + z.w - 1, z.y + z.h - 1), "{area:?}");
+}
+
+// ---- specialization and the screen with the attributes ----
+
+/// A murloc ready to specialize: level 10, every need up.
+fn rig_ready_to_specialize() -> Rig {
+    let mut r = Rig::start_hatched(0);
+    {
+        let g = r.game_mut();
+        g.stage = Stage::Murloc;
+        g.care_mistakes = 0;
+        g.potential = [20; 5];
+        g.xp = 9 * 100;
+        g.needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    }
+    assert!(r.game().specialization_offer().is_some());
+    r
+}
+
+#[test]
+fn the_button_opens_the_choice_and_a_tap_on_a_row_takes_it_with_a_heart() {
+    let mut r = rig_ready_to_specialize();
+    let area = r.app.animated_area(r.now_ms).expect("the button pulses");
+    assert!(area.contains(EVOLVE_BUTTON.x, EVOLVE_BUTTON.y), "the button is redrawn");
+    let ev = r.tap(EVOLVE_BUTTON);
+    assert_eq!(r.app.scene(), Scene::Specialize);
+    assert!(has_sound(&ev, "menu"));
+    let offer = r.game().specialization_offer().unwrap();
+    let ev = r.tap(specialize_row(0));
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().specialization, Some(offer.recommended()), "the first row is the recommended one");
+    assert!(has_sound(&ev, "evolve") && ev.contains(&Event::Save));
+    assert!(r.app.heart_active(r.now_ms).is_some());
+    assert!(r.game().specialization_offer().is_none());
+    // the button is gone
+    let ev = r.tap(EVOLVE_BUTTON);
+    assert!(!has_sound(&ev, "menu") && r.app.scene() == Scene::Main);
+}
+
+#[test]
+fn later_puts_the_offer_off_and_leaving_does_not() {
+    let mut r = rig_ready_to_specialize();
+    let n = r.game().specialization_offer().unwrap().len();
+    r.tap(EVOLVE_BUTTON);
+    let ev = r.tap(specialize_row(n)); // "later"
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(ev.contains(&Event::Save) && r.game().specialization.is_none());
+    assert!(r.game().specialization_offer().is_none(), "not again at this level");
+    r.game_mut().xp = 10 * 100; // the next level
+    assert!(r.game().specialization_offer().is_some());
+
+    // a swipe leaves the choice and the offer stays
+    r.tap(EVOLVE_BUTTON);
+    assert_eq!(r.app.scene(), Scene::Specialize);
+    r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(r.game().specialization_offer().is_some());
+    // a tap beside the rows changes nothing and stays in the choice
+    r.tap(EVOLVE_BUTTON);
+    r.tap(Rect::new(0, 440, 20, 20));
+    assert_eq!(r.app.scene(), Scene::Specialize);
+    assert!(r.game().specialization.is_none());
+}
+
+#[test]
+fn the_menu_opens_the_attributes_and_the_choice_draws_in_both_languages() {
+    let mut r = rig_ready_to_specialize();
+    let main = r.render(false);
+    r.tap(TITLE);
+    r.tap(menu_row(2));
+    assert_eq!(r.app.scene(), Scene::Stats);
+    let stats = r.render(false);
+    assert!(stats.pixels() != main.pixels());
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+    // the stats with a specialization and the choice, in German and English: different pictures
+    r.game_mut().specialization = Some(Specialization::Oracle);
+    let (mut s_de, mut s_en) = (None, None);
+    for (lang, slot) in [(Language::De, &mut s_de), (Language::En, &mut s_en)] {
+        r.app.settings.language = lang;
+        r.tap(TITLE);
+        r.tap(menu_row(2));
+        *slot = Some(r.render(false).pixels().to_vec());
+        r.tap(SCREEN);
+    }
+    assert!(s_de != s_en);
+    let mut r = rig_ready_to_specialize();
+    r.tap(EVOLVE_BUTTON);
+    let choice = r.render(false);
+    let row = specialize_row(0);
+    assert_ne!(choice.get(row.x + 10, row.y + 5), main.get(row.x + 10, row.y + 5), "the first row is a button");
 }

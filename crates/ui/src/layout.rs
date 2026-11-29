@@ -119,6 +119,11 @@ pub fn games_row(i: usize) -> Rect {
     Rect::new(108, 172 + i as i32 * 66, 250, 54)
 }
 
+/// Rows of the choice of a specialization: up to three, then "later" (so four at most).
+pub fn specialize_row(i: usize) -> Rect {
+    Rect::new(108, 150 + i as i32 * 58, 250, 50)
+}
+
 /// Rows of the settings: few and big, so they are easy to hit.
 pub fn settings_row(i: usize) -> Rect {
     Rect::new(98, 78 + i as i32 * 80, 270, 72)
@@ -192,8 +197,9 @@ mod tests {
         for i in 0..4 {
             rects.extend([need_icon(i), need_bar(i), action_icon(i), food_icon(i)]);
         }
-        for i in 0..3 {
+        for i in 0..4 {
             rects.push(menu_row(i));
+            rects.push(specialize_row(i));
         }
         for i in 0..=GAME_SLOTS {
             rects.push(games_row(i));

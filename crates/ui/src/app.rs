@@ -38,6 +38,10 @@ pub enum Scene {
     Feed,
     Menu,
     Settings,
+    /// The choice of a specialization (the offer is [`Game::specialization_offer`]).
+    Specialize,
+    /// The five attributes with their training.
+    Stats,
     /// The list of mini games, opened by the controller icon.
     Games,
     /// The mini game "catch fish" (its state is in [`App::fishing`]).
@@ -193,7 +197,7 @@ pub struct App {
 }
 
 /// Row indexes in the menu and in the settings.
-const MENU_ROWS: usize = 3;
+const MENU_ROWS: usize = 4;
 pub const SETTINGS_ROWS: usize = 4;
 
 impl App {
@@ -398,6 +402,11 @@ impl App {
             Scene::Feed => self.feed_picker(gesture, now_ms, &mut ev),
             Scene::Menu => self.menu(gesture, now_unix, &mut ev),
             Scene::Settings => self.settings_screen(gesture, &mut ev),
+            Scene::Specialize => self.specialize_screen(gesture, now_ms, &mut ev),
+            Scene::Stats => {
+                // a tap or any gesture leaves
+                self.scene = Scene::Main;
+            }
             Scene::Games => self.games_menu(gesture, now_ms, &mut ev),
             Scene::Fishing => self.fishing_screen(gesture, now_ms, &mut ev),
             Scene::SetClock { first } => self.clock_screen(gesture, first, &mut ev),
@@ -506,6 +515,11 @@ impl App {
         let App { game, scene, heart_until, bubbles_until, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
+        if game.specialization_offer().is_some() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
+            *scene = Scene::Specialize;
+            ev.push(Event::Sound("menu"));
+            return;
+        }
         if game.evolution_offered() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
             if game.evolve() {
                 *heart_until = now_ms + HEART_MS;
@@ -549,6 +563,42 @@ impl App {
         if body.contains(x, y) {
             let r = game.caress();
             finish(heart_until, r, "caress", now_ms, ev);
+        }
+    }
+
+    /// The choice of a specialization: the strongest pair first, then "later". A tap on a choice
+    /// takes it (with a heart), "later" puts the offer off until the next level, anything else
+    /// leaves the offer as it is.
+    fn specialize_screen(&mut self, g: Gesture, now_ms: u64, ev: &mut Vec<Event>) {
+        let Gesture::Tap(p) = g else {
+            self.scene = Scene::Main;
+            return;
+        };
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        let Some(game) = self.game.as_mut() else {
+            self.scene = Scene::Main;
+            return;
+        };
+        let Some(offer) = game.specialization_offer() else {
+            self.scene = Scene::Main;
+            return;
+        };
+        for (i, choice) in offer.choices().enumerate() {
+            if specialize_row(i).contains(x, y) {
+                if game.specialize(choice) {
+                    self.heart_until = now_ms + HEART_MS;
+                    ev.push(Event::Sound("evolve"));
+                    ev.push(Event::Save);
+                }
+                self.scene = Scene::Main;
+                return;
+            }
+        }
+        if specialize_row(offer.len()).contains(x, y) {
+            game.decline_specialization();
+            ev.push(Event::Sound("menu"));
+            ev.push(Event::Save);
+            self.scene = Scene::Main;
         }
     }
 
@@ -709,6 +759,7 @@ impl App {
                         self.scene = Scene::SetClock { first: false };
                     }
                     1 => self.scene = Scene::Settings,
+                    2 => self.scene = Scene::Stats,
                     _ => {}
                 }
                 return;
@@ -836,7 +887,7 @@ impl App {
                     // the Zzz rise above the sleeper
                     r = bounds(r, crate::effects::SLEEP_Z_AREA);
                 }
-                if g.evolution_offered() {
+                if g.evolution_offered() || g.specialization_offer().is_some() {
                     r = bounds(r, EVOLVE_BUTTON.inflate(10));
                 }
                 Some(blink(r))
@@ -867,6 +918,8 @@ impl App {
             Scene::Feed => mix(5),
             Scene::Menu => mix(6),
             Scene::Settings => mix(7),
+            Scene::Specialize => mix(41),
+            Scene::Stats => mix(42),
             Scene::Games => mix(40),
             Scene::Fishing => {
                 mix(20);
@@ -891,7 +944,10 @@ impl App {
             mix(u64::from(g.needs.food) | u64::from(g.needs.joy) << 8 | u64::from(g.needs.energy) << 16 | u64::from(g.needs.hygiene) << 24);
             mix(u64::from(g.poops) | u64::from(g.egg_taps) << 8 | u64::from(g.sleeping) << 16 | u64::from(g.skin) << 24);
             mix(u64::from(g.level()) | u64::from(g.area.index()) << 16 | (g.stage as u64) << 24);
-            mix(u64::from(g.evolution_offered()) | u64::from(g.background_is_night(now_unix)) << 8);
+            mix(u64::from(g.evolution_offered()) | u64::from(g.background_is_night(now_unix)) << 8 | u64::from(g.specialization_offer().is_some()) << 16);
+            // the attributes show on their own screen and the choice
+            mix(g.training.iter().fold(0u64, |h, &t| h << 8 ^ u64::from(t)) ^ g.potential.iter().fold(0u64, |h, &t| h << 5 ^ u64::from(t)));
+            mix(g.specialization.map_or(0, |s| u64::from(s.index()) + 1) | u64::from(g.specialization_declined_level) << 8);
             mix(g.tz_offset_min as u64);
         }
         h
