@@ -1,0 +1,228 @@
+//! The turn-based fight against an [`Enemy`] (`docs/planung/10-spielwerte-phase-2.md`, section 6).
+//!
+//! The screen drives it turn by turn: make a [`Battle`] with [`Battle::new`], call
+//! [`Battle::turn`] with what the player chose and show the [`TurnReport`]. Everything is
+//! decided by the numbers of the two sides and the dice passed in, so a fight can be replayed.
+//! The state of a fight is not saved; a fight that is interrupted is simply gone.
+//!
+//! Rules (TP `battle.cpp`, without types and without dodging or mana):
+//! - the faster side strikes first, on equal agility a coin flip (`battleMovesFirst`), each turn;
+//! - damage `(2 * level / 5 + 2) * 40 * attack / defense / 50 + 2`, a critical hit (1 in 16)
+//!   doubles it, then a spread of 217 to 255 over 255, at least 1; the attack is the strength of
+//!   the striker and the defense the stamina of the one struck;
+//! - **Defend** gives up the player's own strike and halves the damage the player takes this turn
+//!   (at least 1), **Flee** ends the fight at once, with no strike and no reward (the cost of a
+//!   fight is paid by [`Game::finish_fight`](crate::Game::finish_fight), and fleeing has none);
+//! - the enemy always strikes; a fight ends when one side has no hit points left.
+use crate::attributes::Attribute;
+use crate::enemies::Enemy;
+use crate::game::Game;
+use crate::rng::Rng;
+use crate::values::*;
+
+/// What the player chooses each turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BattleAction {
+    Attack,
+    Defend,
+    Flee,
+}
+
+/// A side of the fight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Player,
+    Enemy,
+}
+
+/// How a fight ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BattleOutcome {
+    /// The enemy has no hit points left.
+    Victory,
+    /// The player has no hit points left.
+    Defeat,
+    /// The player ran away.
+    Fled,
+}
+
+/// One strike: who hit, for how much.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Strike {
+    pub attacker: Side,
+    /// The hit points taken off the other side (already halved if it defended).
+    pub damage: u16,
+    pub critical: bool,
+    /// The player defended, so the damage was halved (only strikes of the enemy).
+    pub defended: bool,
+}
+
+/// What happened in one turn, in the order it happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnReport {
+    pub action: BattleAction,
+    /// Up to two strikes, the first one first; none when the player fled or the fight was over.
+    pub strikes: [Option<Strike>; 2],
+    pub player_hp: u16,
+    pub enemy_hp: u16,
+    /// `Some` once the fight is over.
+    pub outcome: Option<BattleOutcome>,
+}
+
+impl TurnReport {
+    pub fn is_over(&self) -> bool {
+        self.outcome.is_some()
+    }
+
+    /// The strike of `side` in this turn, if it happened.
+    pub fn strike_of(&self, side: Side) -> Option<Strike> {
+        self.strikes.iter().flatten().find(|s| s.attacker == side).copied()
+    }
+}
+
+/// A fight in progress.
+#[derive(Debug, Clone)]
+pub struct Battle {
+    enemy: Enemy,
+    player_level: u8,
+    player_strength: u16,
+    player_agility: u16,
+    player_stamina: u16,
+    player_hp: u16,
+    enemy_hp: u16,
+    turns: u16,
+    outcome: Option<BattleOutcome>,
+}
+
+/// The damage of one strike; `defended` halves it afterwards (at least 1 stays).
+pub fn damage<R: Rng + ?Sized>(level: u8, attack: u16, defense: u16, defended: bool, rng: &mut R) -> (u16, bool) {
+    let base = (2 * u32::from(level) / 5 + 2) * BATTLE_MOVE_POWER * u32::from(attack) / u32::from(defense).max(1) / 50 + 2;
+    let critical = rng.below(CRIT_ONE_IN) == 0;
+    let base = if critical { base * 2 } else { base };
+    let spread = SPREAD_MIN + rng.below(SPREAD_SPAN);
+    let mut dmg = (base * spread / SPREAD_DIVISOR).max(1);
+    if defended {
+        dmg = (dmg / 2).max(1);
+    }
+    (dmg.min(u32::from(u16::MAX)) as u16, critical)
+}
+
+impl Battle {
+    /// Start a fight of the murloc as it is now (level, strength, agility and stamina are taken
+    /// from `game` at this moment) against `enemy`. Both start with full hit points.
+    pub fn new(game: &Game, enemy: Enemy) -> Self {
+        let player_stamina = game.attribute_value(Attribute::Stamina);
+        Self {
+            enemy,
+            player_level: game.level(),
+            player_strength: game.attribute_value(Attribute::Strength),
+            player_agility: game.attribute_value(Attribute::Agility),
+            player_stamina,
+            player_hp: player_stamina,
+            enemy_hp: enemy.max_hp(),
+            turns: 0,
+            outcome: None,
+        }
+    }
+
+    pub fn enemy(&self) -> &Enemy {
+        &self.enemy
+    }
+
+    /// The name of the enemy for the screen (the player has none in the game).
+    pub fn enemy_name(&self) -> &'static str {
+        self.enemy.name()
+    }
+
+    pub fn player_hp(&self) -> u16 {
+        self.player_hp
+    }
+
+    pub fn player_max_hp(&self) -> u16 {
+        self.player_stamina
+    }
+
+    pub fn enemy_hp(&self) -> u16 {
+        self.enemy_hp
+    }
+
+    pub fn enemy_max_hp(&self) -> u16 {
+        self.enemy.max_hp()
+    }
+
+    /// Turns played so far.
+    pub fn turns(&self) -> u16 {
+        self.turns
+    }
+
+    pub fn outcome(&self) -> Option<BattleOutcome> {
+        self.outcome
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.outcome.is_some()
+    }
+
+    /// Whether the player's side strikes first this turn: more agility, a coin flip on equal.
+    fn player_moves_first<R: Rng + ?Sized>(&self, rng: &mut R) -> bool {
+        let enemy_agility = self.enemy.attribute_value(Attribute::Agility);
+        match self.player_agility.cmp(&enemy_agility) {
+            core::cmp::Ordering::Greater => true,
+            core::cmp::Ordering::Less => false,
+            core::cmp::Ordering::Equal => rng.below(2) == 0,
+        }
+    }
+
+    fn strike_by_player<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Strike {
+        let defense = self.enemy.attribute_value(Attribute::Stamina);
+        let (dmg, critical) = damage(self.player_level, self.player_strength, defense, false, rng);
+        self.enemy_hp = self.enemy_hp.saturating_sub(dmg);
+        Strike { attacker: Side::Player, damage: dmg, critical, defended: false }
+    }
+
+    fn strike_by_enemy<R: Rng + ?Sized>(&mut self, defended: bool, rng: &mut R) -> Strike {
+        let attack = self.enemy.attribute_value(Attribute::Strength);
+        let (dmg, critical) = damage(self.enemy.level, attack, self.player_stamina, defended, rng);
+        self.player_hp = self.player_hp.saturating_sub(dmg);
+        Strike { attacker: Side::Enemy, damage: dmg, critical, defended }
+    }
+
+    /// Play one turn. After the end of the fight this changes nothing and reports the final state.
+    pub fn turn<R: Rng + ?Sized>(&mut self, action: BattleAction, rng: &mut R) -> TurnReport {
+        let mut strikes = [None, None];
+        if self.outcome.is_none() {
+            self.turns = self.turns.saturating_add(1);
+            if action == BattleAction::Flee {
+                self.outcome = Some(BattleOutcome::Fled);
+            } else {
+                let defended = action == BattleAction::Defend;
+                let player_first = self.player_moves_first(rng);
+                // A defending player does not strike, so only the order of the strikes matters
+                // when the player attacks; the enemy strikes either way.
+                let order = if player_first { [Side::Player, Side::Enemy] } else { [Side::Enemy, Side::Player] };
+                let mut n = 0;
+                for side in order {
+                    if self.outcome.is_some() {
+                        break;
+                    }
+                    let strike = match side {
+                        Side::Player if defended => continue,
+                        Side::Player => self.strike_by_player(rng),
+                        Side::Enemy => self.strike_by_enemy(defended, rng),
+                    };
+                    strikes[n] = Some(strike);
+                    n += 1;
+                    if self.enemy_hp == 0 {
+                        self.outcome = Some(BattleOutcome::Victory);
+                    } else if self.player_hp == 0 {
+                        self.outcome = Some(BattleOutcome::Defeat);
+                    }
+                }
+            }
+        }
+        TurnReport { action, strikes, player_hp: self.player_hp, enemy_hp: self.enemy_hp, outcome: self.outcome }
+    }
+}
+
+#[cfg(test)]
+mod tests;
