@@ -65,13 +65,26 @@ pub fn installed_skins(assets: &dyn Assets) -> u8 {
     (0..murlocgotchi_core::values::SKIN_COUNT).filter(|n| assets.exists(&format!("spr/b{n}idle.mgi"))).fold(0, |mask, n| mask | 1 << n)
 }
 
+/// The grown-up color a creature gets when there is none of its own (index = the skin it hatched
+/// with: blue, green, orange, pink, purple, white, gray, black). The grown-up murloc comes in
+/// blue, green, orange, white and gray only, so pink and purple become gray.
+pub const GROWN_UP_FALLBACK: [u8; murlocgotchi_core::values::SKIN_COUNT as usize] = [0, 1, 2, 6, 6, 5, 6, 7];
+
 /// The skin to draw a creature of this stage (`'b'` baby, `'a'` grown up) with. Its own if the
-/// card has the pictures for it; otherwise the first skin that has some, so a card with only some
-/// of the colors still shows a creature; without any pictures its own (the stand-in shows it).
+/// card has the pictures for it; for a grown-up the color of [`GROWN_UP_FALLBACK`]; otherwise the
+/// first skin that has some, so a card with only some of the colors still shows a creature;
+/// without any pictures its own (the stand-in shows it).
 pub fn effective_skin(assets: &dyn Assets, stage: char, skin: u8) -> u8 {
     let has = |n: u8| assets.exists(&format!("spr/{stage}{n}idle.mgi"));
     if has(skin) {
         return skin;
+    }
+    if stage == 'a' {
+        if let Some(&mapped) = GROWN_UP_FALLBACK.get(usize::from(skin)) {
+            if has(mapped) {
+                return mapped;
+            }
+        }
     }
     (0..murlocgotchi_core::values::SKIN_COUNT).find(|&n| has(n)).unwrap_or(skin)
 }
