@@ -59,7 +59,9 @@ PY
 # The version shows on the installer page: the commit it was built from, plus "-dirty" when the
 # working tree had uncommitted changes, so a stale or local build can be told from the current one.
 COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
-if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]; then COMMIT="$COMMIT-dirty"; fi
+# (core.autocrlf=true: the checkout is on Windows with CRLF line ends, which WSL's git would
+# otherwise report as a change in nearly every file)
+if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no)" ]; then COMMIT="$COMMIT-dirty"; fi
 VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')+$COMMIT"
 cat > "$DIST/manifest.json" <<EOF
 {
