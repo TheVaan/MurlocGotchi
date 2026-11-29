@@ -23,6 +23,8 @@ fn sample() -> SaveData {
     // every attribute different, so a mix-up of the fields would show
     g.potential = [8, 12, 20, 25, 31];
     g.training = [3, 0, 40, 77, 100];
+    g.specialization = Some(crate::specialization::Specialization::Tidehunter);
+    g.specialization_declined_level = 12;
     SaveData {
         game: g,
         settings: Settings { language: Language::En, brightness: 90, volume: 35, sound_on: false },
@@ -175,6 +177,8 @@ fn an_intact_record_with_impossible_values_is_refused() {
         (38, 101), // bond
         (60, 9),  // language
         (62, 101), // volume
+        (64, 4),  // specialization (0 to 3)
+        (65, 101), // level of the put-off
     ];
     for (offset, value) in cases {
         let mut rec = base.clone();

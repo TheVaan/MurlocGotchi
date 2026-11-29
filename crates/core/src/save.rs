@@ -27,7 +27,7 @@ use crate::time::valid_timezone;
 use crate::values::*;
 
 pub const MAGIC: [u8; 4] = *b"MGSV";
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
 const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
@@ -200,7 +200,7 @@ fn origin_from(i: u8) -> Option<SleepOrigin> {
     }
 }
 
-// ---- payload, version 3 (1 had no experience points, 2 no attributes; there are no saves to migrate) ----
+// ---- payload, version 4 (1 had no experience points, 2 no attributes, 3 no specialization; there are no saves to migrate) ----
 
 fn write_payload(w: &mut Writer, d: &SaveData) {
     let g = &d.game;
@@ -240,10 +240,13 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.u8(s.brightness);
     w.u8(s.volume);
     w.bool(s.sound_on);
+    // (added in version 4, at the end so that the older offsets stay)
+    w.u8(g.specialization.map_or(0, |s| s.index() + 1));
+    w.u8(g.specialization_declined_level);
 }
 
-/// Read a version 3 payload; `None` if it is cut short or holds values the game cannot have.
-fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
+/// Read a version 4 payload; `None` if it is cut short or holds values the game cannot have.
+fn read_payload_v4(payload: &[u8]) -> Option<SaveData> {
     let mut r = Reader { buf: payload, pos: 0 };
     let stage = stage_from(r.u8()?)?;
     let area = Area::from_index(r.u8()?)?;
@@ -279,6 +282,8 @@ fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
     let brightness = r.u8()?;
     let volume = r.u8()?;
     let sound_on = r.bool()?;
+    let specialization_code = r.u8()?;
+    let specialization_declined_level = r.u8()?;
     if r.pos != payload.len() {
         return None; // trailing bytes: not a version 1 payload
     }
@@ -298,6 +303,8 @@ fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
         && neglect_ticks <= NEGLECT_LIMIT
         && valid_timezone(tz_offset_min)
         && volume <= 100
+        && specialization_code <= 3
+        && specialization_declined_level <= MAX_LEVEL
         && potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p))
         && potential.iter().zip(training.iter()).all(|(p, t)| *t <= crate::attributes::training_cap(*p));
     if !sane {
@@ -331,6 +338,8 @@ fn read_payload_v3(payload: &[u8]) -> Option<SaveData> {
             best_streak,
             last_care_day,
             evolution_declined_level,
+            specialization: specialization_code.checked_sub(1).and_then(crate::specialization::Specialization::from_index),
+            specialization_declined_level,
             screen_off,
             tz_offset_min,
             last_unix,
@@ -386,7 +395,7 @@ pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
     let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
     // Migration: one reader per version, all producing the current `SaveData`.
     let data = match version {
-        FORMAT_VERSION => read_payload_v3(payload).ok_or(DecodeError::Invalid)?,
+        FORMAT_VERSION => read_payload_v4(payload).ok_or(DecodeError::Invalid)?,
         v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
         v => return Err(DecodeError::OlderVersion(v)),
     };

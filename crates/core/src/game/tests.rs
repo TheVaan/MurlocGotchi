@@ -630,3 +630,91 @@ fn a_skin_chosen_for_the_egg_stays_through_hatching() {
     g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(1));
     assert_eq!(g.skin, 1);
 }
+
+// ---- specialization ----
+
+/// A well cared-for murloc of the given level with equal potential in every attribute.
+fn murloc_at_level(level: u32) -> Game {
+    let mut g = baby_at_level(level);
+    g.stage = Stage::Murloc;
+    g.care_mistakes = 0;
+    g.potential = [20; ATTRIBUTE_COUNT];
+    g
+}
+
+#[test]
+fn the_specialization_is_offered_from_level_10_to_an_awake_well_looked_after_murloc() {
+    assert!(murloc_at_level(10).specialization_offer().is_some());
+    assert!(murloc_at_level(9).specialization_offer().is_none(), "too young");
+    let mut g = murloc_at_level(10);
+    g.needs.joy = 39;
+    assert!(g.specialization_offer().is_none(), "a need below 40");
+    let mut g = murloc_at_level(10);
+    g.sleeping = true;
+    assert!(g.specialization_offer().is_none(), "asleep");
+    let mut g = murloc_at_level(10);
+    g.stage = Stage::Baby;
+    assert!(g.specialization_offer().is_none(), "a baby evolves first");
+    // each care mistake since evolving adds a level
+    let mut g = murloc_at_level(10);
+    g.care_mistakes = 2;
+    assert!(g.specialization_offer().is_none());
+    g.xp = 11 * XP_PER_LEVEL;
+    assert!(g.specialization_offer().is_some(), "level 12 with two mistakes");
+}
+
+#[test]
+fn the_strongest_pair_is_recommended_and_close_ones_are_offered_too() {
+    let mut g = murloc_at_level(10);
+    // all equal: strength sits in two pairs, but every sum is the same; the order of the list wins
+    let offer = g.specialization_offer().unwrap();
+    assert_eq!(offer.recommended(), Specialization::Warrior);
+    assert_eq!(offer.len(), 3, "equal sums are all within 10 percent");
+    // a clear winner: intellect and spirit trained high, the others untouched
+    g.training[Attribute::Intellect.index()] = 60;
+    g.training[Attribute::Spirit.index()] = 60;
+    let offer = g.specialization_offer().unwrap();
+    assert_eq!(offer.recommended(), Specialization::Oracle);
+    assert_eq!(offer.len(), 1, "the others are far behind");
+    // two close ones: warrior pair 2 x (11+10+2+train) against tidehunter's
+    let mut g = murloc_at_level(10);
+    g.training = [30, 28, 30, 0, 0]; // strength, agility, stamina, ...
+    let offer = g.specialization_offer().unwrap();
+    assert!(offer.contains(Specialization::Warrior) && offer.contains(Specialization::Tidehunter), "{:?}", offer.choices().collect::<Vec<_>>());
+    assert!(!offer.contains(Specialization::Oracle));
+    assert_eq!(offer.recommended(), Specialization::Warrior);
+}
+
+#[test]
+fn choosing_gives_the_pair_a_bonus_and_closes_the_offer() {
+    let mut g = murloc_at_level(10);
+    let before = [Attribute::Strength, Attribute::Agility, Attribute::Stamina, Attribute::Intellect, Attribute::Spirit].map(|a| g.attribute_value(a));
+    assert!(!g.specialize_unoffered_for_test(), "a choice outside the offer is refused");
+    assert!(g.specialize(Specialization::Warrior));
+    assert_eq!(g.specialization, Some(Specialization::Warrior));
+    let after = [Attribute::Strength, Attribute::Agility, Attribute::Stamina, Attribute::Intellect, Attribute::Spirit].map(|a| g.attribute_value(a));
+    assert_eq!(after[0], before[0] + SPECIALIZATION_BONUS, "strength");
+    assert_eq!(after[2], before[2] + SPECIALIZATION_BONUS, "stamina");
+    assert_eq!((after[1], after[3], after[4]), (before[1], before[3], before[4]), "the others stay");
+    assert_eq!(g.max_hp(), after[2], "the hit points are the boosted stamina");
+    assert!(g.specialization_offer().is_none() && !g.can_specialize(), "once is enough");
+    assert!(!g.specialize(Specialization::Oracle));
+}
+
+#[test]
+fn putting_it_off_brings_the_offer_back_at_the_next_level() {
+    let mut g = murloc_at_level(10);
+    assert!(g.specialization_offer().is_some());
+    g.decline_specialization();
+    assert!(g.can_specialize() && g.specialization_offer().is_none());
+    g.xp = 10 * XP_PER_LEVEL; // level 11
+    assert!(g.specialization_offer().is_some());
+}
+
+#[test]
+fn evolving_starts_the_care_mistakes_over() {
+    let mut g = baby_at_level(30);
+    g.care_mistakes = 7;
+    assert!(g.evolve());
+    assert_eq!(g.care_mistakes, 0);
+}

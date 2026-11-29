@@ -5,6 +5,7 @@
 //! (the device is running) or the offline rules (it was off or asleep, see [`Catchup`]).
 use crate::attributes::{self, Attribute};
 use crate::rng::Rng;
+use crate::specialization::{Offer, Specialization};
 use crate::values::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +146,10 @@ pub struct Game {
     pub last_care_day: u32,
     /// Level at which the evolution was declined; it is offered again at the next level.
     pub evolution_declined_level: u8,
+    /// The chosen specialization (from level 10, see [`Game::specialization_offer`]).
+    pub specialization: Option<Specialization>,
+    /// Level at which the specialization was put off; it is offered again at the next level.
+    pub specialization_declined_level: u8,
     /// The screen is off (PWR short press, or the device is off); with the night window this puts
     /// the murloc to sleep.
     pub screen_off: bool,
@@ -184,6 +189,8 @@ impl Game {
             best_streak: 0,
             last_care_day: 0,
             evolution_declined_level: 0,
+            specialization: None,
+            specialization_declined_level: 0,
             screen_off: false,
             tz_offset_min: 0,
             last_unix: now_unix,
@@ -209,7 +216,11 @@ impl Game {
     /// The value of `attribute` now: base + level + potential * level / 100 + training.
     pub fn attribute_value(&self, attribute: Attribute) -> u16 {
         let i = attribute.index();
-        attributes::value(self.potential[i], self.level(), self.training[i], 0)
+        let bonus = match self.specialization {
+            Some(s) if s.boosts(attribute) => SPECIALIZATION_BONUS,
+            _ => 0,
+        };
+        attributes::value(self.potential[i], self.level(), self.training[i], bonus)
     }
 
     /// The hit points of a fight: the value of stamina.
@@ -284,7 +295,59 @@ impl Game {
             return false;
         }
         self.stage = Stage::Murloc;
+        // a new stage, a clean slate: the mistakes now count for the specialization
+        self.care_mistakes = 0;
         true
+    }
+
+    /// The murloc may specialize now: a murloc, not specialized, awake, old enough (a level more
+    /// per care mistake since evolving) and every need at 40 or more.
+    pub fn can_specialize(&self) -> bool {
+        self.stage == Stage::Murloc
+            && self.specialization.is_none()
+            && !self.sleeping
+            && u32::from(self.level()) >= SPECIALIZATION_LEVEL + self.care_mistakes
+            && self.needs.lowest() >= EVOLVE_MIN_NEED
+    }
+
+    /// The specializations offered now, strongest pair first: those within
+    /// [`SPECIALIZATION_CHOICE_PERCENT`] percent of the best pair sum. `None` when it is not time,
+    /// or when the player put it off at this level ("later").
+    pub fn specialization_offer(&self) -> Option<Offer> {
+        if !self.can_specialize() || self.level() <= self.specialization_declined_level {
+            return None;
+        }
+        let sum = |s: Specialization| {
+            let (a, b) = s.pair();
+            u32::from(self.attribute_value(a)) + u32::from(self.attribute_value(b))
+        };
+        let mut ranked = Specialization::ALL;
+        // strongest first; equal sums keep the order of the list (the index breaks the tie)
+        ranked.sort_unstable_by_key(|&s| (core::cmp::Reverse(sum(s)), s.index()));
+        let best = sum(ranked[0]);
+        let mut choices = [None; 3];
+        for (slot, s) in choices.iter_mut().zip(ranked) {
+            if sum(s) * 100 >= best * (100 - SPECIALIZATION_CHOICE_PERCENT) {
+                *slot = Some(s);
+            }
+        }
+        Some(Offer::new(choices))
+    }
+
+    /// Choose a specialization (a tap by the player). False if it is not offered now.
+    pub fn specialize(&mut self, choice: Specialization) -> bool {
+        match self.specialization_offer() {
+            Some(offer) if offer.contains(choice) => {
+                self.specialization = Some(choice);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// "Later": the offer comes back at the next level.
+    pub fn decline_specialization(&mut self) {
+        self.specialization_declined_level = self.level();
     }
 
     /// "Keep form": the offer comes back at the next level.
@@ -513,3 +576,15 @@ fn drop_to(v: u8, d: u8, floor: u8) -> u8 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl Game {
+    /// For a test: try a specialization that is not in the offer.
+    pub(crate) fn specialize_unoffered_for_test(&mut self) -> bool {
+        // sleeping makes every offer vanish, so any choice is outside the offer
+        let was = core::mem::replace(&mut self.sleeping, true);
+        let ok = self.specialize(Specialization::Oracle);
+        self.sleeping = was;
+        ok
+    }
+}

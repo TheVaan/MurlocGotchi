@@ -8,6 +8,14 @@ pub const XP_TIME_MINUTES: u32 = 15;
 pub const XP_PER_TIME: u32 = 1;
 pub const MAX_LEVEL: u8 = 100;
 
+// Specialization (`docs/planung/10-spielwerte-phase-2.md`, section 4).
+/// The level at which a murloc may specialize; each care mistake since evolving adds one level.
+pub const SPECIALIZATION_LEVEL: u32 = 10;
+/// The two attributes of the chosen specialization get this flat bonus on their value.
+pub const SPECIALIZATION_BONUS: u16 = 10;
+/// Specializations within this many percent of the strongest pair sum are offered as a choice.
+pub const SPECIALIZATION_CHOICE_PERCENT: u32 = 10;
+
 // Attributes (`docs/planung/10-spielwerte-phase-2.md`, section 3).
 pub const ATTRIBUTE_COUNT: usize = 5;
 /// The base every attribute value starts from (our own; TP takes it from a species table).
