@@ -47,7 +47,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{preload_paths, App, Assets, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{preload_paths, App, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -137,6 +137,19 @@ pub(crate) fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Resul
         y += h;
     }
     Ok(())
+}
+
+/// How often the battery is read. The power chip must not be asked more than about every 2 s (the
+/// panel flickers), and the charge hardly changes in ten.
+const BATTERY_MS: u64 = 10_000;
+
+/// The charge and charging state, or `None` without a battery (running from USB alone) or when the
+/// chip does not answer.
+fn read_battery<I2C: I2c>(pmu: &mut Axp2101<I2C>) -> Option<Battery> {
+    if !pmu.battery_present().ok()? {
+        return None;
+    }
+    Some(Battery { percent: pmu.battery_percent().ok()?, charging: pmu.is_charging().unwrap_or(false) })
 }
 
 fn unix_at(base_unix: u64, base_ms: u64, ms: u64) -> u64 {
@@ -252,6 +265,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     let mut last_sig: Option<u64> = None;
     let mut last_anim_ms = 0u64;
     let mut last_clock_ms = 0u64;
+    let mut last_battery_ms: Option<u64> = None;
 
     // Statistics for the log line.
     let (mut full_frames, mut part_frames, mut render_us, mut flush_us) = (0u32, 0u32, 0u64, 0u64);
@@ -449,6 +463,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                         seen_edges = touch::edges();
                         last_touch_ms = wake_ms;
                         last_clock_ms = wake_ms;
+                        last_battery_ms = None; // read the battery again right away
                         last_sig = None; // draw everything again
                         sleeps += 1;
                         continue;
@@ -524,6 +539,12 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             }
             let events = app.update(unix_at(base_unix, base_ms, ms), ms, &mut rng);
             apply!(events);
+        }
+
+        // --- the battery: read every few seconds; the screen shows it ---
+        if last_battery_ms.is_none_or(|t| ms.saturating_sub(t) >= BATTERY_MS) {
+            last_battery_ms = Some(ms);
+            app.set_battery(read_battery(&mut b.pmu));
         }
 
         // --- saving: a few seconds after a change, and at least every five minutes ---
@@ -602,7 +623,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             let mut line = Line::new();
             let _ = write!(
                 line,
-                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} sleeps={} dim={} saved={} (write {}us, longest {}us, errors {}, last {}, seq {}) fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({}) start=[{}] {}\r\n",
+                "game {:?} unix={} full={} (draw {}us flush {}us) part={} (draw {}us flush {}us) loops={} over={} maxloop={}us gest={} sleeps={} dim={} saved={} (write {}us, longest {}us, errors {}, last {}, seq {}) fb_top(y0,20,40,60,80,100)={:04x?} flush_err={} ({}) start=[{}] {} battery={:?}\r\n",
                 app.scene(),
                 unix_at(base_unix, base_ms, ms),
                 full_frames,
@@ -628,6 +649,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 last_flush_err,
                 load_note,
                 selftest_note,
+                app.battery(),
             );
             line.emit();
             pause_ms!(20);
