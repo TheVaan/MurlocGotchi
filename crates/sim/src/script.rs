@@ -196,6 +196,12 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 report.screenshots.push(path);
             }
+            ["battery", "none"] => sim.app.set_battery(None),
+            ["battery", percent, rest @ ..] => match (percent.parse::<u8>(), rest) {
+                (Ok(p), []) if p <= 100 => sim.app.set_battery(Some(murlocgotchi_ui::Battery { percent: p, charging: false })),
+                (Ok(p), ["charging"]) if p <= 100 => sim.app.set_battery(Some(murlocgotchi_ui::Battery { percent: p, charging: true })),
+                _ => return err(line, "battery needs none, or a percentage from 0 to 100 and optionally charging"),
+            },
             ["press", "fish"] => {
                 if !sim.tap_fish() {
                     return err(line, "there is no fish in the air");

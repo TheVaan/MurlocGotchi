@@ -90,6 +90,9 @@ impl Renderer {
                 if let Some(g) = &app.game {
                     self.background(fb, assets, g, now_unix);
                     self.egg(fb, assets, g, now_ms);
+                    if let Some(b) = app.battery() {
+                        b.draw(fb, now_ms);
+                    }
                     draw_label(fb, CENTER_X, 64, tr(lang, Key::TapEgg), 3, WHITE);
                 }
             }
@@ -270,6 +273,10 @@ impl Renderer {
         }
 
         tick();
+
+        if let Some(b) = app.battery() {
+            b.draw(fb, now_ms);
+        }
 
         // stage and level
         let stage = match g.stage {

@@ -929,6 +929,13 @@ fn drawing_only_the_animated_area_gives_the_same_picture_as_drawing_everything()
             }
             _ => {}
         }
+        // the battery runs down, blinking at the end, and is gone at the end of the test
+        match step {
+            60 => r.app.set_battery(Some(Battery { percent: 4, charging: false })),
+            200 => r.app.set_battery(Some(Battery { percent: 18, charging: true })),
+            300 => r.app.set_battery(None),
+            _ => {}
+        }
         if step == 150 {
             let g = r.game_mut();
             g.age_min = 3600;
@@ -1199,4 +1206,57 @@ fn the_two_screens_of_the_notice_look_different_to_the_host() {
     let first = r.app.visual_signature(T0);
     r.tap(NOTICE_BOTTOM);
     assert_ne!(r.app.visual_signature(T0), first, "the host must redraw for the question");
+}
+
+#[test]
+fn the_battery_shows_at_the_top_of_the_main_screen_and_the_egg_in_its_color() {
+    let mut r = Rig::new();
+    r.tap(AREA_OK);
+    r.tap(CLOCK_OK);
+    assert_eq!(r.app.scene(), Scene::Egg);
+    let probe = |r: &Rig| r.render(false).get(BATTERY.x + 4, BATTERY.y + BATTERY.h / 2);
+    for percent in [100u8, 15, 7] {
+        let b = Battery { percent, charging: false };
+        r.app.set_battery(Some(b));
+        assert_eq!(probe(&r), b.color(), "egg, {percent} %");
+    }
+    let mut r = Rig::start_hatched(0);
+    for percent in [100u8, 21, 20, 11, 10, 6] {
+        let b = Battery { percent, charging: false };
+        r.app.set_battery(Some(b));
+        assert_eq!(probe(&r), b.color(), "main screen, {percent} %");
+    }
+    // without a battery (running from USB only) nothing is drawn there
+    r.app.set_battery(None);
+    let bg = probe(&r);
+    r.app.set_battery(Some(Battery { percent: 100, charging: false }));
+    assert_ne!(probe(&r), bg);
+}
+
+#[test]
+fn a_nearly_empty_battery_blinks_and_the_others_stand_still() {
+    let mut r = Rig::start_hatched(0);
+    let area_without = r.app.animated_area(0).unwrap();
+    r.app.set_battery(Some(Battery { percent: 30, charging: false }));
+    assert_eq!(r.app.animated_area(0), Some(area_without), "a healthy battery adds no redraw area");
+    r.app.set_battery(Some(Battery { percent: 5, charging: false }));
+    let area = r.app.animated_area(0).unwrap();
+    assert!(area.contains(BATTERY.x, BATTERY.y) && area.contains(BATTERY.x + BATTERY.w - 1, BATTERY.y + BATTERY.h - 1), "the blinking battery is redrawn");
+    let on = r.render(false).get(BATTERY.x + 4, BATTERY.y + BATTERY.h / 2);
+    r.now_ms += 500;
+    let off = r.render(false).get(BATTERY.x + 4, BATTERY.y + BATTERY.h / 2);
+    assert_ne!(on, off, "it is drawn in one half period and not in the other");
+}
+
+#[test]
+fn a_new_battery_reading_redraws_the_screen() {
+    let mut r = Rig::start_hatched(0);
+    let s0 = r.app.visual_signature(r.now_unix);
+    r.app.set_battery(Some(Battery { percent: 80, charging: false }));
+    let s1 = r.app.visual_signature(r.now_unix);
+    assert_ne!(s0, s1);
+    r.app.set_battery(Some(Battery { percent: 79, charging: false }));
+    assert_ne!(r.app.visual_signature(r.now_unix), s1);
+    r.app.set_battery(Some(Battery { percent: 79, charging: true }));
+    assert_ne!(r.app.visual_signature(r.now_unix), s1);
 }

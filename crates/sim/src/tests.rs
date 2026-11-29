@@ -243,3 +243,26 @@ fn an_unknown_format_state_is_an_error() {
     let e = run_err(&mut s, "format x sideways");
     assert!(e.message.contains("unknown format state"), "{e}");
 }
+
+// ---- the battery indicator ----
+
+#[test]
+fn the_battery_scenario_writes_eleven_pictures_and_the_blinking_ones_differ() {
+    let out = temp_dir("battery");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/battery.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 11);
+    let (a, b) = (std::fs::read(out.join("battery_05_a.png")).unwrap(), std::fs::read(out.join("battery_05_b.png")).unwrap());
+    assert_ne!(a, b, "a blinking battery looks different half a second later");
+    assert_eq!(s.app.battery(), None);
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn a_bad_battery_command_is_an_error() {
+    let mut s = sim();
+    for bad in ["battery", "battery 101", "battery x", "battery 50 full"] {
+        let e = run_err(&mut s, bad);
+        assert!(e.message.contains("battery"), "{bad}: {e}");
+    }
+}

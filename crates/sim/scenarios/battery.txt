@@ -1,0 +1,35 @@
+# The battery indicator at the top: green above 20 %, yellow to 11 %, red to 6 %, blinking red at
+# 5 % and below. Run: sim --script crates/sim/scenarios/battery.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+battery 100
+shot battery_100
+battery 60 charging
+shot battery_60_charging
+battery 21
+shot battery_21
+battery 20
+shot battery_20
+battery 11
+shot battery_11
+battery 10
+shot battery_10
+battery 6
+shot battery_06
+# 5 % and below blinks, half a second shown and half a second hidden: the two pictures differ
+battery 5
+shot battery_05_a
+wait 0.5
+shot battery_05_b
+battery 0
+wait 0.5
+shot battery_00
+battery none
+shot battery_none
