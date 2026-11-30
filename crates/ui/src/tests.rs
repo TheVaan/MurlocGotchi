@@ -2313,3 +2313,7 @@ fn the_choices_of_a_fight_are_three_separate_buttons() {
     // none of them is on a button of the main screen that stays when the fight is left
     assert!(!fight_choice(0).inflate(4).contains(CENTER_X, 120));
 }
+
+// ---- where the texts land, with the built-in font and with a proportional one ----
+
+mod font_layout;

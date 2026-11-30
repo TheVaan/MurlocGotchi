@@ -8,7 +8,8 @@ use murlocgotchi_gen_assets::{generate_all, png};
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::fb::{H, W};
-use murlocgotchi_ui::{App, Assets, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferScreen, TransferView};
+use murlocgotchi_ui::text::Fonts;
+use murlocgotchi_ui::{App, Assets, Bytes, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferScreen, TransferView};
 use std::path::Path;
 
 pub mod script;
@@ -55,6 +56,27 @@ impl Sim {
             unix_offset: 0,
             log: Vec::new(),
         }
+    }
+
+    /// Draw text with the font made of these files (the bytes of `.mgf` version 2 files, one per
+    /// size), instead of what the assets hold. Returns false, and keeps the built-in font, when
+    /// none of them is valid.
+    pub fn use_font(&mut self, files: Vec<Bytes>) -> bool {
+        let fonts = Fonts::from_files(files);
+        let ok = fonts.is_some();
+        self.renderer.use_fonts(fonts);
+        ok
+    }
+
+    /// Draw text with the test font of the generator (proportional, made from the built-in glyphs).
+    pub fn use_test_font(&mut self) {
+        let files = murlocgotchi_gen_assets::testfont::font_files().into_iter().map(|(_, b)| Bytes::new(b)).collect();
+        assert!(self.use_font(files), "the test font is valid");
+    }
+
+    /// Draw text with the built-in font again.
+    pub fn use_builtin_font(&mut self) {
+        self.renderer.use_fonts(None);
     }
 
     pub fn now_ms(&self) -> u64 {

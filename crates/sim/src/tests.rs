@@ -333,3 +333,36 @@ fn the_specialization_scenario_chooses_and_shows_the_attributes() {
     assert!(s.app.game.as_ref().unwrap().specialization.is_some());
     let _ = std::fs::remove_dir_all(&out);
 }
+
+// ---- the font ----
+
+#[test]
+fn the_font_scenario_writes_the_screens_with_the_test_font_and_with_the_built_in_one() {
+    let out = temp_dir("font");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/font.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 9);
+    let read = |n: &str| std::fs::read(out.join(format!("{n}.png"))).unwrap();
+    assert_ne!(read("font_main"), read("builtin_main"), "the font changes the text of the main screen");
+    assert_ne!(read("font_games"), read("builtin_games"));
+    // the same font twice gives the same picture
+    let mut again = sim();
+    let out2 = temp_dir("font2");
+    run(&mut again, include_str!("../scenarios/font.txt"), &out2).unwrap();
+    assert_eq!(read("font_stats"), std::fs::read(out2.join("font_stats.png")).unwrap());
+    let _ = std::fs::remove_dir_all(&out);
+    let _ = std::fs::remove_dir_all(&out2);
+}
+
+#[test]
+fn a_font_folder_without_valid_files_is_an_error_and_the_built_in_font_stays() {
+    let mut s = sim();
+    let dir = temp_dir("nofont");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("f24.mgf"), [1, 2, 3]).unwrap();
+    let e = run_err(&mut s, &format!("font dir {}", dir.display()));
+    assert!(e.message.contains("no valid font"), "{e}");
+    let e = run_err(&mut s, "font dir /nonexistent/for/sure");
+    assert!(e.message.contains("no valid font") || e.message.contains("cannot read"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -137,6 +137,13 @@ impl Renderer {
         self.fonts_read = true;
     }
 
+    /// Draw with this font from now on (`None`: the built-in one), whatever the card holds (for
+    /// the simulator, which has no card).
+    pub fn use_fonts(&mut self, fonts: Option<Fonts>) {
+        self.fonts = fonts.map(Arc::new);
+        self.fonts_read = true;
+    }
+
     /// The pixel sizes of the font in use, empty for the built-in font.
     pub fn font_sizes(&self) -> Vec<u8> {
         self.fonts.as_ref().map(|f| f.sizes()).unwrap_or_default()

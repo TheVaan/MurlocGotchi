@@ -28,6 +28,8 @@
 //! newer-save                 the device at the start with a saved game of a newer version
 //! press notice-top|notice-bottom   the two buttons of that notice and its question
 //! lang de|en
+//! font test|builtin|dir PATH   the font text is drawn with: the generated test font, the built-in one, or the
+//!                            files f16.mgf to f48.mgf of a folder (what the importer made); `shot` shows it
 //! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
 //! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|bag|runes|meditation|games|newer-save|erase-question
 //! expect stage egg|baby|murloc
@@ -40,6 +42,18 @@ use murlocgotchi_ui::layout::*;
 use murlocgotchi_ui::{app::SETTINGS_ROWS, MiniGame, Scene};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+/// The font files `f16.mgf` to `f48.mgf` of a folder (the output of the importer, its `font` folder).
+pub fn load_font_dir(dir: &Path) -> std::io::Result<Vec<murlocgotchi_ui::Bytes>> {
+    let mut files = Vec::new();
+    for size in [16, 24, 32, 48] {
+        let path = dir.join(format!("f{size}.mgf"));
+        if path.exists() {
+            files.push(murlocgotchi_ui::Bytes::new(std::fs::read(path)?));
+        }
+    }
+    Ok(files)
+}
 
 /// The tour through all screens, used when no script is given.
 pub const TOUR: &str = include_str!("../scenarios/tour.txt");
@@ -224,6 +238,16 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 report.screenshots.push(path);
             }
+            ["font", "test"] => sim.use_test_font(),
+            ["font", "builtin"] => sim.use_builtin_font(),
+            ["font", "dir", dir] => match load_font_dir(Path::new(dir)) {
+                Ok(files) => {
+                    if !sim.use_font(files) {
+                        return err(line, format!("no valid font file (f16.mgf to f48.mgf) in {dir}"));
+                    }
+                }
+                Err(e) => return err(line, format!("cannot read {dir}: {e}")),
+            },
             ["battery", "none"] => sim.app.set_battery(None),
             ["battery", percent, rest @ ..] => match (percent.parse::<u8>(), rest) {
                 (Ok(p), []) if p <= 100 => sim.app.set_battery(Some(murlocgotchi_ui::Battery { percent: p, charging: false })),

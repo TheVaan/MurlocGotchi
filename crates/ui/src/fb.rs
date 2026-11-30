@@ -188,6 +188,10 @@ impl<'a> Framebuffer<'a> {
     /// Multiply every pixel of the clip area by `num / den` (darken, for the dimmed picture
     /// behind a menu).
     pub fn dim(&mut self, num: u32, den: u32) {
+        // a text drawn before is only background now (the log forgets it)
+        if let Some(l) = self.log.as_mut() {
+            l.retain(|e| !matches!(e, Logged::Text(_)));
+        }
         let (swap, clip) = (self.swap, self.clip);
         let px = self.px_mut();
         for y in clip.1..clip.3 {
