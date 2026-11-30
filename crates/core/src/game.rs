@@ -275,6 +275,18 @@ impl Game {
         self.stage == Stage::Egg
     }
 
+    /// The murloc is unwell: awake, a need is at the bottom ([`MISTAKE_LIMIT`]) and it has been
+    /// neglected before: [`SICK_MISTAKES`] care mistakes, or every need at zero for
+    /// [`SICK_NEGLECT_MINUTES`] minutes. Derived from the needs and the mistakes, nothing is
+    /// saved: it ends the moment every need is above the limit again (and a sleeping murloc is
+    /// never shown as unwell). It only shows (the stunned look of the UI); it takes nothing away.
+    pub fn is_sick(&self) -> bool {
+        if self.is_egg() || self.sleeping {
+            return false;
+        }
+        self.needs.lowest() <= MISTAKE_LIMIT && (self.care_mistakes >= SICK_MISTAKES || self.neglect_ticks >= SICK_NEGLECT_MINUTES)
+    }
+
     /// The baby may evolve now: old enough (a level more per care mistake), every need at 40 or
     /// more, awake.
     pub fn can_evolve(&self) -> bool {

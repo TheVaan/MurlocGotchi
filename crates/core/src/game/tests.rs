@@ -185,6 +185,77 @@ fn a_mistake_cools_the_bond_but_never_below_one() {
     assert_eq!(g.bond, 1);
 }
 
+// ---- unwell ----
+
+#[test]
+fn a_murloc_is_unwell_with_a_need_at_the_bottom_after_three_mistakes_and_well_again_when_fed() {
+    let mut g = baby();
+    g.needs.food = 5;
+    assert!(!g.is_sick(), "hungry, but never neglected before");
+    g.care_mistakes = SICK_MISTAKES - 1;
+    assert!(!g.is_sick(), "two mistakes are not enough");
+    g.care_mistakes = SICK_MISTAKES;
+    assert!(g.is_sick());
+    g.needs.food = MISTAKE_LIMIT + 1;
+    assert!(!g.is_sick(), "fed above the limit: well again, nothing was saved");
+    g.needs.food = MISTAKE_LIMIT;
+    assert!(g.is_sick(), "the limit itself counts, like for a mistake");
+}
+
+#[test]
+fn every_need_at_zero_for_half_an_hour_makes_it_unwell_even_without_mistakes() {
+    let mut g = baby();
+    g.needs = Needs { food: 0, joy: 0, energy: 0, hygiene: 0 };
+    g.neglect_ticks = SICK_NEGLECT_MINUTES - 1;
+    assert!(!g.is_sick());
+    advance_live(&mut g, MIN, &mut no_poop());
+    assert_eq!(g.neglect_ticks, SICK_NEGLECT_MINUTES);
+    assert!(g.is_sick(), "half an hour with everything at zero, whatever the mistakes");
+    g.needs.food = 60;
+    g.needs.joy = 60;
+    g.needs.energy = 60;
+    g.needs.hygiene = 60;
+    assert!(!g.is_sick(), "fed and washed it is well at once, before the count is over");
+}
+
+#[test]
+fn an_egg_and_a_sleeper_are_never_unwell() {
+    let mut g = baby();
+    g.care_mistakes = SICK_MISTAKES;
+    g.needs.food = 0;
+    assert!(g.is_sick());
+    g.sleeping = true;
+    assert!(!g.is_sick());
+    g.sleeping = false;
+    g.stage = Stage::Egg;
+    assert!(!g.is_sick());
+}
+
+#[test]
+fn a_neglected_baby_gets_sick_by_itself_in_a_few_hours_and_evolving_starts_it_clean() {
+    let mut g = baby();
+    let mut sick_after = None;
+    for minute in 1..=600u32 {
+        advance_live(&mut g, MIN, &mut no_poop());
+        if g.is_sick() {
+            sick_after = Some(minute);
+            break;
+        }
+    }
+    let m = sick_after.expect("ten hours of neglect make it unwell");
+    assert!((60..=240).contains(&m), "{m} minutes");
+    g.needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    assert!(!g.is_sick(), "fed and washed it is well at once");
+    // a clean slate after evolving
+    g.xp = 100 * 40;
+    g.care_mistakes = 5;
+    assert!(g.evolve());
+    assert_eq!(g.care_mistakes, 0);
+    advance_live(&mut g, MIN, &mut no_poop()); // the count of the neglect starts over too
+    g.needs.food = 0;
+    assert!(!g.is_sick());
+}
+
 // ---- sleep ----
 
 #[test]
