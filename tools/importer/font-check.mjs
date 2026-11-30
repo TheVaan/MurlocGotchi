@@ -39,9 +39,8 @@ try {
   page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
   await page.goto(`http://localhost:${port}/import.html`);
   await page.setInputFiles("#folder", fontDir);
+  await page.waitForSelector("#plan:not([hidden])");
   console.log(await page.textContent("#found"));
-  // only the font: take the models off
-  await page.evaluate(() => document.querySelectorAll("#models input[data-model]").forEach((b) => { b.checked = false; }));
   const t0 = Date.now();
   await page.click("#convert");
   await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });

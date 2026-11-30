@@ -1,7 +1,9 @@
 // Runs the importer page in headless Chrome against a wow.export model folder and writes what it
 // makes (the .mgi files and a screenshot of the previews) to an output folder.
 // Usage: node render-check.mjs <model-folder> <out-folder> <importer.wasm>
-// Converts every model of the folder the importer knows (all colors, baby and grown up).
+// Converts every model of the folder the importer knows (all colors, baby and grown up) with the
+// page of the importer (the whole-folder flow of import.html, here with one model folder; for a whole
+// export folder and the comparison with the old flow see folder-check.mjs).
 // Needs Chrome (the path below) and network access (the page loads three.js from unpkg).
 // The model folder holds game files of someone else: keep it and the output outside the repository.
 import { chromium } from "playwright-core";
@@ -40,6 +42,7 @@ try {
   page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
   await page.goto(`http://localhost:${port}/import.html`);
   await page.setInputFiles("#folder", modelDir);
+  await page.waitForSelector("#plan:not([hidden])");
   // MG_BATTLE=1 also makes the fight animations
   if (process.env.MG_BATTLE) await page.check("#battle");
   const t0 = Date.now();
