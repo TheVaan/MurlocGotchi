@@ -9,6 +9,9 @@
 //   to `OPTIONS`, give the slots it switches on `option: "<id>"`, and read the option where the
 //   pictures are made (`pose` in importer.js). The page builds its checkboxes from `OPTIONS`.
 // - A new kind of model (a new stage): add a row to `STAGES`, a rule to `RULES` in import-rules.js.
+// - Texts the page shows (option labels, reasons, notes) are keys in text-import.js, in English and German (i18n.js).
+import { t } from "./i18n.js";
+import "./text-import.js";
 
 /**
  * The skin colors of the game and their fixed numbers (the file `spr/b3idle.mgi` is the pink
@@ -52,8 +55,8 @@ export const ENEMY_KINDS = [
  * the slot tables below (`option: "battle"`) and to the model loader (`accessories`).
  */
 export const OPTIONS = [
-  { id: "accessories", label: "Zubehör (Hut, Stock)", default: false },
-  { id: "battle", label: "Kampf-Animationen (das Spiel nutzt sie noch nicht, etwa 0,6 MB je Farbe)", default: false },
+  { id: "accessories", get label() { return t("opt_accessories"); }, default: false },
+  { id: "battle", get label() { return t("opt_battle"); }, default: false },
 ];
 
 /** The defaults of all options as `{ id: boolean }`. */
@@ -75,7 +78,7 @@ export const STAGES = {
   // clip, so eating is the Stand variation in which the mouth opens, sleeping the last picture of
   // Death (lying on its side, breathing a little) and hatching a growing Stand
   b: {
-    label: "Baby-Murloc",
+    label: "Baby murloc",
     sheet: "creature",
     meta: true,
     bytesPerFrame: 18150,
@@ -99,7 +102,7 @@ export const STAGES = {
   // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
   // (hunched over) is the sad one; no eating clip either (its Stand variation 1 has to do)
   a: {
-    label: "Erwachsener Murloc",
+    label: "Adult murloc",
     sheet: "creature",
     meta: true,
     bytesPerFrame: 14600,
@@ -122,7 +125,7 @@ export const STAGES = {
   // two moments of its hatching clip (Despawn: the lid lifts off). The files are named without a
   // skin: `spr/egg.mgi`, `spr/egg1.mgi`, `spr/egg2.mgi`.
   e: {
-    label: "Ei",
+    label: "Egg",
     sheet: "creature",
     meta: false,
     bytesPerFrame: 41300,
@@ -137,7 +140,7 @@ export const STAGES = {
   // a few. Like the fight animations of the murlocs, the lunge of an attack and the lying of the
   // defeat are `apart` from the standing section, so they do not make the enemy smaller.
   enemy: {
-    label: "Gegner",
+    label: "Enemy",
     sheet: "enemy",
     meta: false,
     bytesPerFrame: 9500,

@@ -43,10 +43,10 @@ try {
   console.log(await page.textContent("#found"));
   const t0 = Date.now();
   await page.click("#convert");
-  await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  await page.waitForFunction(() => /^(Finished|Error)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
   const status = await page.textContent("#status");
   console.log(status, `(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-  if (!status.startsWith("Fertig")) process.exit(2);
+  if (!status.startsWith("Finished")) process.exit(2);
   const made = await page.evaluate(() => [...window.mgResult.files].map(([p, b]) => {
     let s = "";
     for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));

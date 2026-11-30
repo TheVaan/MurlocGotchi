@@ -105,12 +105,12 @@ export function makeZip(files, date = new Date()) {
 export function readZip(zip) {
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   const end = zip.length - 22;
-  if (v.getUint32(end, true) !== 0x06054b50) throw new Error("kein ZIP");
+  if (v.getUint32(end, true) !== 0x06054b50) throw new Error("not a ZIP file");
   const count = v.getUint16(end + 10, true);
   let at = v.getUint32(end + 16, true);
   const out = new Map();
   for (let i = 0; i < count; i++) {
-    if (v.getUint32(at, true) !== 0x02014b50) throw new Error("Zentralverzeichnis kaputt");
+    if (v.getUint32(at, true) !== 0x02014b50) throw new Error("ZIP central directory is broken");
     const crc = v.getUint32(at + 16, true);
     const size = v.getUint32(at + 24, true);
     const nameLength = v.getUint16(at + 28, true);
@@ -118,7 +118,7 @@ export function readZip(zip) {
     const name = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + nameLength));
     const dataAt = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
     const bytes = zip.slice(dataAt, dataAt + size);
-    if (crc32(bytes) !== crc) throw new Error(`${name}: CRC stimmt nicht`);
+    if (crc32(bytes) !== crc) throw new Error(`${name}: CRC does not match`);
     out.set(name, bytes);
     at += 46 + nameLength;
   }

@@ -1,11 +1,18 @@
-// Makes installer/export-guide.html from docs/EXPORT-ANLEITUNG.md, so the page and the document
-// are one text. A small Markdown reader (headings, paragraphs, lists with one nesting level, tables,
+// Makes installer/export-guide.html from the two documents of the guide: docs/EXPORT-GUIDE.en.md (English,
+// the default) and docs/EXPORT-ANLEITUNG.md (German), so the page and the documents are one text. The page holds
+// both, one article per language; installer/i18n.js shows the one of the chosen language.
+// A small Markdown reader (headings, paragraphs, lists with one nesting level, tables,
 // fenced code, bold, italic, code, links) is all the guide needs.
 // Usage: node tools/installer/make-guide.mjs        (writes installer/export-guide.html)
-// installer/test/guide.test.mjs fails when the page is not what this script makes of the document.
+// installer/test/guide.test.mjs fails when the page is not what this script makes of the documents.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TEXTS as COMMON } from "../../installer/text-common.js";
+import { TEXTS as GUIDE } from "../../installer/text-guide.js";
+
+// the texts of the page frame in English (the default language of the page; the script swaps them for German)
+const TEXTS = { en: { ...COMMON.en, ...GUIDE.en } };
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -48,8 +55,8 @@ function renderList(lines, i) {
   return [html + (ordered ? "</ol>" : "</ul>"), i];
 }
 
-/** The body HTML of the document and the list of its `##` headings. */
-export function renderMarkdown(md) {
+/** The body HTML of the document and the list of its `##` headings (`idPrefix` goes in front of every heading id: two languages share a page). */
+export function renderMarkdown(md, idPrefix = "") {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
   const out = [];
   const headings = [];
@@ -69,7 +76,7 @@ export function renderMarkdown(md) {
       const level = m[1].length;
       if (level === 1) title = m[2];
       else {
-        const id = slug(m[2]);
+        const id = idPrefix + slug(m[2]);
         if (level === 2) headings.push({ id, text: m[2] });
         out.push(`<h${level} id="${id}">${inline(m[2])}</h${level}>`);
       }
@@ -115,51 +122,76 @@ const PAGE_CSS = `
   .cta { margin-top: 1.5rem; }
 `;
 
-export function renderPage(md) {
-  const { title, headings, body } = renderMarkdown(md);
-  const toc = `<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">Auf dieser Seite</h2><ol>${headings.map((h) => `<li><a href="#${h.id}">${inline(h.text)}</a></li>`).join("")}</ol></nav>`;
+/** The "on this page" heading of the table of contents, per language (it sits inside the article, so it is static). */
+const TOC_TITLE = { en: "On this page", de: "Auf dieser Seite" };
+
+/** One language of the guide: the article with its table of contents. Only the English one is visible without JavaScript. */
+function renderArticle(lang, md) {
+  const { title, headings, body } = renderMarkdown(md, `${lang}-`);
+  const toc = `<nav class="toc" aria-labelledby="toc-${lang}"><h2 id="toc-${lang}">${TOC_TITLE[lang]}</h2><ol>${headings.map((h) => `<li><a href="#${h.id}">${inline(h.text)}</a></li>`).join("")}</ol></nav>`;
   // the toc goes after the first paragraph block (the introduction), before the first h2
   const at = body.indexOf("<h2 ");
   const withToc = body.slice(0, at) + toc + "\n" + body.slice(at);
+  return `  <article lang="${lang}" data-lang-block="${lang}"${lang === "en" ? "" : " hidden"}>
+<h1>${inline(title)}</h1>
+${withToc}
+  </article>`;
+}
+
+/** The page: `docs` is `{ en: markdown, de: markdown }`. */
+export function renderPage(docs) {
   return `<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Export-Anleitung für MurlocGotchi</title>
+<title>${esc(TEXTS.en.page_title)}</title>
 <link rel="stylesheet" href="site.css">
 <style>${PAGE_CSS}</style>
 </head>
 <body>
-<!-- Generated from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs: change the document, not this page. -->
-<a class="skip" href="#main">Zum Inhalt springen</a>
+<!-- Generated from docs/EXPORT-GUIDE.en.md and docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs: change the documents, not this page. -->
+<a class="skip" href="#main" data-i18n="skip">${esc(TEXTS.en.skip)}</a>
 <main id="main">
   <div class="topbar">
-    <nav aria-label="Schritte">
+    <nav aria-label="${esc(TEXTS.en.nav_label)}" data-i18n-attr="aria-label:nav_label">
       <ol class="stepnav">
-        <li><a href="index.html#flash"><span class="n">1</span>Flashen</a></li>
-        <li><a href="index.html#standard"><span class="n">2</span>Standarddateien</a></li>
-        <li><a href="import.html"><span class="n">3</span>Importieren</a></li>
-        <li><a href="index.html#copy"><span class="n">4</span>Kopieren</a></li>
-        <li class="guide"><a href="export-guide.html" aria-current="page">Export-Anleitung</a></li>
+        <li><a href="index.html#flash"><span class="n">1</span><span data-i18n="nav1">${esc(TEXTS.en.nav1)}</span></a></li>
+        <li><a href="index.html#standard"><span class="n">2</span><span data-i18n="nav2">${esc(TEXTS.en.nav2)}</span></a></li>
+        <li><a href="import.html"><span class="n">3</span><span data-i18n="nav3">${esc(TEXTS.en.nav3)}</span></a></li>
+        <li><a href="index.html#copy"><span class="n">4</span><span data-i18n="nav4">${esc(TEXTS.en.nav4)}</span></a></li>
+        <li class="guide"><a href="export-guide.html" aria-current="page"><span data-i18n="nav_guide">${esc(TEXTS.en.nav_guide)}</span></a></li>
       </ol>
     </nav>
+    <div class="lang" role="group" aria-label="${esc(TEXTS.en.lang_label)}" data-i18n-attr="aria-label:lang_label">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="de">DE</button>
+    </div>
   </div>
-  <article>
-${withToc.replace(/^/, `<h1>${inline(title)}</h1>\n`)}
-  </article>
-  <p class="cta"><a class="btn" href="import.html">Weiter zum Importer</a> <a class="btn secondary" href="index.html">Zurück zum Installer</a></p>
+${renderArticle("en", docs.en)}
+${renderArticle("de", docs.de)}
+  <p class="cta"><a class="btn" href="import.html" data-i18n="cta_import">${esc(TEXTS.en.cta_import)}</a> <a class="btn secondary" href="index.html" data-i18n="cta_back">${esc(TEXTS.en.cta_back)}</a></p>
 </main>
+<script type="module">
+  import { initI18n } from "./i18n.js";
+  import "./text-common.js";
+  import "./text-guide.js";
+  initI18n();
+</script>
 </body>
 </html>
 `;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const DOC = path.join(here, "../../docs/EXPORT-ANLEITUNG.md");
+export const DOC_EN = path.join(here, "../../docs/EXPORT-GUIDE.en.md");
+export const DOC_DE = path.join(here, "../../docs/EXPORT-ANLEITUNG.md");
 export const PAGE = path.join(here, "../../installer/export-guide.html");
 
+/** The page made from the two documents on disk. */
+export const renderPageFromDocs = () => renderPage({ en: fs.readFileSync(DOC_EN, "utf8"), de: fs.readFileSync(DOC_DE, "utf8") });
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  fs.writeFileSync(PAGE, renderPage(fs.readFileSync(DOC, "utf8")));
+  fs.writeFileSync(PAGE, renderPageFromDocs());
   console.log("wrote " + PAGE);
 }

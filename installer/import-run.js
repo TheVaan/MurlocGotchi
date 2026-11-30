@@ -8,6 +8,8 @@
 import { convert, loadEncoder } from "./importer.js";
 import { convertFont, loadFontEncoder } from "./fontimport.js";
 import { estimateItem } from "./import-rules.js";
+import { t } from "./i18n.js";
+import "./text-import.js";
 
 export const HANDLERS = {
   // a creature, the egg or an enemy: the pictures of every slot (importer.js `convert`)
@@ -25,7 +27,7 @@ export const HANDLERS = {
         });
       } catch (e) {
         // the data of the model is damaged or cut short, most of the time
-        throw new Error(`das Modell lässt sich nicht umwandeln (${e?.message ?? e})`);
+        throw new Error(t("err_convert", { message: e?.message ?? e }));
       }
       return { files: one.files, report: one.report, previews: one.previews, missing: one.missing, mouth: one.mouth, model: item.params.model };
     },
@@ -64,7 +66,7 @@ export async function runItems(items, { options, wasmUrl = "importer.wasm", hook
     await hooks.start?.(item, n, todo.length);
     try {
       const handler = handlers[item.handler];
-      if (!handler) throw new Error(`kein Handler „${item.handler}“`);
+      if (!handler) throw new Error(t("err_no_handler", { handler: item.handler }));
       const out = await handler.run(item, {
         options,
         encoder,
