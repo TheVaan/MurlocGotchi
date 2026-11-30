@@ -121,7 +121,9 @@
 
   <p class="footer">
     <span data-i18n="legal"></span>
+    <!-- local-only:begin (tools/installer/build.sh cuts these lines out of a public build, MG_PUBLIC=1) -->
     <span id="console-link" hidden><br><a href="console.html" data-i18n="console_link"></a></span>
+    <!-- local-only:end -->
   </p>
 </main>
 <script>
@@ -275,7 +277,9 @@
 
   const $ = id => document.getElementById(id);
   // the developer console is for the person who builds the game: only a local instance shows the link
-  $("console-link").hidden = !isLocalInstance();
+  // (a public build has no such link at all, see MG_PUBLIC in tools/installer/build.sh)
+  const consoleLink = $("console-link");
+  if (consoleLink) consoleLink.hidden = !isLocalInstance();
   const button = $("usb-copy");
   const canUse = "serial" in navigator && window.isSecureContext;
   button.hidden = !canUse;

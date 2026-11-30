@@ -7,6 +7,7 @@
 # 1. Only file types we make ourselves are allowed (an allow list, so a new type of game file cannot slip through).
 # 2. Typical game formats fail with a clearer message (the list is also in .gitignore).
 # 3. With the second argument: every file under assets/ must be byte for byte one that gen-assets wrote.
+# 4. With MG_PUBLIC=1 (the build that gets published): no developer console and no link to it.
 set -e
 DIST="${1:?usage: check-dist.sh <dist folder> [<gen-assets output folder>]}"
 GENERATED="$2"
@@ -44,6 +45,21 @@ if [ -n "$GENERATED" ] && [ -d "$DIST/assets" ]; then
       FAIL=1
     fi
   done < <(find "$DIST/assets" -type f)
+fi
+
+# 4. The developer console is local only. A public dist must hold neither console.html nor a link to it
+# (a link or a script source naming it); env.js and the texts only mention it in comments, which is fine.
+if [ "${MG_PUBLIC:-}" = "1" ]; then
+  if [ -e "$DIST/console.html" ]; then
+    echo "check-dist: MG_PUBLIC=1 but $DIST/console.html is there (the developer console must not be published)" >&2
+    FAIL=1
+  fi
+  LINKS="$(grep -rEl "[\"'/=]console\.html" "$DIST" --include='*.html' --include='*.js' --include='*.mjs' --include='*.css' --include='*.json' || true)"
+  if [ -n "$LINKS" ]; then
+    echo "check-dist: MG_PUBLIC=1 but these files link to console.html:" >&2
+    echo "$LINKS" >&2
+    FAIL=1
+  fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

@@ -29,6 +29,8 @@ env:
   MG_WASM_TARGET_DIR: /home/runner/mg-wasm-target
   # The alpha number on the installer page: the run number counts up like the local counter.
   MG_ALPHA: ${{ github.run_number }}
+  # The published site has no developer console (installer/console.html) and no link to it; check-dist.sh fails if it does.
+  MG_PUBLIC: "1"
 
 jobs:
   build:
