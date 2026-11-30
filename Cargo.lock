@@ -205,6 +205,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "murlocgotchi-importer-wasm"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "murlocgotchi-assets-format",
+]
+
+[[package]]
 name = "murlocgotchi-sim"
 version = "0.1.0-alpha.1"
 dependencies = [

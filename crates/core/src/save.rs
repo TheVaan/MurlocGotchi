@@ -27,7 +27,7 @@ use crate::time::valid_timezone;
 use crate::values::*;
 
 pub const MAGIC: [u8; 4] = *b"MGSV";
-pub const FORMAT_VERSION: u16 = 1;
+pub const FORMAT_VERSION: u16 = 4;
 const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
@@ -70,6 +70,21 @@ pub enum LoadError {
     NewerVersion(u16),
     /// Only records from versions that can no longer be read exist.
     OlderVersion(u16),
+}
+
+impl LoadError {
+    /// True if the flash holds something that is not a plain "never saved": the host must not
+    /// start a new game over it unasked and must not write until the player agrees (a notice
+    /// offers "play without saving" or "erase"). Only [`LoadError::Empty`] is a safe new game.
+    pub fn keeps_old_save(self) -> bool {
+        !matches!(self, LoadError::Empty)
+    }
+
+    /// True if the notice should say "newer version"; false if the old save is of an older
+    /// version or damaged (the firmware cannot tell those apart for the player any better).
+    pub fn is_newer_version(self) -> bool {
+        matches!(self, LoadError::NewerVersion(_))
+    }
 }
 
 /// A record that was read.
@@ -200,13 +215,17 @@ fn origin_from(i: u8) -> Option<SleepOrigin> {
     }
 }
 
-// ---- payload, version 1 ----
+// ---- payload, version 4 (1 had no experience points, 2 no attributes, 3 no specialization; there are no saves to migrate) ----
 
 fn write_payload(w: &mut Writer, d: &SaveData) {
     let g = &d.game;
     w.u8(stage_index(g.stage));
     w.u8(g.area.index());
     w.u32(g.age_min);
+    w.u32(g.xp);
+    for v in g.potential.iter().chain(g.training.iter()) {
+        w.u8(*v);
+    }
     w.u8(g.needs.food);
     w.u8(g.needs.joy);
     w.u8(g.needs.energy);
@@ -236,14 +255,30 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.u8(s.brightness);
     w.u8(s.volume);
     w.bool(s.sound_on);
+    // (added in version 4, at the end so that the older offsets stay)
+    w.u8(g.specialization.map_or(0, |s| s.index() + 1));
+    w.u8(g.specialization_declined_level);
 }
 
-/// Read a version 1 payload; `None` if it is cut short or holds values the game cannot have.
-fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
+/// Read a payload of version 1 to 4 (the current one); `None` if it is cut short or holds values
+/// the game cannot have. Each version only added fields to the one before (version 2 the
+/// experience points after the age, version 3 the potential and training of the attributes after
+/// them, version 4 the specialization at the end), so one reader serves all: what an old record
+/// lacks is made up as the game would have had it.
+fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
     let mut r = Reader { buf: payload, pos: 0 };
     let stage = stage_from(r.u8()?)?;
     let area = Area::from_index(r.u8()?)?;
     let age_min = r.u32()?;
+    // version 1 had no experience: the time alone gives it (one point per 15 minutes)
+    let xp = if version >= 2 { r.u32()? } else { age_min / 15 };
+    let mut potential = [0u8; ATTRIBUTE_COUNT];
+    let mut training = [0u8; ATTRIBUTE_COUNT];
+    if version >= 3 {
+        for v in potential.iter_mut().chain(training.iter_mut()) {
+            *v = r.u8()?;
+        }
+    }
     let needs = Needs { food: r.u8()?, joy: r.u8()?, energy: r.u8()?, hygiene: r.u8()? };
     let weight = r.u8()?;
     let poops = r.u8()?;
@@ -269,8 +304,17 @@ fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
     let brightness = r.u8()?;
     let volume = r.u8()?;
     let sound_on = r.bool()?;
+    let (specialization_code, specialization_declined_level) = if version >= 4 { (r.u8()?, r.u8()?) } else { (0, 0) };
     if r.pos != payload.len() {
-        return None; // trailing bytes: not a version 1 payload
+        return None; // trailing bytes: not a payload of this version
+    }
+    if version < 3 {
+        // an older murloc has no potential yet: roll it now, from the save itself, so that the same
+        // record always gives the same numbers (nothing is trained, so nothing is lost)
+        let mut dice = crate::rng::XorShift32::new(age_min ^ (last_unix as u32) ^ 0x5EED);
+        for p in potential.iter_mut() {
+            *p = crate::attributes::roll_potential(&mut dice, 0);
+        }
     }
 
     let sane = needs.food <= 100
@@ -287,7 +331,11 @@ fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
         && evolution_declined_level <= MAX_LEVEL
         && neglect_ticks <= NEGLECT_LIMIT
         && valid_timezone(tz_offset_min)
-        && volume <= 100;
+        && volume <= 100
+        && specialization_code <= 3
+        && specialization_declined_level <= MAX_LEVEL
+        && potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p))
+        && potential.iter().zip(training.iter()).all(|(p, t)| *t <= crate::attributes::training_cap(*p));
     if !sane {
         return None;
     }
@@ -296,12 +344,17 @@ fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
             stage,
             area,
             age_min,
+            xp,
+            potential,
+            training,
             needs,
             weight,
             poops,
             sleeping,
             sleep_origin,
             skin,
+            skin_pool: SKIN_POOL_ALL,
+            skin_chosen: false,
             favorite_food,
             favorite_known,
             egg_taps,
@@ -314,6 +367,8 @@ fn read_payload_v1(payload: &[u8]) -> Option<SaveData> {
             best_streak,
             last_care_day,
             evolution_declined_level,
+            specialization: specialization_code.checked_sub(1).and_then(crate::specialization::Specialization::from_index),
+            specialization_declined_level,
             screen_off,
             tz_offset_min,
             last_unix,
@@ -369,7 +424,7 @@ pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
     let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
     // Migration: one reader per version, all producing the current `SaveData`.
     let data = match version {
-        FORMAT_VERSION => read_payload_v1(payload).ok_or(DecodeError::Invalid)?,
+        1..=FORMAT_VERSION => read_payload(payload, version).ok_or(DecodeError::Invalid)?,
         v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
         v => return Err(DecodeError::OlderVersion(v)),
     };

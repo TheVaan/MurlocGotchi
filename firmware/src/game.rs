@@ -47,7 +47,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{preload_paths, App, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{installed_skins, preload_paths, preload_plan, preload_rare, App, Scene, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -139,6 +139,9 @@ pub(crate) fn flush_full(disp: &mut Display, audio: &mut Option<Audio>) -> Resul
     Ok(())
 }
 
+/// A file that can wait is loaded after the player has not touched the screen for this long.
+const LAZY_QUIET_MS: u64 = 400;
+
 /// How often the battery is read. The power chip must not be asked more than about every 2 s (the
 /// panel flickers), and the charge hardly changes in ten.
 const BATTERY_MS: u64 = 10_000;
@@ -205,22 +208,34 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         Ok(l) => alloc::format!("loaded seq {} from slot {}", l.seq, l.slot),
         Err(LoadError::Empty) => alloc::string::String::from("nothing saved: new game"),
         Err(LoadError::NewerVersion(v)) => alloc::format!("save of a newer version ({v}): notice, nothing is written unless the player erases it"),
-        Err(e) => alloc::format!("save not usable ({e:?}): new game"),
+        Err(e) => alloc::format!("save not readable ({e:?}): notice, nothing is written unless the player erases it"),
     };
     let mut app = match found {
         Ok(l) => App::with_game(l.data.game, l.data.settings),
         // a save of a newer version: language, then the choice to play without saving or erase it
         Err(LoadError::NewerVersion(_)) => App::newer_save_start(Settings::default()),
+        // a save of an older version or a damaged one: never replaced silently, the same choice
+        // with its own wording
+        Err(e) if e.keeps_old_save() => App::unreadable_save_start(Settings::default()),
         // nothing saved: the very first start, the language is asked first
         Err(_) => App::first_start(Settings::default()),
     };
+    // Only the skin colors that are on the card can hatch (a card with all of them: any of them).
+    app.set_skin_pool(installed_skins(&assets));
+    app.refresh_creature_meta(&assets);
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
+    // Files that can wait (the other animations of the stage): loaded one by one when the game
+    // has time, so a change of stage does not stall it for long. After the start these are the rare
+    // ones that the preload left out (the stunned look, the evolve animation, the grown-up form),
+    // without those the meta file says the creature does not have.
+    let mut lazy_files: alloc::vec::Vec<alloc::string::String> = preload_rare(app.game.as_ref(), &assets);
+    lazy_files.retain(|p| !app.creature_meta().says_missing(p));
     // The rune keeps pulsing while the files are read: the card reports after every piece it reads.
     let mut preload_ms = {
         let t = Instant::now();
         let mut last_frame_ms = 0u64;
-        assets.prefetch_with(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str), &mut || {
+        assets.prefetch_with(preload_paths(app.game.as_ref(), &assets).iter().map(alloc::string::String::as_str), &mut || {
             let ms = now_ms();
             if ms.saturating_sub(last_frame_ms) >= LOADING_FRAME_MS {
                 last_frame_ms = ms;
@@ -235,6 +250,10 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         t.elapsed().as_millis()
     };
     drop(loading);
+    // The proportional font of the card, if the card has font files (the preload read them): from
+    // here on all text is drawn with it. Without files nothing changes, the built-in font stays.
+    renderer.load_fonts(&assets);
+    sd_note.push_str(&alloc::format!("; font {:?}", renderer.font_sizes()));
     let start_events = {
         let ms = now_ms();
         let events = app.resume(b.boot_unix, ms, &mut rng);
@@ -353,7 +372,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     macro_rules! save_now {
         () => {{
             if !store.writable() {
-                // a save of a newer version stays untouched: playing without saving
+                // an unreadable save (newer, older, damaged) stays untouched: playing without saving
                 save_pending = false;
                 last_save_ms = now_ms();
             } else if let Some(game) = app.game.as_ref() {
@@ -386,7 +405,14 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         let unix = unix_at(base_unix, base_ms, ms);
 
         // --- the computer wants to copy files to the card over USB ---
-        if let Some((files, bytes)) = b.usb.poll_hello() {
+        let hello = b.usb.poll_hello();
+        // --- a line of the developer console (level 5, xp 500 ...): the answer goes back as text ---
+        while let Some(line) = b.usb.take_console() {
+            let (answer, events) = app.console(&line);
+            crate::usb_transfer::reply(&answer);
+            apply!(events);
+        }
+        if let Some((files, bytes)) = hello {
             save_now!();
             dimmed = false;
             let _ = b.disp.set_brightness(app.settings.brightness);
@@ -561,8 +587,16 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         if key != preload_key {
             preload_key = key;
             let t = Instant::now();
-            assets.prefetch(preload_paths(app.game.as_ref()).iter().map(alloc::string::String::as_str));
+            let (now, later) = preload_plan(app.game.as_ref(), &assets);
+            assets.prefetch(now.iter().map(alloc::string::String::as_str));
+            lazy_files = later;
+            app.refresh_creature_meta(&assets);
+            lazy_files.retain(|p| !app.creature_meta().says_missing(p));
             preload_ms = t.elapsed().as_millis();
+            // a hatching animation must not run out while the pictures load
+            if preload_ms > 100 {
+                app.restart_hatch(now_ms());
+            }
             last_sig = None;
         }
         let unix = unix_at(base_unix, base_ms, ms);
@@ -615,6 +649,12 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
                 last_anim_ms = ms;
                 app.mark_drawn();
             }
+        }
+
+        // --- one of the files that can wait, when nothing is going on ---
+        if !lazy_files.is_empty() && ms.saturating_sub(last_touch_ms) >= LAZY_QUIET_MS && idle_audio && matches!(app.scene(), Scene::Main | Scene::Egg) {
+            let path = lazy_files.remove(0);
+            assets.prefetch([path.as_str()]);
         }
 
         // --- a status line every few seconds (timings are averages in microseconds) ---

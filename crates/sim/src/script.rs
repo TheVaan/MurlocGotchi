@@ -12,6 +12,12 @@
 //! format NAME ask|working|done|failed|toosmall [PERCENT]   write NAME.png: the SD card format question or its progress
 //! tap X Y                    tap a pixel
 //! press fish                tap the middle of the fish that is in the air (an error if there is none)
+//! press game-bag|game-fishing|game-runes|game-meditation|games-back   a row of the list of games
+//! press fight|fight-attack|fight-defend|fight-flee   the sword on the main screen, the three choices of a fight
+//! press bag                 tap the middle of the punching bag as it hangs now (an error outside that game)
+//! press rune                tap the rune the rune game wants next (an error if it is not the player's turn)
+//! press rune-wrong          tap a rune that is not the next one
+//! press beat                tap the middle of the screen (the meditation counts the time of the tap)
 //! swipe left|right|up|down
 //! wait SECONDS               let time pass (fractions allowed), animations move on
 //! advance DURATION           let time pass while the device runs: 90s 30m 24h 2d
@@ -22,18 +28,36 @@
 //! newer-save                 the device at the start with a saved game of a newer version
 //! press notice-top|notice-bottom   the two buttons of that notice and its question
 //! lang de|en
-//! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
-//! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|newer-save|erase-question
+//! font test|builtin|dir PATH   the font text is drawn with: the generated test font, the built-in one, or the
+//!                            files f16.mgf to f48.mgf of a folder (what the importer made); `shot` shows it
+//! meta b0|a0|... LINE; LINE ...  lay a meta file over the creature of that stage letter and skin (the lines
+//!                            of `ui::creature_meta`, divided by `;`, e.g. `meta b0 head 118 60; feet 120 218`);
+//!                            `meta b0 none` takes it away
+//! set food|joy|energy|hygiene|poops|weight|age|favorite|skin|xp|mistakes|neglect N ...   change the game directly
+//! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|bag|runes|meditation|games|newer-save|erase-question
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
+//! expect pose idle|eat|play|sleep|sad|sick|evolve
 //! ```
 use crate::Sim;
 use murlocgotchi_core::{Language, Stage};
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::layout::*;
-use murlocgotchi_ui::{app::SETTINGS_ROWS, Scene};
+use murlocgotchi_ui::{app::SETTINGS_ROWS, MiniGame, Scene};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+/// The font files `f16.mgf` to `f48.mgf` of a folder (the output of the importer, its `font` folder).
+pub fn load_font_dir(dir: &Path) -> std::io::Result<Vec<murlocgotchi_ui::Bytes>> {
+    let mut files = Vec::new();
+    for size in [16, 24, 32, 48] {
+        let path = dir.join(format!("f{size}.mgf"));
+        if path.exists() {
+            files.push(murlocgotchi_ui::Bytes::new(std::fs::read(path)?));
+        }
+    }
+    Ok(files)
+}
 
 /// The tour through all screens, used when no script is given.
 pub const TOUR: &str = include_str!("../scenarios/tour.txt");
@@ -85,8 +109,16 @@ fn target(name: &str) -> Option<Rect> {
         "egg" => SCREEN,
         "feed" => action_icon(0),
         "play" => action_icon(1),
-        "game-fishing" => games_row(0),
-        "games-back" => games_row(murlocgotchi_ui::MiniGame::ALL.len()),
+        "game-bag" => games_row(MiniGame::Bag.index()),
+        "game-fishing" => games_row(MiniGame::Fishing.index()),
+        "game-runes" => games_row(MiniGame::Runes.index()),
+        "game-meditation" => games_row(MiniGame::Meditation.index()),
+        "games-back" => games_row(MiniGame::ALL.len()),
+        "beat" => SCREEN,
+        "fight" => FIGHT_BUTTON,
+        "fight-attack" => fight_choice(0),
+        "fight-defend" => fight_choice(1),
+        "fight-flee" => fight_choice(2),
         "bath" => action_icon(2),
         "light" => action_icon(3),
         "evolve" => EVOLVE_BUTTON,
@@ -94,7 +126,12 @@ fn target(name: &str) -> Option<Rect> {
         "creature" => CREATURE_BODY,
         "menu-clock" => menu_row(0),
         "menu-settings" => menu_row(1),
-        "menu-close" => menu_row(2),
+        "menu-stats" => menu_row(2),
+        "menu-close" => menu_row(3),
+        "spec-0" => specialize_row(0),
+        "spec-1" => specialize_row(1),
+        "spec-2" => specialize_row(2),
+        "spec-later" => specialize_row(3),
         "clock-ok" => CLOCK_OK,
         "zone-minus" => CLOCK_TZ_MINUS,
         "zone-plus" => CLOCK_TZ_PLUS,
@@ -130,9 +167,15 @@ fn scene_name(s: Scene) -> &'static str {
         Scene::Feed => "feed",
         Scene::Menu => "menu",
         Scene::Settings => "settings",
+        Scene::Specialize => "specialize",
+        Scene::Stats => "stats",
         Scene::SetClock { .. } => "clock",
         Scene::Games => "games",
         Scene::Fishing => "fishing",
+        Scene::Bag => "bag",
+        Scene::Runes => "runes",
+        Scene::Meditation => "meditation",
+        Scene::Battle => "battle",
         Scene::NewerSave { confirm: false } => "newer-save",
         Scene::NewerSave { confirm: true } => "erase-question",
     }
@@ -199,6 +242,16 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 report.screenshots.push(path);
             }
+            ["font", "test"] => sim.use_test_font(),
+            ["font", "builtin"] => sim.use_builtin_font(),
+            ["font", "dir", dir] => match load_font_dir(Path::new(dir)) {
+                Ok(files) => {
+                    if !sim.use_font(files) {
+                        return err(line, format!("no valid font file (f16.mgf to f48.mgf) in {dir}"));
+                    }
+                }
+                Err(e) => return err(line, format!("cannot read {dir}: {e}")),
+            },
             ["battery", "none"] => sim.app.set_battery(None),
             ["battery", percent, rest @ ..] => match (percent.parse::<u8>(), rest) {
                 (Ok(p), []) if p <= 100 => sim.app.set_battery(Some(murlocgotchi_ui::Battery { percent: p, charging: false })),
@@ -208,6 +261,16 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
             ["press", "fish"] => {
                 if !sim.tap_fish() {
                     return err(line, "there is no fish in the air");
+                }
+            }
+            ["press", "bag"] => {
+                if !sim.tap_bag() {
+                    return err(line, "the punching bag game is not running");
+                }
+            }
+            ["press", which @ ("rune" | "rune-wrong")] => {
+                if !sim.tap_rune(*which == "rune") {
+                    return err(line, "it is not the player's turn in the rune game");
                 }
             }
             ["press", name] => match target(name) {
@@ -247,8 +310,14 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                 }
                 sim.set_unix(target);
             }
-            ["newer-save"] => sim.app = murlocgotchi_ui::App::newer_save_start(sim.app.settings),
-            ["first-start"] => sim.app = murlocgotchi_ui::App::first_start(sim.app.settings),
+            ["newer-save"] => {
+                sim.app = murlocgotchi_ui::App::newer_save_start(sim.app.settings);
+                sim.app.set_skin_pool(murlocgotchi_ui::installed_skins(sim.assets.as_ref()));
+            }
+            ["first-start"] => {
+                sim.app = murlocgotchi_ui::App::first_start(sim.app.settings);
+                sim.app.set_skin_pool(murlocgotchi_ui::installed_skins(sim.assets.as_ref()));
+            }
             ["screen", state @ ("on" | "off")] => sim.set_screen_off(*state == "off"),
             ["lang", l @ ("de" | "en")] => sim.app.settings.language = if *l == "de" { Language::De } else { Language::En },
             ["set", rest @ ..] if !rest.is_empty() && rest.len() % 2 == 0 => {
@@ -264,10 +333,38 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                         "poops" => g.poops = b.min(3),
                         "weight" => g.weight = b.min(100),
                         "age" => g.age_min = n,
+                        "xp" => g.xp = n,
                         "favorite" => g.favorite_food = b.min(2),
-                        "skin" => g.skin = b.min(1),
+                        "skin" => g.skin = b.min(murlocgotchi_core::values::SKIN_COUNT - 1),
+                        "mistakes" => g.care_mistakes = n,
+                        "neglect" => g.neglect_ticks = b.min(murlocgotchi_core::values::NEGLECT_LIMIT),
                         other => return err(line, format!("cannot set {other}")),
                     }
+                }
+            }
+            ["meta", id, rest @ ..] if id.len() == 2 && id.starts_with(['a', 'b']) && id.as_bytes()[1].is_ascii_digit() && !rest.is_empty() => {
+                if *rest == ["none"] {
+                    sim.set_meta(id, None);
+                } else {
+                    let text = rest.join(" ");
+                    let lines: Vec<&str> = text.split(';').map(str::trim).filter(|l| !l.is_empty()).collect();
+                    sim.set_meta(id, Some(&lines));
+                }
+            }
+            ["expect", "pose", value] => {
+                use murlocgotchi_ui::Pose;
+                let pose = sim.app.pose(sim.now_ms()).0;
+                let name = match pose {
+                    Pose::Idle => "idle",
+                    Pose::Eat => "eat",
+                    Pose::Play => "play",
+                    Pose::Sleep => "sleep",
+                    Pose::Sad => "sad",
+                    Pose::Sick => "sick",
+                    Pose::Evolve => "evolve",
+                };
+                if name != *value {
+                    return err(line, format!("expected pose {value}, but it is {name}"));
                 }
             }
             ["expect", what, value] => {

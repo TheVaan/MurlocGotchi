@@ -9,6 +9,7 @@ enum Seen {
     File(Vec<u8>, bool),
     Done,
     Abort,
+    Console(String),
     Bad,
 }
 
@@ -37,6 +38,7 @@ fn run(bytes: &[u8], pieces: &[usize]) -> Vec<Seen> {
                     Event::End { crc_ok } => seen.push(Seen::File(core::mem::take(&mut file), crc_ok)),
                     Event::Done => seen.push(Seen::Done),
                     Event::Abort => seen.push(Seen::Abort),
+                    Event::Console(line) => seen.push(Seen::Console(line)),
                     Event::BadLine => seen.push(Seen::Bad),
                 }
             }
@@ -139,14 +141,14 @@ fn a_bad_path_or_size_is_a_bad_line_and_no_data_is_expected() {
 #[test]
 fn the_hello_needs_sensible_numbers() {
     assert_eq!(run(b"MGXFER1 69 6600000\n", &[5]), vec![Seen::Hello(69, 6_600_000)]);
-    for line in ["MGXFER1", "MGXFER1 1", "MGXFER1 a b", "MGXFER1 1001 5", "MGXFER1 5 67108865", "MGXFER1 1 2 3", "MGXFER2 1 2", "mgxfer1 1 2", "MGXFER1 99999999999 1"] {
+    for line in ["MGXFER1", "MGXFER1 1", "MGXFER1 a b", "MGXFER1 1001 5", "MGXFER1 5 67108865", "MGXFER1 1 2 3", "MGXFER2 1 2", "Mgxfer1 1 2", "MGXFER1 99999999999 1"] {
         assert_eq!(run(alloc::format!("{line}\n").as_bytes(), &[4]), vec![Seen::Bad], "{line}");
     }
 }
 
 #[test]
 fn garbage_before_the_first_command_does_not_get_in_the_way() {
-    let mut bytes = b"\x00\xff\x1b[0mI (123) some log line\r\nboot: ESP-IDF\n".to_vec();
+    let mut bytes = b"\x00\xff\x1b[0mI (123) some log line\r\nBoot: ESP-IDF\n".to_vec();
     bytes.extend(b"MGXFER1 1 5\r\n"); // a line break with \r is fine
     bytes.extend(put("bg/a0d.mgi", b"hello"));
     let seen = run(&bytes, &[6]);
@@ -161,9 +163,13 @@ fn a_line_that_is_too_long_is_one_bad_line_and_the_next_one_works() {
     bytes.extend(b"DONE\n");
     assert_eq!(run(&bytes, &[50]), vec![Seen::Bad, Seen::Done]);
     // exactly the longest allowed line is looked at (and is no command here)
-    let mut bytes = vec![b'a'; MAX_LINE];
+    let mut bytes = vec![b'A'; MAX_LINE];
     bytes.push(b'\n');
     assert_eq!(run(&bytes, &[MAX_LINE + 1]), vec![Seen::Bad]);
+    // the longest line of lowercase text is a console line
+    let mut bytes = vec![b'a'; MAX_LINE];
+    bytes.push(b'\n');
+    assert_eq!(run(&bytes, &[MAX_LINE + 1]), vec![Seen::Console("a".repeat(MAX_LINE))]);
 }
 
 #[test]
@@ -204,4 +210,36 @@ fn the_parser_reports_its_crc_and_whether_it_is_inside_a_file() {
         }
     }
     assert!(in_file_seen);
+}
+
+#[test]
+fn a_lowercase_text_line_is_for_the_console_and_does_not_disturb_a_transfer() {
+    let mut bytes = b"level 5\r\n".to_vec();
+    bytes.extend_from_slice(b"MGXFER1 1 3\n");
+    bytes.extend_from_slice(&put("bg/a0d.mgi", b"abc"));
+    bytes.extend_from_slice(b"xp 500\nDONE\n");
+    for pieces in [&[1usize][..], &[7], &[100]] {
+        assert_eq!(
+            run(&bytes, pieces),
+            vec![
+                Seen::Console(String::from("level 5")),
+                Seen::Hello(1, 3),
+                Seen::Put(String::from("bg/a0d.mgi"), 3),
+                Seen::File(b"abc".to_vec(), true),
+                Seen::Console(String::from("xp 500")),
+                Seen::Done,
+            ],
+            "{pieces:?}"
+        );
+    }
+}
+
+#[test]
+fn only_plain_lowercase_text_counts_as_a_console_line() {
+    // capitals are the protocol (unknown ones are bad lines), control bytes and a leading digit are noise
+    assert_eq!(run(b"WHAT is this\n", &[4]), vec![Seen::Bad]);
+    assert_eq!(run(b"5 is a digit\n", &[4]), vec![Seen::Bad]);
+    assert_eq!(run(b"level \x01\n", &[4]), vec![Seen::Bad]);
+    assert_eq!(run(&[b'l', 0xC3, 0xA4, 10], &[4]), vec![Seen::Bad]);
+    assert_eq!(run(b"help  \n", &[4]), vec![Seen::Console(String::from("help"))]);
 }

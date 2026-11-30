@@ -1,0 +1,106 @@
+# Builds the web installer (installer/dist, the same as tools/installer/build.sh makes locally)
+# and publishes it on GitHub Pages: https://thevaan.github.io/MurlocGotchi/
+# One-time setup in the repository: Settings -> Pages -> Source: "GitHub Actions" (docs/INSTALLATION.md).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a running one is not cancelled half way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Pinned tool versions. The Xtensa Rust toolchain version is the one of `rustc +esp --version`
+  # (a nightly 1.97.0), espup is the installer of that toolchain, espflash makes the image.
+  ESPUP_VERSION: v0.19.0
+  ESP_RUST_VERSION: 1.97.0.0
+  ESPFLASH_VERSION: v4.7.0
+  # Where tools/installer/build.sh puts its cargo output (cached below) and the site.
+  MG_TARGET_DIR: /home/runner/mg-target
+  MG_WASM_TARGET_DIR: /home/runner/mg-wasm-target
+  # The alpha number on the installer page: the run number counts up like the local counter.
+  MG_ALPHA: ${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install the Xtensa Rust toolchain (espup)
+        env:
+          # espup asks the GitHub API for the versions of its parts; the token avoids the rate limit
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -o "$HOME/.cargo/bin/espup" "https://github.com/esp-rs/espup/releases/download/${ESPUP_VERSION}/espup-x86_64-unknown-linux-gnu"
+          chmod +x "$HOME/.cargo/bin/espup"
+          espup --version
+          # writes ~/export-esp.sh (LIBCLANG_PATH and the PATH of the Xtensa GCC), which build.sh sources like on the dev machine
+          espup install --targets esp32s3 --toolchain-version "$ESP_RUST_VERSION" --export-file "$HOME/export-esp.sh"
+          rustc +esp --version
+
+      - name: Install espflash and the WebAssembly target
+        run: |
+          curl -fsSL -o espflash.zip "https://github.com/esp-rs/espflash/releases/download/${ESPFLASH_VERSION}/espflash-x86_64-unknown-linux-gnu.zip"
+          unzip -o espflash.zip espflash -d "$HOME/.cargo/bin"
+          chmod +x "$HOME/.cargo/bin/espflash"
+          espflash --version
+          rustup target add wasm32-unknown-unknown --toolchain stable
+
+      # The firmware needs core and alloc built for Xtensa (build-std) and all its dependencies: the
+      # biggest part of the build time. The key follows the lock files, so a change of the code only
+      # recompiles the workspace crates; the toolchain version is part of the key.
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ env.MG_TARGET_DIR }}
+            ${{ env.MG_WASM_TARGET_DIR }}
+          key: pages-${{ runner.os }}-esp${{ env.ESP_RUST_VERSION }}-${{ hashFiles('Cargo.lock', 'firmware/Cargo.lock', 'firmware/rust-toolchain.toml', 'firmware/.cargo/config.toml') }}
+          restore-keys: |
+            pages-${{ runner.os }}-esp${{ env.ESP_RUST_VERSION }}-
+
+      - name: Build the installer (firmware, importer, placeholder assets, static files)
+        run: bash tools/installer/build.sh
+
+      # build.sh runs this check at its end already; once more as its own step, so it shows in the log
+      # of the run and still guards the upload if build.sh is ever changed.
+      - name: Check that the site holds no game files
+        run: bash tools/installer/check-dist.sh installer/dist assets/build
+
+      - name: Check the firmware image and the manifest
+        run: |
+          size=$(stat -c %s installer/dist/murlocgotchi-firmware.bin)
+          echo "firmware image: $size bytes (the saved game starts at 4194304)"
+          test "$size" -lt 4194304
+          python3 -c "import json; m = json.load(open('installer/dist/manifest.json')); print(m['version']); assert m['builds'][0]['parts'][0]['offset'] == 0"
+          cat installer/dist/build-commit.txt
+
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: installer/dist
+
+  deploy:
+    # A manual run on another branch only builds (a test of the workflow); only main is published.
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1

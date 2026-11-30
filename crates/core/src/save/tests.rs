@@ -20,6 +20,11 @@ fn sample() -> SaveData {
     g.caress().unwrap();
     g.set_timezone(-330).unwrap();
     g.screen_off = true;
+    // every attribute different, so a mix-up of the fields would show
+    g.potential = [8, 12, 20, 25, 31];
+    g.training = [3, 0, 40, 77, 100];
+    g.specialization = Some(crate::specialization::Specialization::Tidehunter);
+    g.specialization_declined_level = 12;
     SaveData {
         game: g,
         settings: Settings { language: Language::En, brightness: 90, volume: 35, sound_on: false },
@@ -83,6 +88,7 @@ fn every_stage_origin_area_and_language_survives_the_roundtrip() {
 fn extreme_values_survive() {
     let mut d = sample();
     d.game.age_min = u32::MAX;
+    d.game.xp = u32::MAX;
     d.game.care_mistakes = u32::MAX;
     d.game.last_unix = u64::MAX;
     d.game.streak = u16::MAX;
@@ -150,21 +156,29 @@ fn every_single_bit_flip_is_detected() {
 #[test]
 fn an_intact_record_with_impossible_values_is_refused() {
     let base = encoded(&sample(), 1);
-    // (payload offset, bad value)
+    // (payload offset, bad value); the age is bytes 2 to 5, the experience points 6 to 9, the
+    // potentials 10 to 14 and the training points 15 to 19
     let cases = [
         (0, 9),   // stage
         (1, 9),   // area
-        (6, 101), // food
-        (10, 101), // weight
-        (11, 4),  // poops
-        (12, 2),  // sleeping is a bool
-        (13, 7),  // sleep origin
-        (14, 5),  // skin
-        (15, 3),  // favourite food
-        (17, 3),  // egg taps
-        (24, 101), // bond
-        (46, 9),  // language
-        (48, 101), // volume
+        (10, 7),  // potential below 8
+        (11, 32), // potential above 31
+        (15, 78), // training above the cap of potential 8 (77)
+        (16, 82), // above the cap of potential 12 (81)
+        (19, 101), // above the cap of potential 31 (100)
+        (20, 101), // food
+        (24, 101), // weight
+        (25, 4),  // poops
+        (26, 2),  // sleeping is a bool
+        (27, 7),  // sleep origin
+        (28, 8),  // skin (there are 8)
+        (29, 3),  // favourite food
+        (31, 3),  // egg taps
+        (38, 101), // bond
+        (60, 9),  // language
+        (62, 101), // volume
+        (64, 4),  // specialization (0 to 3)
+        (65, 101), // level of the put-off
     ];
     for (offset, value) in cases {
         let mut rec = base.clone();
@@ -173,7 +187,7 @@ fn an_intact_record_with_impossible_values_is_refused() {
     }
     // A time zone that is not a step of 15 minutes.
     let mut rec = base.clone();
-    rec[PAYLOAD_AT + 36..PAYLOAD_AT + 38].copy_from_slice(&10i16.to_le_bytes());
+    rec[PAYLOAD_AT + 50..PAYLOAD_AT + 52].copy_from_slice(&10i16.to_le_bytes());
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::Invalid));
 }
 
@@ -218,6 +232,63 @@ fn a_newer_version_is_refused_clearly_and_an_older_one_too() {
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::OlderVersion(0)));
 }
 
+/// A record of an older version, made from a current one by cutting out what that version did not
+/// have: the specialization (2 bytes at the end) from 4, the potential and training (10 bytes after
+/// the experience) from 3 and the experience (4 bytes after the age) from 2.
+fn legacy(d: &SaveData, version: u16) -> Vec<u8> {
+    let rec = encoded(d, 9);
+    let mut payload = rec[HEADER_LEN..rec.len() - CRC_LEN].to_vec();
+    if version < 4 {
+        payload.truncate(payload.len() - 2);
+    }
+    if version < 3 {
+        payload.drain(10..20);
+    }
+    if version < 2 {
+        payload.drain(6..10);
+    }
+    let mut out = rec[..HEADER_LEN].to_vec();
+    out[4..6].copy_from_slice(&version.to_le_bytes());
+    out[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+    out.extend_from_slice(&payload);
+    out.extend_from_slice(&[0; CRC_LEN]);
+    reseal(out)
+}
+
+#[test]
+fn a_save_of_an_older_version_is_read_and_keeps_what_it_had() {
+    let current = sample();
+    for version in 1..FORMAT_VERSION {
+        let (data, seq) = decode(&legacy(&current, version)).unwrap_or_else(|e| panic!("version {version}: {e:?}"));
+        assert_eq!(seq, 9);
+        let (g, c) = (&data.game, &current.game);
+        assert_eq!((g.stage, g.area, g.age_min, g.needs, g.bond, g.streak, g.tz_offset_min, g.last_unix), (c.stage, c.area, c.age_min, c.needs, c.bond, c.streak, c.tz_offset_min, c.last_unix), "version {version}");
+        assert_eq!((g.skin, g.favorite_food, g.care_mistakes, g.screen_off), (c.skin, c.favorite_food, c.care_mistakes, c.screen_off));
+        assert_eq!(data.settings, current.settings);
+        if version >= 2 {
+            assert_eq!(g.xp, c.xp, "version {version} has the experience");
+        } else {
+            assert_eq!(g.xp, c.age_min / 15, "version 1 had none: the time gives it");
+        }
+        if version >= 3 {
+            assert_eq!((g.potential, g.training), (c.potential, c.training), "version {version}");
+        } else {
+            assert!(g.potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p)), "rolled");
+            assert_eq!(g.training, [0; ATTRIBUTE_COUNT]);
+            assert_eq!(decode(&legacy(&current, version)).unwrap().0.game.potential, g.potential, "the same record gives the same numbers");
+        }
+        assert_eq!((g.specialization, g.specialization_declined_level), (None, 0), "no version before 4 had one");
+    }
+    // version 4 itself keeps its specialization
+    assert_eq!(decode(&legacy(&current, 4)).unwrap().0, current);
+    // an old record cut short or with extra bytes is damaged, not guessed at
+    let mut short = legacy(&current, 2);
+    short.truncate(short.len() - 6);
+    let payload_len = (short.len() - HEADER_LEN - CRC_LEN) as u16;
+    short[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&payload_len.to_le_bytes());
+    assert_eq!(decode(&reseal(short)), Err(DecodeError::Invalid));
+}
+
 #[test]
 fn a_newer_record_in_either_slot_stops_loading_so_it_is_never_overwritten() {
     let good = encoded(&sample(), 5);
@@ -236,6 +307,35 @@ fn an_old_unreadable_version_next_to_a_good_record_does_not_matter() {
     let old = reseal(old);
     assert_eq!(load_best(&[&old, &good]).unwrap().slot, 1);
     assert_eq!(load_best(&[&old, &old]), Err(LoadError::OlderVersion(0)));
+}
+
+#[test]
+fn only_a_never_saved_device_may_start_a_new_game_without_asking() {
+    // The version-bump bug: a save of an older version made the device start a new game and
+    // overwrite the old save without a word.
+    let mut old = encoded(&sample(), 4);
+    old[4..6].copy_from_slice(&0u16.to_le_bytes());
+    let old = reseal(old);
+    let erased = vec![0xFFu8; 4096];
+    let err = load_best(&[&old, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::OlderVersion(0));
+    assert!(err.keeps_old_save());
+    assert!(!err.is_newer_version());
+
+    let mut newer = encoded(&sample(), 4);
+    newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
+    let err = load_best(&[&reseal(newer), &erased]).unwrap_err();
+    assert!(err.keeps_old_save() && err.is_newer_version());
+
+    let mut broken = encoded(&sample(), 4);
+    broken[20] ^= 0x10;
+    let err = load_best(&[&broken, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::Corrupt);
+    assert!(err.keeps_old_save() && !err.is_newer_version());
+
+    let err = load_best(&[&erased, &erased]).unwrap_err();
+    assert_eq!(err, LoadError::Empty);
+    assert!(!err.keeps_old_save());
 }
 
 // ---- choosing a slot ----
@@ -384,6 +484,10 @@ fn a_ring_of_sixteen_slots_wears_evenly_and_survives_a_cut_write_at_any_point() 
         let rec = encoded(&d, seq);
         // cut at a few points, including the very start and one byte short of the end
         for done in [0, 1, rec.len() / 2, rec.len() - 1] {
+            // a cut that only leaves out bytes equal to the erased flash (0xFF) is no cut at all
+            if rec[done..].iter().all(|&b| b == 0xFF) {
+                continue;
+            }
             let mut torn = Flash { slots: flash.slots.clone() };
             torn.write_partial(slot, &rec, done);
             match (&latest, torn.load()) {

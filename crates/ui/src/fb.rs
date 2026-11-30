@@ -1,6 +1,11 @@
 //! The frame buffer: 466 x 466 RGB565 pixels.
+use crate::layout::Rect;
+use crate::text::Fonts;
+use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use murlocgotchi_assets_format::font2::Glyph;
 use murlocgotchi_assets_format::image::{Image, Span};
 use murlocgotchi_assets_format::FormatError;
 use murlocgotchi_hw_drivers::sprite::{blend565, blit, blit_be, Sprite};
@@ -29,13 +34,38 @@ pub struct Framebuffer<'a> {
     swap: bool,
     /// (x0, y0, x1, y1), end exclusive; always inside the panel.
     clip: (i32, i32, i32, i32),
+    /// The proportional font text is drawn with (see [`crate::text`]); without one the built-in font.
+    fonts: Option<Arc<Fonts>>,
+    /// What was drawn as text and as buttons, when asked for (see [`Self::start_log`]).
+    log: Option<Vec<Logged>>,
+}
+
+/// A text as it was drawn: the pixels it covers (the ink, end exclusive) and what it was drawn with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextBox {
+    pub text: String,
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+    pub scale: i32,
+    /// Whether the proportional font drew it (otherwise the built-in one).
+    pub styled: bool,
+}
+
+/// One thing the log of a [`Framebuffer`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Logged {
+    Text(TextBox),
+    /// A button that was drawn (its text follows as `Text`).
+    Button(Rect),
 }
 
 const NO_CLIP: (i32, i32, i32, i32) = (0, 0, W as i32, H as i32);
 
 impl Framebuffer<'static> {
     pub fn new(swap: bool) -> Self {
-        Self { px: Store::Owned(vec![0; W * H]), swap, clip: NO_CLIP }
+        Self { px: Store::Owned(vec![0; W * H]), swap, clip: NO_CLIP, fonts: None, log: None }
     }
 }
 
@@ -43,7 +73,7 @@ impl<'a> Framebuffer<'a> {
     /// Draw into a buffer the caller owns (`W * H` pixels).
     pub fn over(pixels: &'a mut [u16], swap: bool) -> Self {
         assert_eq!(pixels.len(), W * H);
-        Self { px: Store::Borrowed(pixels), swap, clip: NO_CLIP }
+        Self { px: Store::Borrowed(pixels), swap, clip: NO_CLIP, fonts: None, log: None }
     }
 
     fn px(&self) -> &[u16] {
@@ -57,6 +87,37 @@ impl<'a> Framebuffer<'a> {
         match &mut self.px {
             Store::Owned(v) => v,
             Store::Borrowed(s) => s,
+        }
+    }
+
+    /// The font text is drawn with, if one was set: all text then uses it (see [`crate::text`]).
+    pub fn fonts(&self) -> Option<Arc<Fonts>> {
+        self.fonts.clone()
+    }
+
+    /// Draw text with `fonts` from now on, or with the built-in font again for `None`.
+    pub fn set_fonts(&mut self, fonts: Option<Arc<Fonts>>) {
+        self.fonts = fonts;
+    }
+
+    /// Start writing down every text and button that is drawn (for the layout tests and for
+    /// finding out where a text went); `take_log` hands the list over. Costs nothing while off.
+    pub fn start_log(&mut self) {
+        self.log = Some(Vec::new());
+    }
+
+    /// What was logged since `start_log` (or the last `take_log`); the log goes on running.
+    pub fn take_log(&mut self) -> Vec<Logged> {
+        self.log.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+
+    pub(crate) fn is_logging(&self) -> bool {
+        self.log.is_some()
+    }
+
+    pub(crate) fn log_entry(&mut self, entry: Logged) {
+        if let Some(l) = self.log.as_mut() {
+            l.push(entry);
         }
     }
 
@@ -127,6 +188,10 @@ impl<'a> Framebuffer<'a> {
     /// Multiply every pixel of the clip area by `num / den` (darken, for the dimmed picture
     /// behind a menu).
     pub fn dim(&mut self, num: u32, den: u32) {
+        // a text drawn before is only background now (the log forgets it)
+        if let Some(l) = self.log.as_mut() {
+            l.retain(|e| !matches!(e, Logged::Text(_)));
+        }
         let (swap, clip) = (self.swap, self.clip);
         let px = self.px_mut();
         for y in clip.1..clip.3 {
@@ -274,6 +339,29 @@ impl<'a> Framebuffer<'a> {
             }
             pos += len;
         })
+    }
+
+    /// Blend the bitmap of a glyph of the proportional font into the picture with its top left
+    /// corner at (x, y), every pixel of it `k` x `k` pixels big, in `color`. Clipped like all
+    /// drawing; a glyph outside the clip area costs nothing.
+    pub(crate) fn blend_glyph(&mut self, glyph: &Glyph, x: i32, y: i32, k: i32, color: u16) {
+        let (w, h) = (i32::from(glyph.width) * k, i32::from(glyph.height) * k);
+        if w == 0 || !self.touches_clip(x, y, w, h) {
+            return;
+        }
+        let (clip, swap) = (self.clip, self.swap);
+        let px = self.px_mut();
+        glyph.for_each_pixel(|gx, gy, alpha| {
+            let (left, top) = (x + i32::from(gx) * k, y + i32::from(gy) * k);
+            for py in top.max(clip.1)..(top + k).min(clip.3) {
+                for pxx in left.max(clip.0)..(left + k).min(clip.2) {
+                    let i = py as usize * W + pxx as usize;
+                    let below = if swap { px[i].swap_bytes() } else { px[i] };
+                    let out = blend565(below, color, alpha);
+                    px[i] = if swap { out.swap_bytes() } else { out };
+                }
+            }
+        });
     }
 
     /// 8-bit RGB bytes of the whole picture (for screenshots).

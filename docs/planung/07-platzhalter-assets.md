@@ -18,7 +18,8 @@ Die Firmware liest die SD-Karte mit `embedded-sdmmc`, das nur **kurze Namen** (8
 | `spr/b<haut>hatch.mgi` | Baby schlüpft (8 Bilder) | 240 × 240, RLE |
 | `spr/egg.mgi`, `egg1.mgi`, `egg2.mgi` | Ei: wackelnd (4), ein Riss, zwei Risse | 240 × 240, RLE |
 | `spr/poop.mgi` | Kot | 64 × 64, RLE |
-| `icons/<name>.mgi` | `nfood njoy nenergy nhygiene` (Bedürfnisse), `afeed aplay abath alight` (Aktionen; `aplay` ist ein Spiele-Controller), `heart settings evolve`, `food0 food1 food2 candy` (Futter) | 48 × 48, RLE |
+| `spr/e<art><name>.mgi` | Gegner des Kampfes: Art 0 bis 4 (Keiler, Wolf, Kobold, Krabbe, Spinne), Animationen `idle` (4 Bilder), `attack` (4), `hurt` (3), `defeat` (4), z. B. `e0attack.mgi` | 160 × 160 mit Alpha, RLE, schauen nach links |
+| `icons/<name>.mgi` | `nfood njoy nenergy nhygiene` (Bedürfnisse), `afeed aplay abath alight afight` (Aktionen; `aplay` ist ein Spiele-Controller, `afight` zwei gekreuzte Schwerter für den Kampf), `heart settings evolve`, `food0 food1 food2 candy` (Futter) | 48 × 48, RLE |
 | `snd/<name>.mgs` | 16 Töne: `tap menu feed favorite candy play clean caress sleep wake hatch evolve sad hungry error startup` (`startup` ist die Startmelodie, ein weicher Glockenklang aus Sinus und Obertönen, die anderen sind Rechtecke), 25 bis 780 ms | 16 kHz, mono, 16 Bit |
 | `font/default.mgf` | Zeichensatz 5 × 9, nur **Großbuchstaben**, Ziffern, ÄÖÜ und gängige Zeichen (ß als SS, Kleinbuchstaben als Großbuchstaben darstellen) | 58 Zeichen |
 

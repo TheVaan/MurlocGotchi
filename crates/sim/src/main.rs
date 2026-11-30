@@ -27,7 +27,7 @@ fn load_assets(dir: &Path) -> std::io::Result<MemAssets> {
                 walk(base, &path, out)?;
             } else if let Ok(rel) = path.strip_prefix(base) {
                 let key = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-                if key.ends_with(".mgi") || key.ends_with(".mgs") || key.ends_with(".mgf") {
+                if key.ends_with(".mgi") || key.ends_with(".mgs") || key.ends_with(".mgf") || key.ends_with(".mgm") {
                     out.insert(&key, std::fs::read(&path)?);
                 }
             }

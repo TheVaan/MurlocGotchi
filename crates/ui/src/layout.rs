@@ -76,6 +76,16 @@ pub fn food_flight(adult: bool, progress: f32) -> (i32, i32) {
     ((CREATURE.x as f32 + from.0 + (to.0 - from.0) * p) as i32, (CREATURE.y as f32 + from.1 + (to.1 - from.1) * p) as i32)
 }
 
+/// The food on its way to a mouth that the importer measured (`mouth` of the meta file, on the
+/// screen): it comes in from the right and below, the way the creatures face. Without a measured
+/// mouth [`food_flight`] flies to the placeholder's.
+pub fn food_flight_to(mouth: Option<(i32, i32)>, adult: bool, progress: f32) -> (i32, i32) {
+    let Some((mx, my)) = mouth else { return food_flight(adult, progress) };
+    let from = (mx + 90, my + 45);
+    let p = progress.clamp(0.0, 1.0);
+    (from.0 + ((mx - from.0) as f32 * p) as i32, from.1 + ((my - from.1) as f32 * p) as i32)
+}
+
 /// Touch target for stroking: the body, not the whole frame.
 pub const CREATURE_BODY: Rect = Rect::new(150, 170, 166, 170);
 
@@ -84,6 +94,25 @@ pub const POOPS: [(i32, i32); 3] = [(58, 300), (344, 304), (204, 326)];
 pub const POOP_SIZE: i32 = 64;
 
 pub const EVOLVE_BUTTON: Rect = Rect::new(372, 186, ICON, ICON);
+
+/// The sword that starts a fight, mirrored to the evolve button (left of the creature); it shows
+/// while the murloc is up to a fight.
+pub const FIGHT_BUTTON: Rect = Rect::new(46, 186, ICON, ICON);
+
+/// The fight: the enemy at the top right and the murloc at the bottom left, each with a bar of hit
+/// points, and the three choices (attack, defend, flee) in a row at the bottom. The frames are the
+/// size of the pictures (160 x 160 for an enemy, 240 x 240 for the murloc); the corners of a frame
+/// may lie outside the round panel, since pictures are transparent there.
+pub const ENEMY_FRAME: Rect = Rect::new(232, 66, 160, 160);
+pub const ENEMY_BAR: Rect = Rect::new(240, 232, 140, 10);
+pub const PLAYER_FRAME: Rect = Rect::new(40, 108, 240, 240);
+pub const PLAYER_BAR: Rect = Rect::new(60, 340, 140, 10);
+
+/// The choices of the fight: attack, defend, flee. The row ends at y = 424, where the panel is
+/// still 266 px wide.
+pub fn fight_choice(i: usize) -> Rect {
+    Rect::new(102 + i as i32 * 90, 380, 82, 44)
+}
 
 /// The four actions at the bottom: feed, play, bath, light.
 pub fn action_icon(i: usize) -> Rect {
@@ -101,12 +130,19 @@ pub fn menu_row(i: usize) -> Rect {
 }
 
 /// How many games the list of games has room for, besides its "back" row at the end.
-pub const GAME_SLOTS: usize = 3;
+pub const GAME_SLOTS: usize = 4;
 
 /// Rows of the list of games: the games from the top, then "back". The title sits above them,
-/// below the stage line of the main screen that shows dimmed behind the list.
+/// below the stage line of the main screen that shows dimmed behind the list. The rows are 44 px
+/// high with 8 px between them, so four games and "back" fit; the last one ends at y = 424, where
+/// the panel is still 266 px wide.
 pub fn games_row(i: usize) -> Rect {
-    Rect::new(108, 172 + i as i32 * 66, 250, 54)
+    Rect::new(108, 172 + i as i32 * 52, 250, 44)
+}
+
+/// Rows of the choice of a specialization: up to three, then "later" (so four at most).
+pub fn specialize_row(i: usize) -> Rect {
+    Rect::new(108, 150 + i as i32 * 58, 250, 50)
 }
 
 /// Rows of the settings: few and big, so they are easy to hit.
@@ -182,12 +218,14 @@ mod tests {
         for i in 0..4 {
             rects.extend([need_icon(i), need_bar(i), action_icon(i), food_icon(i)]);
         }
-        for i in 0..3 {
+        for i in 0..4 {
             rects.push(menu_row(i));
+            rects.push(specialize_row(i));
         }
         for i in 0..=GAME_SLOTS {
             rects.push(games_row(i));
         }
+        rects.extend([FIGHT_BUTTON, ENEMY_BAR, PLAYER_BAR, fight_choice(0), fight_choice(1), fight_choice(2)]);
         for i in 0..crate::app::SETTINGS_ROWS {
             rects.push(settings_row(i));
         }
@@ -228,6 +266,22 @@ mod tests {
         assert!(row_left(r).contains(r.x + 5, r.y + 5));
         assert!(row_right(r).contains(r.x + r.w - 5, r.y + 5));
         assert!(!row_left(r).contains(r.center_x(), r.y + 5));
+    }
+
+    #[test]
+    fn the_list_of_games_has_four_rows_and_back_that_do_not_overlap_and_end_on_the_panel() {
+        assert_eq!(GAME_SLOTS, 4);
+        for i in 0..GAME_SLOTS {
+            assert!(games_row(i).y + games_row(i).h <= games_row(i + 1).y, "row {i} touches the next");
+        }
+        let last = games_row(GAME_SLOTS);
+        assert_eq!(last.y + last.h, 424);
+        assert!(games_row(0).h >= 44, "big enough for a finger");
+        // the title (scale 4, from y = 130) ends above the first row
+        assert!(130 + 9 * 4 < games_row(0).y);
+        // at its lower edge the panel is wide enough with some room to spare
+        let half_width = (233.0f32 * 233.0 - ((last.y + last.h - 233) as f32).powi(2)).sqrt();
+        assert!(half_width > (last.w / 2) as f32 + 5.0, "{half_width}");
     }
 
     #[test]

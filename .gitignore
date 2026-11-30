@@ -14,6 +14,8 @@ dist/
 *.m2
 *.skin
 *.anim
+*.ttf
+*.otf
 input/
 exports/
 out/

@@ -94,53 +94,6 @@ fn the_simple_play_form_gives_joy_and_costs_energy_and_food() {
     assert!(out.heart);
 }
 
-#[test]
-fn the_mini_game_joy_is_5_plus_2_per_point_up_to_35() {
-    let joy_after = |score: u32| {
-        let mut g = baby();
-        g.needs = needs(80, 40, 80, 80);
-        g.play_result(score).unwrap();
-        g.needs.joy
-    };
-    assert_eq!(joy_after(0), 45);
-    assert_eq!(joy_after(10), 65);
-    assert_eq!(joy_after(15), 75);
-    assert_eq!(joy_after(16), 75, "capped at +35 in total");
-    assert_eq!(joy_after(500), 75);
-}
-
-#[test]
-fn the_mini_game_costs_energy_and_food_but_never_below_5() {
-    let mut g = baby();
-    g.needs = needs(80, 40, 80, 80);
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (65, 75)); // energy -(10 + 10/2)
-
-    let mut g = baby();
-    g.needs = needs(8, 40, 8, 80);
-    g.play_result(0).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (5, 5));
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (5, 5), "already at the floor stays there");
-
-    let mut g = baby();
-    g.needs = needs(3, 40, 2, 80);
-    g.play_result(10).unwrap();
-    assert_eq!((g.needs.energy, g.needs.food), (2, 3), "a value under the floor is not raised");
-}
-
-#[test]
-fn the_mini_game_burns_weight_and_shows_a_heart_from_5_points() {
-    let mut g = baby();
-    g.weight = 30;
-    assert!(!g.play_result(4).unwrap().heart);
-    assert_eq!(g.weight, 22);
-    assert!(g.play_result(5).unwrap().heart);
-    assert_eq!(g.weight, 12);
-    g.play_result(20).unwrap();
-    assert_eq!(g.weight, 0);
-}
-
 // ---- clean, caress ----
 
 #[test]
@@ -184,7 +137,7 @@ fn an_egg_refuses_every_care_action_and_changes_nothing() {
     assert_eq!(g.feed(0), Err(ActionError::IsEgg));
     assert_eq!(g.feed_candy(), Err(ActionError::IsEgg));
     assert_eq!(g.play(), Err(ActionError::IsEgg));
-    assert_eq!(g.play_result(10), Err(ActionError::IsEgg));
+    assert_eq!(g.train(Training::Fishing, 10), Err(ActionError::IsEgg));
     assert_eq!(g.can_play(), Err(ActionError::IsEgg));
     assert_eq!(g.caress(), Err(ActionError::IsEgg));
     assert_eq!(g.clean(), Err(ActionError::IsEgg));
@@ -200,7 +153,7 @@ fn a_sleeping_murloc_refuses_feeding_playing_and_stroking() {
     assert_eq!(g.feed(0), Err(ActionError::Asleep));
     assert_eq!(g.feed_candy(), Err(ActionError::Asleep));
     assert_eq!(g.play(), Err(ActionError::Asleep));
-    assert_eq!(g.play_result(10), Err(ActionError::Asleep));
+    assert_eq!(g.train(Training::Fishing, 10), Err(ActionError::Asleep));
     assert_eq!(g.can_play(), Err(ActionError::Asleep));
     assert_eq!(g.caress(), Err(ActionError::Asleep));
     assert_eq!(g, before);
@@ -306,4 +259,206 @@ fn tapping_the_egg_does_not_count_as_care() {
     let mut g = Game::new(T0, Area::Mulgore);
     g.tap_egg(&mut Fixed(0)).unwrap();
     assert_eq!((g.streak, g.bond), (0, 0));
+}
+
+// ---- fights ----
+
+/// A baby that is allowed to fight: energy 70, and already cared for today (so the first care
+/// of the day does not add its bond bonus and the numbers below are the fight's own).
+fn fighter() -> Game {
+    let mut g = baby();
+    g.caress().unwrap();
+    g.needs = needs(50, 60, 70, 80);
+    g.bond = 10;
+    g.bond_today = 0;
+    g
+}
+
+#[test]
+fn a_fight_needs_an_awake_murloc_with_at_least_20_energy() {
+    let mut g = fighter();
+    assert_eq!(g.can_fight(), Ok(()));
+    g.needs.energy = 20;
+    assert_eq!(g.can_fight(), Ok(()));
+    g.needs.energy = 19;
+    assert_eq!(g.can_fight(), Err(ActionError::TooTired));
+    g.needs.energy = 80;
+    g.sleeping = true;
+    assert_eq!(g.can_fight(), Err(ActionError::Asleep));
+    let egg = Game::new(T0, Area::Mulgore);
+    assert_eq!(egg.can_fight(), Err(ActionError::IsEgg));
+}
+
+#[test]
+fn a_victory_trains_an_attribute_gives_experience_and_bond_and_costs_energy() {
+    let mut g = fighter();
+    // the scripted dice: attribute number 1 (agility) of the five, then 3 + 1 points
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    assert_eq!(r, FightReward { trained: Some(Attribute::Agility), training: 4, xp: 20, leveled_up: false, heart: true });
+    assert_eq!(g.training, [0, 4, 0, 0, 0]);
+    assert_eq!(g.xp, 20);
+    assert_eq!(g.bond, 12);
+    assert_eq!(g.needs, needs(50, 60, 60, 80), "only the energy goes down: 10");
+}
+
+#[test]
+fn a_victory_gives_three_to_five_points() {
+    struct Rolls(u32);
+    impl Rng for Rolls {
+        fn below(&mut self, n: u32) -> u32 {
+            // the first call picks the attribute (5 open), the second the extra points (3)
+            if n == 3 { self.0 } else { 0 }
+        }
+    }
+    for (roll, points) in [(0, 3), (1, 4), (2, 5)] {
+        let mut g = fighter();
+        let r = g.finish_fight(BattleOutcome::Victory, &mut Rolls(roll)).unwrap();
+        assert_eq!(r.training, points);
+    }
+}
+
+#[test]
+fn a_victory_that_fills_the_level_up_reports_it() {
+    let mut g = fighter();
+    g.xp = 90;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert!(r.leveled_up);
+    assert_eq!(g.level(), 2);
+}
+
+#[test]
+fn a_victory_only_trains_attributes_below_their_cap() {
+    let mut g = fighter();
+    let cap = g.training_cap(Attribute::Strength);
+    for a in [Attribute::Strength, Attribute::Agility, Attribute::Stamina, Attribute::Intellect] {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    // whatever the dice say, the only one with room is spirit
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(3)).unwrap();
+    assert_eq!(r.trained, Some(Attribute::Spirit));
+    assert_eq!(g.training[Attribute::Strength.index()], cap);
+
+    // the points are cut to the room that is left
+    let mut g = fighter();
+    for a in Attribute::ALL {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    g.training[Attribute::Stamina.index()] -= 2;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(2)).unwrap();
+    assert_eq!((r.trained, r.training), (Some(Attribute::Stamina), 2));
+
+    // everything at the cap: no training, but the rest of the victory stays
+    let mut g = fighter();
+    for a in Attribute::ALL {
+        g.training[a.index()] = g.training_cap(a);
+    }
+    let before = g.training;
+    let r = g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!((r.trained, r.training, r.xp), (None, 0, 20));
+    assert_eq!(g.training, before);
+    assert_eq!((g.xp, g.bond, g.needs.energy), (20, 12, 60));
+}
+
+#[test]
+fn the_bond_of_a_victory_obeys_the_daily_cap() {
+    let mut g = fighter();
+    g.bond_today = BOND_DAILY_CAP;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.bond, 10, "the cap of the day is used up");
+    // the first fight of a new day counts for the care of the day, like the other actions
+    let mut g = fighter();
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.bond, 10 + WIN_BOND_GAIN + BOND_DAILY_BONUS);
+    assert_eq!(g.streak, 2);
+}
+
+#[test]
+fn a_defeat_gives_a_little_experience_and_costs_energy_and_hygiene_but_no_bond() {
+    let mut g = fighter();
+    let before = g.clone();
+    let r = g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!(r, FightReward { trained: None, training: 0, xp: 5, leveled_up: false, heart: false });
+    assert_eq!(g.xp, 5);
+    assert_eq!(g.needs, needs(50, 60, 50, 75), "20 energy and 5 hygiene");
+    assert_eq!((g.bond, g.training, g.stage, g.weight), (before.bond, before.training, before.stage, before.weight));
+    assert_eq!(g.potential, before.potential, "no loss of values");
+}
+
+#[test]
+fn a_defeat_does_not_push_a_need_below_zero() {
+    let mut g = fighter();
+    g.needs = needs(50, 60, 10, 3);
+    g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((g.needs.energy, g.needs.hygiene), (0, 0));
+    let mut g = fighter();
+    g.needs.energy = 5;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!(g.needs.energy, 0);
+}
+
+#[test]
+fn fleeing_changes_nothing() {
+    let mut g = fighter();
+    let before = g.clone();
+    let r = g.finish_fight(BattleOutcome::Fled, &mut Fixed(1)).unwrap();
+    assert_eq!(r, FightReward::default());
+    assert_eq!(g, before);
+}
+
+#[test]
+fn the_result_of_a_fight_is_refused_for_an_egg_and_for_a_sleeper() {
+    let mut egg = Game::new(T0, Area::Mulgore);
+    assert_eq!(egg.finish_fight(BattleOutcome::Victory, &mut Fixed(0)), Err(ActionError::IsEgg));
+    let mut g = fighter();
+    g.sleeping = true;
+    let before = g.clone();
+    assert_eq!(g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)), Err(ActionError::Asleep));
+    assert_eq!(g, before);
+}
+
+#[test]
+fn a_victory_counts_as_care_and_a_defeat_does_not_the_decision_of_the_balance_document() {
+    // the first victory of a day: the daily bonus, the streak and the bond of the fight itself
+    let mut g = fighter();
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!((g.streak, g.bond), (2, 10 + WIN_BOND_GAIN + BOND_DAILY_BONUS));
+    // a defeat leaves the day without care
+    let mut g = fighter();
+    let day = (g.last_unix / 86_400) as u32;
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((g.streak, g.bond, g.last_care_day), (1, 10, day));
+}
+
+#[test]
+fn a_victory_over_a_champion_gives_twice_the_experience_and_nothing_else_changes() {
+    use crate::enemies::{Enemy, EnemyKind};
+    let normal = Enemy::new(EnemyKind::Boar, 5);
+    let champion = Enemy::champion(EnemyKind::Boar, 5);
+    let (mut a, mut b) = (fighter(), fighter());
+    let ra = a.finish_fight_against(&normal, BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    let rb = b.finish_fight_against(&champion, BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    assert_eq!((ra.xp, rb.xp), (WIN_XP, WIN_XP * CHAMPION_XP_FACTOR));
+    assert_eq!((a.training, a.bond, a.needs), (b.training, b.bond, b.needs));
+    assert_eq!(b.xp, 40);
+    // a defeat by a champion costs the same as a defeat by any other enemy
+    let (mut a, mut b) = (fighter(), fighter());
+    a.finish_fight_against(&normal, BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    b.finish_fight_against(&champion, BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((a.xp, a.needs), (b.xp, b.needs));
+}
+
+#[test]
+fn a_training_game_needs_15_energy_to_start() {
+    let mut g = fighter();
+    g.needs.energy = PLAY_MIN_ENERGY;
+    assert_eq!(g.can_play(), Ok(()));
+    g.needs.energy = PLAY_MIN_ENERGY - 1;
+    assert_eq!(g.can_play(), Err(ActionError::TooTired));
+    g.needs.energy = 100;
+    g.sleeping = true;
+    assert_eq!(g.can_play(), Err(ActionError::Asleep));
+    assert_eq!(Game::new(T0, Area::Mulgore).can_play(), Err(ActionError::IsEgg));
 }

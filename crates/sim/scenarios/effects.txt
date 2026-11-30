@@ -1,0 +1,169 @@
+# The small effects drawn by the game itself: the burst and shake of a critical hit, crumbs while
+# the murloc eats, green bubbles when it is not well, stars for a level and the shield of a
+# defending murloc. Every picture is one moment of an animation; the dice of the simulator are
+# fixed, so the same script gives the same pictures again.
+# Run: sim --script crates/sim/scenarios/effects.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+set energy 90 food 90 joy 90 hygiene 90 poops 0
+
+# A critical hit is one blow in sixteen, so the first four fights are played without a picture
+# (rounds of attack, then away) to reach a fight with one: the dice are fixed. Changing anything
+# before this point or in these fights changes the dice and moves the critical hit.
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+
+# the third and fourth fight: three rounds each, then away
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+
+# the fifth fight: the round with the critical hit comes first
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.1
+shot fx_00_first_blow_of_the_round
+wait 0.65
+shot fx_01_critical_hit
+wait 0.2
+shot fx_02_critical_hit_fading
+wait 0.4
+press fight-flee
+wait 3
+press egg
+wait 1
+
+# crumbs: the food reaches the mouth, then bits fly out and fall
+set food 40
+press feed
+press food0
+wait 0.7
+shot fx_03_crumbs
+wait 0.3
+shot fx_04_crumbs_falling
+wait 1.2
+shot fx_05_meal_over
+
+# a murloc that is not well (a need at the bottom after three care mistakes): green bubbles rise
+# from its head; the stunned pose itself is shown in poses.txt
+set food 10 mistakes 3
+wait 0.3
+shot fx_06_unwell
+set food 90 mistakes 0
+
+# stars: a training game that gives a level
+set xp 99
+press play
+press game-bag
+wait 0.5
+press bag
+wait 0.25
+press bag
+wait 0.5
+press bag
+wait 0.25
+press bag
+wait 0.25
+press bag
+wait 0.5
+press bag
+swipe down
+expect scene main
+wait 0.5
+shot fx_07_stars_swelling
+wait 0.5
+shot fx_08_stars_circling
+wait 1.5
+shot fx_09_stars_gone
+
+# the shield: the murloc defends, the blow of the enemy lands on it
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+expect scene battle
+press fight-defend
+wait 0.15
+shot fx_10_shield_rising
+wait 0.2
+shot fx_11_shield_struck
+wait 0.4
+shot fx_12_shield_held

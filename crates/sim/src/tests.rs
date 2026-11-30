@@ -60,6 +60,97 @@ fn press_fish_needs_a_fish_in_the_air() {
     assert!(e.message.contains("no fish"), "{e}");
 }
 
+// ---- the other training games ----
+
+/// Run a scenario file and check what it wrote and what the log shows.
+fn run_scenario(name: &str, text: &str, pictures: usize, sounds: &[&str]) {
+    let out = temp_dir(name);
+    let mut s = sim();
+    let report = run(&mut s, text, &out).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(report.screenshots.len(), pictures, "{name}");
+    let log = s.log.join("\n");
+    for needle in sounds {
+        assert!(log.contains(&format!("Sound(\"{needle}\")")) || *needle == "Save" && log.contains("Save"), "{name}: no {needle} in the log:\n{log}");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn the_bag_scenario_plays_a_game_and_writes_its_pictures() {
+    run_scenario("bag", include_str!("../scenarios/bag.txt"), 6, &["tap", "menu", "Save"]);
+}
+
+#[test]
+fn the_rune_scenario_plays_rounds_makes_a_mistake_and_writes_its_pictures() {
+    run_scenario("runes", include_str!("../scenarios/runes.txt"), 9, &["tap", "play", "sad", "menu", "Save"]);
+}
+
+#[test]
+fn the_meditation_scenario_taps_on_and_beside_the_beat_and_writes_its_pictures() {
+    run_scenario("meditation", include_str!("../scenarios/meditation.txt"), 7, &["caress", "error", "menu", "Save"]);
+}
+
+#[test]
+fn the_poses_scenario_shows_the_unwell_pose_the_evolution_and_the_effects_of_a_meta_file() {
+    run_scenario("poses", include_str!("../scenarios/poses.txt"), 12, &["evolve", "caress", "sleep", "menu", "Save"]);
+}
+
+#[test]
+fn the_meta_command_lays_a_file_over_the_creature_and_takes_it_away_again() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2");
+    assert!(s.app.creature_meta().feet.is_none());
+    // (the color of the baby is rolled, so both are laid; `swipe down` makes the app look the file up)
+    run_ok(&mut s, "meta b0 feet 120 200; head 118 60\nmeta b1 feet 120 200; head 118 60\nswipe down");
+    assert_eq!(s.app.creature_meta().feet, Some((120, 200)));
+    assert_eq!(s.app.creature_meta().head, Some((118, 60)));
+    run_ok(&mut s, "meta b0 none\nmeta b1 none\nswipe down");
+    assert!(s.app.creature_meta().feet.is_none());
+    assert!(run_err(&mut s, "meta x0 feet 1 2").message.contains("cannot understand"));
+    assert!(run_err(&mut s, "expect pose sick").message.contains("expected pose sick"));
+    run_ok(&mut s, "set food 5 mistakes 3\nexpect pose sick");
+}
+
+#[test]
+fn the_press_targets_of_the_games_need_their_game_to_run() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2");
+    assert!(run_err(&mut s, "press bag").message.contains("punching bag"));
+    assert!(run_err(&mut s, "press rune").message.contains("rune game"));
+    run_ok(&mut s, "press play\npress game-runes\nexpect scene runes");
+    // the row is still shown: it is not the player's turn yet
+    assert!(run_err(&mut s, "press rune-wrong").message.contains("rune game"));
+    run_ok(&mut s, "wait 2\npress rune");
+}
+
+#[test]
+fn the_fight_scenario_plays_rounds_and_flees_and_writes_its_pictures() {
+    run_scenario("fight", include_str!("../scenarios/fight.txt"), 6, &["menu", "tap", "wake"]);
+}
+
+#[test]
+fn the_effects_scenario_writes_its_pictures_and_its_critical_hit_really_bursts() {
+    let text = include_str!("../scenarios/effects.txt");
+    run_scenario("effects", text, 13, &["menu", "tap", "wake", "feed", "Save"]);
+    // the dice are fixed, so the picture named critical hit has the yellow rays in it; if the
+    // script before it changes, the critical hit moves and this test says so
+    let (before, _) = text.split_once("shot fx_01_critical_hit").unwrap();
+    let mut s = sim();
+    run_ok(&mut s, &format!("{before}shot fx_00x"));
+    let ray = murlocgotchi_ui::fb::rgb565(255, 238, 150);
+    let fb = s.render();
+    let rays = (0..466).map(|y| (0..466).filter(|&x| fb.get(x, y) == ray).count()).sum::<usize>();
+    assert!(rays > 100, "no burst in the picture of the critical hit ({rays} pixels)");
+}
+
+#[test]
+fn every_game_row_in_the_list_starts_its_own_scene() {
+    for (row, scene) in [("game-bag", "bag"), ("game-fishing", "fishing"), ("game-runes", "runes"), ("game-meditation", "meditation")] {
+        let mut s = sim();
+        run_ok(&mut s, &format!("press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2\npress play\npress {row}\nexpect scene {scene}\nswipe down\nexpect scene main"));
+    }
+}
+
 // ---- the tour ----
 
 #[test]
@@ -265,4 +356,49 @@ fn a_bad_battery_command_is_an_error() {
         let e = run_err(&mut s, bad);
         assert!(e.message.contains("battery"), "{bad}: {e}");
     }
+}
+
+// ---- the specialization ----
+
+#[test]
+fn the_specialization_scenario_chooses_and_shows_the_attributes() {
+    let out = temp_dir("specialize");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/specialize.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 4);
+    assert!(s.app.game.as_ref().unwrap().specialization.is_some());
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+// ---- the font ----
+
+#[test]
+fn the_font_scenario_writes_the_screens_with_the_test_font_and_with_the_built_in_one() {
+    let out = temp_dir("font");
+    let mut s = sim();
+    let report = run(&mut s, include_str!("../scenarios/font.txt"), &out).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.screenshots.len(), 9);
+    let read = |n: &str| std::fs::read(out.join(format!("{n}.png"))).unwrap();
+    assert_ne!(read("font_main"), read("builtin_main"), "the font changes the text of the main screen");
+    assert_ne!(read("font_games"), read("builtin_games"));
+    // the same font twice gives the same picture
+    let mut again = sim();
+    let out2 = temp_dir("font2");
+    run(&mut again, include_str!("../scenarios/font.txt"), &out2).unwrap();
+    assert_eq!(read("font_stats"), std::fs::read(out2.join("font_stats.png")).unwrap());
+    let _ = std::fs::remove_dir_all(&out);
+    let _ = std::fs::remove_dir_all(&out2);
+}
+
+#[test]
+fn a_font_folder_without_valid_files_is_an_error_and_the_built_in_font_stays() {
+    let mut s = sim();
+    let dir = temp_dir("nofont");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("f24.mgf"), [1, 2, 3]).unwrap();
+    let e = run_err(&mut s, &format!("font dir {}", dir.display()));
+    assert!(e.message.contains("no valid font"), "{e}");
+    let e = run_err(&mut s, "font dir /nonexistent/for/sure");
+    assert!(e.message.contains("no valid font") || e.message.contains("cannot read"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

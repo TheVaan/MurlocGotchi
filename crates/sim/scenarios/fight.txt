@@ -1,0 +1,37 @@
+# A fight: the sword on the main screen starts it, the choices attack and defend play a round
+# each, and fleeing goes back to the murloc. The enemy is picked from the dice of the simulator,
+# so the same script always plays the same fight.
+# Run: sim --script crates/sim/scenarios/fight.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+set energy 90 food 90 joy 90 hygiene 90
+shot fight_00_sword
+
+press fight
+expect scene battle
+shot fight_01_choose
+
+# attack: the blows show for a moment, the hit points of the bars drop with them
+press fight-attack
+wait 0.3
+shot fight_02_first_blow
+wait 0.6
+shot fight_03_second_blow
+wait 1.2
+
+# defend: the murloc gives up its own blow and takes half of the damage
+press fight-defend
+wait 0.3
+shot fight_04_defend
+wait 1.5
+
+# run away
+press fight-flee
+expect scene main
+shot fight_05_back

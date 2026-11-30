@@ -8,15 +8,23 @@
 #![allow(unknown_lints, clippy::manual_is_multiple_of)]
 
 pub mod actions;
+pub mod attributes;
+pub mod battle;
+pub mod enemies;
 pub mod game;
 pub mod night;
 pub mod rng;
 pub mod save;
 pub mod settings;
+pub mod specialization;
 pub mod time;
 pub mod values;
 
-pub use actions::{ActionError, Outcome};
+pub use actions::{ActionError, Costs, FightReward, Outcome, Trained, Training};
+pub use attributes::Attribute;
+pub use specialization::{Offer as SpecializationOffer, Specialization};
+pub use battle::{Battle, BattleAction, BattleOutcome, Side, Strike, TurnReport};
+pub use enemies::{Enemy, EnemyKind};
 pub use game::{Advance, Area, Catchup, Game, Needs, SleepOrigin, Stage};
 pub use night::InvalidTimezone;
 pub use save::{DecodeError, LoadError, Loaded, SaveData};

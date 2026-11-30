@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! bg/a<area><d|n>.mgi          backgrounds, e.g. a0d.mgi = area 0 by day (466 x 466)
-//! spr/<b|a><skin><anim>.mgi    creature animations, e.g. b0idle.mgi, a1sleep.mgi (240 x 240)
+//! spr/<b|a><skin><anim>.mgi    creature animations, e.g. b0idle.mgi, a1sleep.mgi, b0stun.mgi, a0evolve.mgi (240 x 240)
 //! spr/b<skin>hatch.mgi         the baby hatching
 //! spr/egg.mgi egg1.mgi egg2.mgi  the egg (wobbling, cracked once, cracked twice)
 //! spr/poop.mgi                 64 x 64
@@ -23,11 +23,13 @@ use murlocgotchi_assets_format::{
 
 pub mod backgrounds;
 pub mod canvas;
+pub mod enemies;
 pub mod fontdata;
 pub mod icons;
 pub mod murloc;
 pub mod png;
 pub mod sounds;
+pub mod testfont;
 
 /// One generated file.
 pub struct Asset {
@@ -105,6 +107,10 @@ pub fn generate_all() -> Vec<Asset> {
         for adult in [false, true] {
             let stage = if adult { 'a' } else { 'b' };
             for (name, fps, frames) in murloc::animations(murloc::Look { adult, skin }) {
+                // a baby never plays the evolve animation: it plays in the new form, after evolving
+                if name == "evolve" && !adult {
+                    continue;
+                }
                 out.push(image_asset(
                     format!("spr/{stage}{skin}{name}.mgi"),
                     format!("{} murloc, skin {skin}, {name}", if adult { "adult" } else { "baby" }),
@@ -122,6 +128,13 @@ pub fn generate_all() -> Vec<Asset> {
     out.push(image_asset("spr/egg1.mgi".into(), "egg, one crack".into(), &[murloc::egg(0.0, 1)], 0, true, Encoding::Rle, 2));
     out.push(image_asset("spr/egg2.mgi".into(), "egg, two cracks".into(), &[murloc::egg(0.0, 2)], 0, true, Encoding::Rle, 2));
     out.push(image_asset("spr/poop.mgi".into(), "poop".into(), &[murloc::poop()], 0, true, Encoding::Rle, 1));
+
+    // the enemies of the battle: five kinds with four animations each (`spr/e<kind><name>.mgi`, at most 8 characters: `e0attack`)
+    for kind in 0..enemies::KINDS {
+        for (name, fps, frames) in enemies::animations(kind) {
+            out.push(image_asset(format!("spr/e{kind}{name}.mgi"), format!("enemy {} ({kind}), {name}", enemies::NAMES[kind]), &frames, fps, true, Encoding::Rle, 2));
+        }
+    }
 
     // icons
     for (name, cv) in icons::all() {

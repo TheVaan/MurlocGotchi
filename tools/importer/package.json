@@ -1,0 +1,13 @@
+{
+  "name": "murlocgotchi-importer-check",
+  "private": true,
+  "description": "Drives installer/import.html in a real Chrome to check the importer against a wow.export folder (folder-check.mjs, render-check.mjs, font-check.mjs); `npm test` runs the tests of the plain JS logic (rules.test.mjs, no browser)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}

@@ -16,6 +16,10 @@
 //! ABORT\n                       stop (the board restarts too)
 //! ```
 //!
+//! A line that starts with a lowercase letter and is plain printable text is no transfer command
+//! but a line for the developer console of the game (`level 5`, see `murlocgotchi_ui::console`):
+//! it gives [`Event::Console`]. The protocol commands are all capitals, so the two never mix.
+//!
 //! Paths are lowercase 8.3 names with at most one folder out of [`FOLDERS`] (`bg/a0d.mgi`), so a
 //! transfer can never write anywhere else on the card. Everything is bounded: a line has at most
 //! [`MAX_LINE`] bytes, a file at most [`MAX_FILE`], and garbage never gets the parser stuck: a bad
@@ -82,6 +86,8 @@ pub enum Event {
     End { crc_ok: bool },
     Done,
     Abort,
+    /// A line for the developer console: lowercase start, printable ASCII (see the module text).
+    Console(String),
     /// A line that is no command, too long, or has bad values (also the garbage a serial line can
     /// carry before the first command).
     BadLine,
@@ -208,6 +214,7 @@ impl Parser {
             },
             ("DONE", None, None, None) => Event::Done,
             ("ABORT", None, None, None) => Event::Abort,
+            _ if text.starts_with(|c: char| c.is_ascii_lowercase()) && text.bytes().all(|c| (0x20..0x7F).contains(&c)) => Event::Console(String::from(text.trim_end())),
             _ => Event::BadLine,
         }
     }

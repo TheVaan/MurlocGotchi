@@ -1,6 +1,6 @@
 //! The mini game "catch fish": a fish jumps out of the water, tap it before it falls back.
 //!
-//! Pure game logic, no pixels (see `render`) and no needs (see `Game::play_result`, which takes the
+//! Pure game logic, no pixels (see `render`) and no needs (see `Game::train`, which takes the
 //! score when the game ends). One fish at a time keeps the part of the screen that has to be redrawn
 //! small. The game ends after [`GAME_MS`] of play or after [`MAX_MISSES`] fish that got away,
 //! whichever comes first. Time moves in fixed steps of [`STEP_MS`], so the same inputs always give the

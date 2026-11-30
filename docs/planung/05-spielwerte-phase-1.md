@@ -8,7 +8,7 @@ Quelle für alle Werte mit „TP“ ist TamaPoke (github.com/thevaan/TamaPoke, M
 | Wert | Festlegung | Quelle |
 |---|---|---|
 | Spieltakt | 1 Tick pro Minute (`PET_TICK_MS` = 60 000 ms) | TP |
-| Level | +1 Level pro Stunde Alter, Obergrenze 100 (nach 4 Tagen 3 Stunden), Alter zählt auch im Schlaf und offline | TP |
+| Level | **abgelöst in Phase 2** (`10-spielwerte-phase-2.md`): das Level kommt aus Erfahrungspunkten (100 je Level, Zeit gibt 1 Punkt je 15 Minuten). Phase 1 war: +1 Level pro Stunde Alter, Obergrenze 100 | TP |
 | Ei | schlüpft nach **3× Antippen** oder spätestens nach **3 Minuten** Alter (auch offline) | TP |
 | Phasen in Phase 1 | Ei → Baby-Murloc → Murloc. Spezialisierungen kommen in Phase 2 | `03-features-und-assets.md` |
 | Entwicklung Baby → Murloc | Angebot ab **Level 16 + Anzahl Pflegefehler** und wenn **alle vier Bedürfnisse ≥ 40**; **nie automatisch**, der Spieler tippt eine Taste („Entwickeln“). „Form behalten“ möglich, Angebot kommt beim nächsten Level wieder. Nicht im Schlaf, nicht offline (liegt nach dem Einschalten bereit) | TP (`canEvolveNow`, Level 16 wie bei TP-Basisformen) |

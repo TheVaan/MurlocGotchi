@@ -1,0 +1,52 @@
+# The light checks on every pull request: the host crates (tests, clippy) and the tests of the
+# plain JavaScript of the installer. The firmware (Xtensa toolchain) is built by pages.yml only.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install clippy on the stable toolchain
+        run: rustup component add clippy --toolchain stable
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ci-${{ runner.os }}-
+      # The workspace leaves out firmware/ (Xtensa toolchain); everything else builds on the host.
+      - name: Tests
+        run: cargo test --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      # No npm install: the tests need no packages (playwright-core is only for the browser checks).
+      - name: Tests of the importer rules
+        run: npm test --prefix tools/importer
+      - name: Tests of the USB copy
+        run: node --test "installer/test/*.test.mjs"

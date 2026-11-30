@@ -1,0 +1,30 @@
+# The specialization at level 10: the button, the choice and the screen with the attributes.
+# Run: sim --script crates/sim/scenarios/specialize.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+
+# evolve to a murloc, then reach level 10 with every need up
+set xp 9000 food 90 joy 90 energy 90 hygiene 90 poops 0
+press evolve
+expect stage murloc
+wait 0.3
+set xp 900 food 90 joy 90 energy 90 hygiene 90 poops 0
+shot spec_00_button
+press evolve
+expect scene specialize
+shot spec_01_choice
+press spec-0
+expect scene main
+shot spec_02_chosen
+press title
+press menu-stats
+expect scene stats
+shot spec_03_stats
+press creature
+expect scene main

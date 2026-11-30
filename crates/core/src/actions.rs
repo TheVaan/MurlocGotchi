@@ -1,10 +1,16 @@
 //! What the player can do: feed, play, clean, caress, send to bed or wake, tap the egg.
 //!
-//! Numbers: `docs/planung/05-spielwerte-phase-1.md`. An action that does not apply (the murloc is an
+//! Numbers: `docs/planung/05-spielwerte-phase-1.md` (the training games: `10-spielwerte-phase-2.md`,
+//! see [`training`]). An action that does not apply (the murloc is an
 //! egg or asleep, it is full) returns an [`ActionError`] and changes nothing.
+use crate::attributes::Attribute;
+use crate::battle::BattleOutcome;
 use crate::game::{Game, SleepOrigin, Stage};
 use crate::rng::Rng;
 use crate::values::*;
+
+mod training;
+pub use training::{Costs, Trained, Training, TRAIN_HEART_GAIN, TRAIN_MAX_GAIN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionError {
@@ -18,6 +24,21 @@ pub enum ActionError {
     Full,
     /// A food kind outside `0..FOOD_KINDS`.
     UnknownFood,
+    /// Not enough energy for a fight (see [`FIGHT_MIN_ENERGY`]).
+    TooTired,
+}
+
+/// What a fight gave the murloc, for the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FightReward {
+    /// The attribute that got training points (a victory, and only if one was below its cap).
+    pub trained: Option<Attribute>,
+    /// The training points that really went in.
+    pub training: u8,
+    pub xp: u32,
+    pub leveled_up: bool,
+    /// Show the heart (a victory).
+    pub heart: bool,
 }
 
 /// What the screen and the speaker should show after an action.
@@ -115,12 +136,16 @@ impl Game {
     }
 
     /// Whether the mini game may be started now (not in the egg, not asleep): the same check
-    /// [`play_result`](Self::play_result) makes, so the game is not entered only to be refused at the end.
+    /// [`train`](Self::train) makes, so the game is not entered only to be refused at the end.
     pub fn can_play(&self) -> Result<(), ActionError> {
-        self.require_awake_baby()
+        self.require_awake_baby()?;
+        if self.needs.energy < PLAY_MIN_ENERGY {
+            return Err(ActionError::TooTired);
+        }
+        Ok(())
     }
 
-    /// Play without the mini game (a fixed gain); the screens use the mini game instead.
+    /// Play without a mini game (a fixed gain); the screens use the training games instead.
     pub fn play(&mut self) -> Result<Outcome, ActionError> {
         self.require_awake_baby()?;
         self.needs.joy = gain(self.needs.joy, PLAY_JOY_GAIN);
@@ -131,21 +156,66 @@ impl Game {
         Ok(Outcome { heart: true, ..Outcome::default() })
     }
 
-    /// The result of the mini game: `score` = fish caught. Leaving early keeps what was earned,
-    /// so any score (also 0) is applied. Trains nothing.
-    pub fn play_result(&mut self, score: u32) -> Result<Outcome, ActionError> {
+    /// Whether a fight may be started now: not in the egg, not asleep, and with at least
+    /// [`FIGHT_MIN_ENERGY`] energy (20: a defeat costs 20, so energy never has to be cut off;
+    /// our own number). The screens check this before they offer a fight.
+    pub fn can_fight(&self) -> Result<(), ActionError> {
         self.require_awake_baby()?;
-        let score = score.min(1000);
-        let joy = PLAY_GAME_JOY_BASE as u32 + (2 * score).min(PLAY_GAME_JOY_MAX);
-        self.needs.joy = gain(self.needs.joy, joy as u8);
-        let energy_cost = (PLAY_GAME_ENERGY_BASE + score / 2).min(100) as u8;
-        self.needs.energy = lower_to(self.needs.energy, energy_cost, PLAY_GAME_FLOOR);
-        self.needs.food = lower_to(self.needs.food, PLAY_GAME_FOOD_COST, PLAY_GAME_FLOOR);
-        let burn = (score * PLAY_GAME_WEIGHT_BURN).min(100) as u8;
-        self.weight = self.weight.saturating_sub(burn);
-        self.add_bond(PLAY_BOND_GAIN);
-        self.register_care();
-        Ok(Outcome { heart: score >= PLAY_GAME_HEART_SCORE, ..Outcome::default() })
+        if self.needs.energy < FIGHT_MIN_ENERGY {
+            return Err(ActionError::TooTired);
+        }
+        Ok(())
+    }
+
+    /// Apply the end of a fight (`docs/planung/10-spielwerte-phase-2.md`, section 6). Needs stay in
+    /// `0..=100`.
+    /// - Victory: `3 + 0..=2` training points on a random attribute below its cap (none if all are
+    ///   at the cap), 20 experience, 2 bond (daily cap), 10 energy.
+    /// - Defeat: 5 experience, 20 energy in all, 5 hygiene, no bond; no death, no loss of values.
+    /// - Fled: nothing.
+    ///
+    /// Not an egg and not asleep, as for the other actions; the energy is not checked here (the
+    /// fight was allowed when it began).
+    pub fn finish_fight<R: Rng + ?Sized>(&mut self, outcome: BattleOutcome, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.settle_fight(outcome, false, rng)
+    }
+
+    /// Like [`finish_fight`](Self::finish_fight) for a fight against `enemy`: a victory over a
+    /// champion gives [`CHAMPION_XP_FACTOR`] times the experience.
+    pub fn finish_fight_against<R: Rng + ?Sized>(&mut self, enemy: &crate::enemies::Enemy, outcome: BattleOutcome, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.settle_fight(outcome, enemy.champion, rng)
+    }
+
+    fn settle_fight<R: Rng + ?Sized>(&mut self, outcome: BattleOutcome, champion: bool, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.require_awake_baby()?;
+        let mut reward = FightReward::default();
+        match outcome {
+            BattleOutcome::Fled => {}
+            BattleOutcome::Victory => {
+                let open = |g: &Game, i: usize| g.training[i] < g.training_cap(Attribute::ALL[i]);
+                let count = (0..ATTRIBUTE_COUNT).filter(|&i| open(self, i)).count() as u32;
+                if count > 0 {
+                    let nth = rng.below(count) as usize;
+                    let i = (0..ATTRIBUTE_COUNT).filter(|&i| open(self, i)).nth(nth).unwrap_or(0);
+                    let points = (WIN_TRAINING_BASE + rng.below(WIN_TRAINING_SPAN)) as u8;
+                    reward.trained = Some(Attribute::ALL[i]);
+                    reward.training = self.add_training(Attribute::ALL[i], points);
+                }
+                reward.xp = if champion { WIN_XP * CHAMPION_XP_FACTOR } else { WIN_XP };
+                reward.leveled_up = self.add_xp(reward.xp);
+                reward.heart = true;
+                self.needs.energy = self.needs.energy.saturating_sub(WIN_ENERGY_COST);
+                self.add_bond(WIN_BOND_GAIN);
+                self.register_care();
+            }
+            BattleOutcome::Defeat => {
+                reward.xp = DEFEAT_XP;
+                reward.leveled_up = self.add_xp(DEFEAT_XP);
+                self.needs.energy = self.needs.energy.saturating_sub(DEFEAT_ENERGY_COST);
+                self.needs.hygiene = self.needs.hygiene.saturating_sub(DEFEAT_HYGIENE_COST);
+            }
+        }
+        Ok(reward)
     }
 
     /// Bath: clears the poops, hygiene to 100. Works asleep too (as in TamaPoke), not in the egg.

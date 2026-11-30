@@ -8,17 +8,37 @@ use murlocgotchi_gen_assets::{generate_all, png};
 use murlocgotchi_hw_drivers::cst9217::Point;
 use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::fb::{H, W};
-use murlocgotchi_ui::{App, Assets, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferScreen, TransferView};
+use murlocgotchi_ui::text::Fonts;
+use murlocgotchi_ui::{App, Assets, Bytes, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferScreen, TransferView};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 pub mod script;
 
 /// The clock at the start: 2027-01-15 08:00 UTC.
 pub const START_UNIX: u64 = 1_800_000_000;
 
+/// The assets with the meta files a script made up (the `meta` command) laid over them.
+struct Overlay {
+    inner: Box<dyn Assets>,
+    extra: Rc<RefCell<MemAssets>>,
+}
+
+impl Assets for Overlay {
+    fn get(&self, path: &str) -> Option<Bytes> {
+        self.extra.borrow().get(path).or_else(|| self.inner.get(path))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.extra.borrow().exists(path) || self.inner.exists(path)
+    }
+}
+
 pub struct Sim {
     pub app: App,
     pub assets: Box<dyn Assets>,
+    meta_files: Rc<RefCell<MemAssets>>,
     renderer: Renderer,
     fb: Framebuffer<'static>,
     rng: XorShift32,
@@ -42,9 +62,15 @@ pub fn generated_assets() -> MemAssets {
 impl Sim {
     /// A new device with nothing saved.
     pub fn new(assets: Box<dyn Assets>) -> Self {
+        let mut app = App::new(Settings::default());
+        // like the firmware: only the skins that have pictures can hatch
+        app.set_skin_pool(murlocgotchi_ui::installed_skins(assets.as_ref()));
+        let meta_files = Rc::new(RefCell::new(MemAssets::new()));
+        let assets: Box<dyn Assets> = Box::new(Overlay { inner: assets, extra: meta_files.clone() });
         Self {
-            app: App::new(Settings::default()),
+            app,
             assets,
+            meta_files,
             renderer: Renderer::new(),
             fb: Framebuffer::new(false),
             rng: XorShift32::new(0x4D47),
@@ -52,6 +78,40 @@ impl Sim {
             unix_offset: 0,
             log: Vec::new(),
         }
+    }
+
+    /// Put a meta file for the creature `id` (stage letter and skin, like `b0`) over the assets,
+    /// with these lines (without the `MGM1` header), or take it away again (`None`).
+    pub fn set_meta(&mut self, id: &str, lines: Option<&[&str]>) {
+        let path = format!("spr/{id}meta.mgm");
+        match lines {
+            Some(lines) => self.meta_files.borrow_mut().insert(&path, format!("MGM1
+{}
+", lines.join("
+")).into_bytes()),
+            None => self.meta_files.borrow_mut().remove(&path),
+        }
+    }
+
+    /// Draw text with the font made of these files (the bytes of `.mgf` version 2 files, one per
+    /// size), instead of what the assets hold. Returns false, and keeps the built-in font, when
+    /// none of them is valid.
+    pub fn use_font(&mut self, files: Vec<Bytes>) -> bool {
+        let fonts = Fonts::from_files(files);
+        let ok = fonts.is_some();
+        self.renderer.use_fonts(fonts);
+        ok
+    }
+
+    /// Draw text with the test font of the generator (proportional, made from the built-in glyphs).
+    pub fn use_test_font(&mut self) {
+        let files = murlocgotchi_gen_assets::testfont::font_files().into_iter().map(|(_, b)| Bytes::new(b)).collect();
+        assert!(self.use_font(files), "the test font is valid");
+    }
+
+    /// Draw text with the built-in font again.
+    pub fn use_builtin_font(&mut self) {
+        self.renderer.use_fonts(None);
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -105,7 +165,13 @@ impl Sim {
         self.note(ev);
     }
 
+    /// Like the firmware: look up what is known about the creature on the screen.
+    fn sync_meta(&mut self) {
+        self.app.refresh_creature_meta(self.assets.as_ref());
+    }
+
     pub fn gesture(&mut self, g: Gesture) {
+        self.sync_meta();
         let ev = self.app.handle(g, self.now_unix(), self.ms, &mut self.rng);
         self.note(ev);
     }
@@ -122,6 +188,24 @@ impl Sim {
         true
     }
 
+    /// Tap the middle of the punching bag as it hangs now; false if that game does not run.
+    pub fn tap_bag(&mut self) -> bool {
+        let Some(b) = self.app.bag().filter(|b| !b.is_over()) else { return false };
+        let (x, y) = b.position();
+        self.tap(x as u16, y as u16);
+        true
+    }
+
+    /// Tap the rune the rune game wants next (`right`), or another one; false if it is not the
+    /// player's turn.
+    pub fn tap_rune(&mut self, right: bool) -> bool {
+        let Some(next) = self.app.runes().and_then(|r| r.expected()) else { return false };
+        let k = if right { next } else { (next + 1) % 4 };
+        let r = murlocgotchi_ui::runes::tile(usize::from(k));
+        self.tap((r.x + r.w / 2) as u16, (r.y + r.h / 2) as u16);
+        true
+    }
+
     pub fn set_screen_off(&mut self, off: bool) {
         self.app.set_screen_off(off);
         let ev = self.app.update(self.now_unix(), self.ms, &mut self.rng);
@@ -134,6 +218,7 @@ impl Sim {
 
     /// Draw the current screen and return the buffer.
     pub fn render(&mut self) -> &Framebuffer<'static> {
+        self.sync_meta();
         let (unix, ms) = (self.now_unix(), self.ms);
         self.renderer.render(&self.app, &mut self.fb, self.assets.as_ref(), unix, ms);
         &self.fb

@@ -1,0 +1,76 @@
+# The unwell (stunned) pose, the evolve pose and what a meta file of a creature moves (A4.1, A4.3).
+# The stun and evolve pictures are the generator's placeholders; a real creature brings its own
+# (`spr/<b|a><skin>stun.mgi` and `evolve.mgi`) and without them the sad and play pictures are used.
+# Run: sim --script crates/sim/scenarios/poses.txt --out assets/shots
+
+press ok
+press clock-ok
+press egg
+press egg
+press egg
+wait 2
+expect scene main
+set energy 90 food 90 joy 90 hygiene 90 poops 0
+wait 0.3
+shot po_00_well
+
+# only hungry: sad, no bubbles (it has not been neglected before)
+set food 20
+wait 0.3
+expect pose sad
+shot po_01_sad
+
+# neglected before (three care mistakes) and a need at the bottom: stunned, with green bubbles
+set food 5 mistakes 3
+wait 0.3
+expect pose sick
+shot po_02_unwell
+wait 0.4
+shot po_03_unwell_swaying
+
+# fed, it is well at once
+set food 90
+wait 0.3
+expect pose idle
+set mistakes 0
+
+# the evolution: a flash of rays twice, stars, the dance of the evolve picture (it stays on its last
+# picture), then the new form just stands there
+set xp 500 energy 90 food 90 joy 90 hygiene 90
+wait 0.3
+press evolve
+expect stage murloc
+expect pose evolve
+wait 0.15
+shot po_04_evolve_first_flash
+wait 0.65
+shot po_05_evolve_second_flash
+wait 0.9
+shot po_06_evolve_stars
+wait 1.0
+expect pose idle
+shot po_07_evolved
+
+# a meta file for the grown-up (the numbers of its picture): the head, the lying head, the feet,
+# the body and the shield; the placeholder is drawn standing, so these only move the effects
+meta a0 head 120 56; head.sleep 70 120; head.sick 120 60; feet 120 218; body 70 56 100 150; shield 140 90 52 70; anim 2 2 236 232
+wait 0.3
+press creature
+wait 0.9
+shot po_08_heart_over_the_measured_head
+press light
+expect sleeping yes
+wait 0.9
+shot po_09_zzz_from_the_lying_head
+press light
+set food 5 mistakes 3
+wait 0.5
+shot po_10_unwell_bubbles_at_the_measured_head
+set food 90 mistakes 0
+
+# the shield of the fight at the place and in the size of the file
+press fight
+expect scene battle
+press fight-defend
+wait 0.5
+shot po_11_shield_of_the_file

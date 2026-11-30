@@ -1,0 +1,400 @@
+// Tests of the plain JS logic of the importer (no browser, no dependencies): the rules that tell
+// what a file of a wow.export folder is, the plan of an import, the slot tables, the ZIP file and
+// the helpers that read a dropped folder and write a folder. Run: `node --test tools/importer/`
+// The names and the structure are those of a real export (C:/Users/Janva/wow.export), the contents
+// are made up here: no game file is needed.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  RULES, describeModel, entriesFromFiles, estimateItem, makeEntry, parseEnemyName, parseMurlocName, planImport, summarizeGltf, totals,
+} from "../../installer/import-rules.js";
+import { COLORS, ENEMY_KINDS, OPTIONS, STAGES, clipMatches, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor } from "../../installer/import-slots.js";
+import { makeZip, readEntryTree, readZip, writeFilesToDirectory } from "../../installer/import-files.js";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+// ---- a made-up export ----
+
+/** A glTF as JSON text with the animations `[name, seconds]` and the files it refers to. */
+function gltf({ animations = [], buffers = [], images = [] } = {}) {
+  const accessors = animations.map(([, seconds]) => ({ max: [seconds] }));
+  return JSON.stringify({
+    asset: { version: "2.0" },
+    accessors,
+    animations: animations.map(([name], i) => ({ name, samplers: [{ input: i, output: i }] })),
+    buffers: buffers.map((uri) => ({ uri })),
+    images: images.map((uri) => ({ uri })),
+  });
+}
+const clips = (...names) => names.map((n) => [n, 2]);
+const MURLOC_CLIPS = clips(
+  "Stand (ID 0 variation 0)", "Stand (ID 0 variation 1)", "Stand (ID 0 variation 3)", "EmoteDance (ID 69 variation 0)",
+  "Cower (ID 225 variation 0)", "Death (ID 1 variation 0)", "SpecialUnarmed (ID 118 variation 0)", "Stun (ID 41 variation 0)",
+);
+
+/** Files of a model: the glTF, its data and texture, and the extra animation files. */
+function model(dir, stem, text, extra = []) {
+  const files = { [`${dir}/${stem}.gltf`]: text, [`${dir}/${stem}.bin`]: "", [`${dir}/${stem}_anim0-0.bin`]: "" };
+  for (const e of extra) files[`${dir}/${e}`] = "";
+  return files;
+}
+const standard = (stem, animations = MURLOC_CLIPS, image = `${stem}.png`) => gltf({ animations, buffers: [`${stem}.bin`, `${stem}_anim0-0.bin`], images: [image] });
+
+/** A whole folder as `{ path: content }` -> the entries and the reader the plan uses. */
+function folder(files) {
+  const entries = Object.entries(files).map(([p, content]) => makeEntry(p, content.length));
+  const text = new Map(Object.entries(files));
+  return { entries, readText: async (e) => text.get(e.path) };
+}
+const plan = (files, opts = {}) => { const f = folder(files); return planImport(f.entries, { readText: f.readText, ...opts }); };
+
+// ---- names ----
+
+test("a murloc name gives stage and color, the real names of the export included", () => {
+  const cases = [
+    ["babymurloc_murlocbabyblue", "b", "blue", 0],
+    ["babymurloc_murlocbabypink", "b", "pink", 3],
+    ["babymurloc_murlocbabywhite", "b", "white", 5],
+    ["murloc_sahauginskin", "a", "green", 1],
+    ["murloc_sahauginskinblue", "a", "blue", 0],
+    ["murloc_sahauginskingray", "a", "gray", 6],
+    ["murlocblueblack_3987167", "a", "black", 7],
+    ["MurlocBlueBlack_3987167", "a", "black", 7],
+    ["Murloc_SahauginSkinOrange", "a", "orange", 2],
+    ["murloc_sahauginskingrey", "a", "gray", 6],
+  ];
+  for (const [stem, stage, color, skin] of cases) {
+    const m = parseMurlocName(stem);
+    assert.deepEqual([m.stage, m.color, m.skin], [stage, color, skin], stem);
+  }
+});
+
+test("a murloc of a color the game does not have is known and ignored with a reason, a baby without color too", () => {
+  assert.match(parseMurlocName("murlocgolem").ignore, /unbekannter Farbe „golem“/);
+  assert.match(parseMurlocName("babymurloc_murlocbaby").ignore, /ohne Farbe/);
+  assert.equal(parseMurlocName("boar"), null);
+  assert.equal(parseMurlocName("eggcreature01"), null);
+});
+
+test("describeModel still answers like the first importer for its names (and knows more now)", () => {
+  assert.deepEqual(describeModel("babymurloc_murlocbabypink.gltf"), { stage: "b", color: "pink", skin: 3 });
+  assert.deepEqual(describeModel("murloc_sahauginskin.gltf"), { stage: "a", color: "green", skin: 1 });
+  assert.deepEqual(describeModel("murloc_sahauginskinwhite.gltf"), { stage: "a", color: "white", skin: 5 });
+  assert.deepEqual(describeModel("eggcreature01.gltf"), { stage: "e", color: null, skin: null });
+  assert.equal(describeModel("tophat.gltf"), null);
+  assert.equal(describeModel("murlocgolem.gltf"), null);
+  assert.equal(describeModel("babymurloc_murlocbabyred.gltf"), null);
+  assert.equal(describeModel("murlocblueblack_3987167.gltf").skin, 7);
+  assert.deepEqual([describeModel("boar.gltf").stage, describeModel("boar.gltf").index], ["enemy", 0]);
+});
+
+test("an enemy kind comes from the name or the folder, any case", () => {
+  assert.deepEqual(parseEnemyName("Boar_Male"), { name: "boar", index: 0 });
+  assert.deepEqual(parseEnemyName("direWolf"), { name: "wolf", index: 1 });
+  assert.deepEqual(parseEnemyName("kobold"), { name: "kobold", index: 2 });
+  assert.deepEqual(parseEnemyName("CRAB"), { name: "crab", index: 3 });
+  assert.deepEqual(parseEnemyName("thing", "Spider"), { name: "spider", index: 4 });
+  assert.equal(parseEnemyName("stag", "deer"), null);
+});
+
+// ---- the tables ----
+
+test("the enemy kinds are the ones of the placeholders, in the same order (crates/gen-assets/src/enemies.rs)", () => {
+  const rust = fs.readFileSync(path.join(repo, "crates/gen-assets/src/enemies.rs"), "utf8");
+  const names = /pub const NAMES: \[&str; KINDS\] = \[([^\]]*)\]/.exec(rust)[1].split(",").map((s) => s.trim().replace(/"/g, ""));
+  assert.deepEqual(ENEMY_KINDS.map((k) => k.name), names);
+  // the slots of an enemy are the animations of the placeholders
+  assert.deepEqual(STAGES.enemy.slots.map((s) => s.slot), ["idle", "attack", "hurt", "defeat"]);
+});
+
+test("the file names of every slot are FAT 8.3 names the card accepts", () => {
+  for (const [stage, def] of Object.entries(STAGES)) {
+    for (const s of def.slots) {
+      for (const skin of [0, 7]) {
+        const p = slotPath({ stage, skin, index: 4 }, s.slot);
+        assert.match(p, /^spr\/[a-z0-9]{1,8}\.mgi$/, p);
+      }
+    }
+    const meta = metaPath({ stage, skin: 7 });
+    if (meta) assert.match(meta, /^spr\/[a-z0-9]{1,8}\.mgm$/);
+  }
+  assert.equal(slotPath({ stage: "b", skin: 3 }, "idle"), "spr/b3idle.mgi");
+  assert.equal(slotPath({ stage: "e" }, "egg1"), "spr/egg1.mgi");
+  assert.equal(slotPath({ stage: "enemy", index: 2 }, "attack"), "spr/e2attack.mgi");
+  assert.equal(metaPath({ stage: "a", skin: 1 }), "spr/a1meta.mgm");
+  assert.equal(metaPath({ stage: "enemy", index: 1 }), null);
+});
+
+test("the options switch on the slots that name them, the colors are the eight of the game", () => {
+  assert.equal(COLORS.length, 8);
+  const plain = slotsFor("b", {}).map((s) => s.slot);
+  assert.deepEqual(plain, ["idle", "eat", "play", "sad", "sleep", "hatch"]);
+  assert.equal(slotsFor("b", { battle: true }).length, 12);
+  assert.equal(slotsFor("a", { battle: true }).length, 11);
+  assert.deepEqual(defaultOptions(), { accessories: false, battle: false });
+  assert.ok(OPTIONS.every((o) => o.id && o.label));
+  // every option a slot names exists
+  for (const def of Object.values(STAGES)) for (const s of def.slots) if (s.option) assert.ok(OPTIONS.some((o) => o.id === s.option), s.slot);
+});
+
+test("a clip is found by its name and variation, an enemy slot tries alternatives", () => {
+  assert.ok(clipMatches("Stand (ID 0 variation 3)", { clip: "Stand", variation: 3 }));
+  assert.ok(!clipMatches("Stand (ID 0 variation 3)", { clip: "Stand", variation: 0 }));
+  assert.ok(!clipMatches("Standup (ID 9 variation 0)", { clip: "Stand", variation: 0 }));
+  const attack = STAGES.enemy.slots.find((s) => s.slot === "attack");
+  assert.equal(pickClip([{ name: "Attack1H (ID 17 variation 0)" }], attack).name, "Attack1H (ID 17 variation 0)");
+  assert.equal(pickClip([{ name: "Walk (ID 4 variation 0)" }], attack), undefined);
+  // the number of pictures: fixed, or the length of the clip times the speed (at least 2)
+  assert.equal(slotFrames({ count: 6, fps: 6 }, 9), 6);
+  assert.equal(slotFrames({ fps: 6 }, 1.5), 9);
+  assert.equal(slotFrames({ fps: 2 }, 0.1), 2);
+});
+
+// ---- the glTF ----
+
+test("a glTF is summed up: its animations with their length, its files without embedded data", () => {
+  const s = summarizeGltf(JSON.parse(gltf({ animations: [["Stand (ID 0 variation 0)", 3.5]], buffers: ["a.bin", "b.bin"], images: ["t.png"] })));
+  assert.deepEqual(s.animations, [{ name: "Stand (ID 0 variation 0)", duration: 3.5 }]);
+  assert.deepEqual(s.buffers, ["a.bin", "b.bin"]);
+  assert.deepEqual(s.images, ["t.png"]);
+  const embedded = summarizeGltf({ buffers: [{ uri: "data:application/octet-stream;base64,AAAA" }], images: [{ bufferView: 0 }] });
+  assert.deepEqual([embedded.buffers, embedded.images, embedded.animations], [[], [], []]);
+});
+
+// ---- the plan ----
+
+const REAL_SHAPE = {
+  ...model("creature/egg", "eggcreature01", standard("eggcreature01", clips("Stand (ID 0 variation 0)", "Despawn (ID 157 variation 0)"))),
+  "creature/egg/eggcreature01.png": "",
+  ...model("creature/murloc", "babymurloc_murlocbabypink", standard("babymurloc_murlocbabypink", MURLOC_CLIPS, "murlocbabypink.png")),
+  "creature/murloc/murlocbabypink.png": "",
+  ...model("creature/murloc", "murloc_sahauginskin", standard("murloc_sahauginskin", MURLOC_CLIPS, "sahauginskin.png")),
+  "creature/murloc/sahauginskin.png": "",
+  ...model("creature/murlocblueblack", "murlocblueblack_3987167", standard("murlocblueblack_3987167")),
+  "creature/murlocblueblack/murlocblueblack_3987167.png": "",
+  "fonts/frizqt__.ttf": "ttf",
+};
+
+test("a folder like the real export becomes one item per model and one for the font, nothing is ignored", async () => {
+  const p = await plan(REAL_SHAPE);
+  assert.deepEqual(p.items.map((i) => [i.rule, i.label, i.checked]), [
+    ["egg", "Ei", true],
+    ["murloc", "Baby-Murloc, rosa (Farbe 3)", true],
+    ["murloc", "Erwachsener Murloc, grün (Farbe 1)", true],
+    ["murloc", "Erwachsener Murloc, schwarz (Farbe 7)", true],
+    ["font", "Schrift (TrueType): frizqt__.ttf", true],
+  ]);
+  assert.deepEqual(p.ignored, []);
+  assert.equal(p.stats.files, Object.keys(REAL_SHAPE).length);
+  // the files an item needs: the glTF, its data files and its texture
+  const baby = p.items.find((i) => i.label.startsWith("Baby"));
+  assert.deepEqual(baby.files.map((f) => f.name).sort(), ["babymurloc_murlocbabypink.bin", "babymurloc_murlocbabypink.gltf", "babymurloc_murlocbabypink_anim0-0.bin", "murlocbabypink.png"]);
+  assert.match(p.items.find((i) => i.label.includes("schwarz")).note, /geschätzt/);
+});
+
+test("the picked folder's own name is dropped from the paths, loose files stay in the root", () => {
+  const file = (rel, name) => ({ name, size: 1, webkitRelativePath: rel });
+  const a = entriesFromFiles([file("wow.export/creature/egg/x.gltf", "x.gltf"), file("wow.export/fonts/f.ttf", "f.ttf")]);
+  assert.deepEqual(a.map((e) => e.path), ["creature/egg/x.gltf", "fonts/f.ttf"]);
+  const b = entriesFromFiles([file("murloc/a.gltf", "a.gltf"), file("murloc/a.bin", "a.bin")]);
+  assert.deepEqual(b.map((e) => [e.path, e.dir]), [["a.gltf", ""], ["a.bin", ""]]);
+  const c = entriesFromFiles([file("", "a.gltf"), file("", "f.ttf")]);
+  assert.deepEqual(c.map((e) => e.path), ["a.gltf", "f.ttf"]);
+});
+
+test("what no rule knows is ignored with the reason, files of an ignored model go with it, the rest is grouped", async () => {
+  const p = await plan({
+    ...REAL_SHAPE,
+    ...model("creature/stag", "stag", gltf({ buffers: ["stag.bin"] }), ["stag.png"]),
+    "sounds/a.ogg": "", "sounds/b.ogg": "", "sounds/c.mp3": "",
+    "interface/icons/x.png": "", "interface/icons/y.png": "",
+    "readme.txt": "", "creature/egg/.DS_Store": "", "dump.bin": "",
+    "creature/egg/shockwave1.png": "",
+  });
+  const byPath = Object.fromEntries(p.ignored.map((r) => [r.path, r]));
+  assert.equal(byPath["creature/stag/stag.gltf"].count, 4); // stag.gltf, stag.bin, stag_anim0-0.bin, stag.png
+  assert.match(byPath["creature/stag/stag.gltf"].reason, /keine Regel/);
+  assert.equal(byPath["sounds/*.ogg"].count, 2);
+  assert.match(byPath["sounds/*.ogg"].reason, /Ton/);
+  assert.equal(byPath["sounds/*.mp3"].count, 1);
+  assert.equal(byPath["interface/icons/*.png"].count, 2);
+  assert.match(byPath["interface/icons/*.png"].reason, /Textur/);
+  assert.match(byPath["*.txt"].reason, /Textdatei/);
+  assert.match(byPath["*.bin"].reason, /Modelldaten/);
+  assert.equal(byPath["creature/egg/*.png"].count, 1); // the texture nobody uses
+  assert.ok(!Object.keys(byPath).some((k) => k.includes("DS_Store")), "system files are dropped without a line");
+  assert.equal(p.items.length, 5);
+});
+
+test("a model with a problem is ignored with the reason, the others go on", async () => {
+  const p = await plan({
+    ...REAL_SHAPE,
+    // data file missing
+    "creature/a/murloc_sahauginskinwhite.gltf": gltf({ animations: MURLOC_CLIPS, buffers: ["gone.bin"], images: [] }),
+    // not json
+    "creature/b/murloc_sahauginskinorange.gltf": "{ nope",
+    // no animation
+    "creature/c/murloc_sahauginskingray.gltf": gltf({ buffers: [], images: [] }),
+    // a clip, but none the stage uses
+    "creature/d/murloc_sahauginskinblue.gltf": gltf({ animations: clips("Walk (ID 4 variation 0)"), buffers: [], images: [] }),
+  });
+  assert.equal(p.items.length, 5);
+  const reasons = Object.fromEntries(p.ignored.map((r) => [r.path, r.reason]));
+  assert.match(reasons["creature/a/murloc_sahauginskinwhite.gltf"], /Datei fehlt: gone\.bin/);
+  assert.match(reasons["creature/b/murloc_sahauginskinorange.gltf"], /nicht lesbar/);
+  assert.match(reasons["creature/c/murloc_sahauginskingray.gltf"], /kein passender Clip/);
+  assert.match(reasons["creature/d/murloc_sahauginskinblue.gltf"], /kein passender Clip/);
+});
+
+test("a missing texture is a warning, the model stays importable and the texture is named", async () => {
+  const p = await plan({
+    ...model("creature/m", "murloc_sahauginskinwhite", standard("murloc_sahauginskinwhite", MURLOC_CLIPS, "sahauginskinwhite.png")),
+  });
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].checked, true);
+  assert.match(p.items[0].warnings[0], /Textur fehlt.*sahauginskinwhite\.png/);
+  assert.deepEqual(p.items[0].missingTextures, ["sahauginskinwhite.png"]);
+});
+
+test("a name in another case or another place goes through the same rule", async () => {
+  const p = await plan({
+    ...model("Creature/MurlocBlueBlack", "MurlocBlueBlack_3987167", standard("MurlocBlueBlack_3987167")),
+    "Creature/MurlocBlueBlack/MurlocBlueBlack_3987167.png": "",
+    ...model("creature/Wolf", "WOLF", standard("WOLF", clips("Stand (ID 0 variation 0)", "Death (ID 1 variation 0)"))),
+    "creature/Wolf/WOLF.png": "",
+  });
+  assert.deepEqual(p.items.map((i) => [i.rule, i.params.model.stage, i.params.model.skin ?? i.params.model.index]).sort(), [["enemy", "enemy", 1], ["murloc", "a", 7]]);
+  assert.deepEqual(p.ignored, []);
+});
+
+test("only one of a group can be ticked: two eggs, two fonts, two models of one color", async () => {
+  const egg = (d) => model(d, "eggcreature01", standard("eggcreature01", clips("Stand (ID 0 variation 0)")));
+  const p = await plan({
+    ...egg("creature/egg"), ...egg("creature/egg2"),
+    "fonts/arialn.ttf": "x", "fonts/frizqt__.ttf": "y", "fonts/morpheus.ttf": "z",
+    ...model("a", "murloc_sahauginskin", standard("murloc_sahauginskin")),
+    ...model("b", "murloc_sahauginskingreen", standard("murloc_sahauginskingreen")),
+  });
+  const ticked = p.items.filter((i) => i.checked).map((i) => i.entry.path).sort();
+  assert.deepEqual(ticked, ["a/murloc_sahauginskin.gltf", "creature/egg/eggcreature01.gltf", "fonts/frizqt__.ttf"]);
+  const off = p.items.filter((i) => !i.checked);
+  assert.equal(off.length, 4);
+  assert.ok(off.every((i) => /gleicher Platz/.test(i.note)));
+});
+
+test("an enemy is found by the name of the model or of its folder and gets the slot of its kind", async () => {
+  const anim = clips("Stand (ID 0 variation 0)", "AttackUnarmed (ID 16 variation 0)", "CombatWound (ID 9 variation 0)", "Death (ID 1 variation 0)");
+  const p = await plan({
+    ...model("creature/boar", "boar", standard("boar", anim)),
+    ...model("creature/spider", "arachnid", standard("arachnid", anim)),
+    ...model("creature/wolf", "dog", standard("dog", anim)),
+  });
+  assert.deepEqual(p.items.map((i) => i.params.model.index).sort(), [0, 1, 4]);
+  const e = estimateItem(p.items.find((i) => i.params.model.index === 0), defaultOptions());
+  assert.deepEqual(e.slots.map((s) => s.path), ["spr/e0idle.mgi", "spr/e0attack.mgi", "spr/e0hurt.mgi", "spr/e0defeat.mgi"]);
+  assert.equal(e.frames, 4 + 4 + 3 + 4);
+});
+
+test("the estimate counts the pictures the slots will make, the options add slots, the sums follow the ticks", async () => {
+  const p = await plan(REAL_SHAPE);
+  const baby = p.items.find((i) => i.label.startsWith("Baby"));
+  const e = estimateItem(baby, { battle: false });
+  // 2 s clips: idle 12, eat 12, play 20, sad 8, sleep 4 (fixed), hatch 12 (fixed); the clips of the fight are not there
+  assert.deepEqual(e.slots.map((s) => [s.slot, s.frames]), [["idle", 12], ["eat", 12], ["play", 20], ["sad", 8], ["sleep", 4], ["hatch", 12]]);
+  assert.equal(e.files, 7);
+  assert.ok(e.bytes > 0);
+  const withBattle = estimateItem(baby, { battle: true });
+  // (the clips of the made-up model lack the attack, the wound and the spell)
+  assert.deepEqual(withBattle.missing, ["attack", "hurt", "cast"]);
+  assert.equal(estimateItem(p.items.find((i) => i.rule === "font")).files, 4);
+  const all = totals(p.items, defaultOptions());
+  assert.equal(all.items, 5);
+  for (const i of p.items) i.checked = false;
+  assert.deepEqual(totals(p.items), { items: 0, files: 0, bytes: 0, frames: 0, convertSeconds: 0, copySeconds: 0 });
+});
+
+test("a new kind of export is added with a rule alone (icons as the example of the comment in import-rules.js)", async () => {
+  const icon = {
+    id: "icon", kind: "icon", ext: [".png"], handler: "icon", title: "Symbol",
+    match: (e) => (e.dir.includes("icons") ? { label: `Symbol ${e.stem}`, group: `icon-${e.stem}`, params: { name: e.stem } } : null),
+  };
+  const files = { "interface/icons/heart.png": "", "interface/icons/skull.png": "", "creature/egg/tex.png": "" };
+  const f = folder(files);
+  const p = await planImport(f.entries, { readText: f.readText, rules: [icon, ...RULES] });
+  assert.deepEqual(p.items.map((i) => [i.rule, i.label]), [["icon", "Symbol heart"], ["icon", "Symbol skull"]]);
+  assert.deepEqual(p.ignored.map((r) => r.path), ["creature/egg/*.png"]);
+  // and without the rule they are only ignored
+  const without = await planImport(f.entries, { readText: f.readText });
+  assert.equal(without.items.length, 0);
+});
+
+test("a big folder is planned fast and only the glTF of the recognised models are read", async () => {
+  const files = {};
+  for (let i = 0; i < 400; i++) {
+    files[`creature/c${i}/c${i}.gltf`] = "{}";
+    for (let k = 0; k < 40; k++) files[`creature/c${i}/c${i}_anim${k}-0.bin`] = "";
+  }
+  Object.assign(files, model("creature/murloc", "murloc_sahauginskin", standard("murloc_sahauginskin")));
+  const f = folder(files);
+  let reads = 0;
+  const t0 = performance.now();
+  const p = await planImport(f.entries, { readText: async (e) => { reads += 1; return f.readText(e); } });
+  const ms = performance.now() - t0;
+  assert.equal(reads, 1);
+  assert.equal(p.items.length, 1);
+  assert.equal(p.ignored.length, 400); // each ignored model with its 40 files, no row per file
+  assert.ok(p.ignored.every((r) => r.count === 41));
+  assert.ok(ms < 2000, `${ms} ms`);
+});
+
+// ---- ZIP and folders ----
+
+test("the ZIP file holds the files stored with the right CRC and reads back", () => {
+  const files = new Map([
+    ["spr/b0idle.mgi", Uint8Array.from({ length: 5000 }, (_, i) => (i * 7) & 255)],
+    ["spr/b0meta.mgm", new TextEncoder().encode("MGM1\nmouth 1 2\n")],
+    ["font/f16.mgf", new Uint8Array(0)],
+  ]);
+  const zip = makeZip(files, new Date(2026, 10, 30, 12, 0, 0));
+  assert.deepEqual([...zip.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+  const back = readZip(zip);
+  assert.deepEqual([...back.keys()], [...files.keys()]);
+  for (const [p, b] of files) assert.deepEqual(back.get(p), b);
+  // a flipped byte in the data is caught by the CRC
+  zip[50] ^= 0xff;
+  assert.throws(() => readZip(zip));
+});
+
+test("a dropped folder is read to the end, a file after the other, and gets the path of the dropped folder", async () => {
+  const file = (name) => ({ isFile: true, isDirectory: false, name, file: (ok) => ok({ name, size: 1 }) });
+  // a folder gives its children in batches and an empty one at the end
+  const dir = (name, kids, batch = 2) => ({
+    isFile: false, isDirectory: true, name,
+    createReader() {
+      let at = 0;
+      return { readEntries: (ok) => { const out = kids.slice(at, at + batch); at += batch; ok(out); } };
+    },
+  });
+  const tree = dir("wow.export", [dir("creature", [dir("egg", [file("a.gltf"), file("a.bin"), file("a.png")]), file("x.txt")]), dir("fonts", [file("f.ttf")]), dir("empty", [])]);
+  const found = await readEntryTree(tree);
+  assert.deepEqual(found.map((f) => f.path), ["wow.export/creature/egg/a.gltf", "wow.export/creature/egg/a.bin", "wow.export/creature/egg/a.png", "wow.export/creature/x.txt", "wow.export/fonts/f.ttf"]);
+});
+
+test("files are written below a directory handle, folders made as needed", async () => {
+  const tree = {};
+  const handle = (node) => ({
+    async getDirectoryHandle(name, { create }) { if (!node[name] && create) node[name] = {}; return handle(node[name]); },
+    async getFileHandle(name, { create }) {
+      if (!node[name] && create) node[name] = null;
+      return { async createWritable() { return { async write(b) { node[name] = b; }, async close() {} }; } };
+    },
+  });
+  const n = await writeFilesToDirectory(handle(tree), new Map([["spr/b0idle.mgi", Uint8Array.of(1, 2)], ["font/f16.mgf", Uint8Array.of(3)], ["spr/b0meta.mgm", Uint8Array.of(4)]]));
+  assert.equal(n, 3);
+  assert.deepEqual(Object.keys(tree).sort(), ["font", "spr"]);
+  assert.deepEqual(tree.spr["b0idle.mgi"], Uint8Array.of(1, 2));
+  assert.deepEqual(Object.keys(tree.spr).sort(), ["b0idle.mgi", "b0meta.mgm"]);
+});

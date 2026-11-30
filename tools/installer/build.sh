@@ -3,15 +3,30 @@
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
+#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, importer.js, fontimport.js)
+#                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
+#   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js)
+#   site.css, env.js            the shared look of the pages; the local-instance check
+#   export-guide.html           the guide to exporting from wow.export (made from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
+#   .nojekyll           so a static host that runs Jekyll leaves the files alone
 # Usage: tools/installer/build.sh
-# The repository lives on the Windows disk; the path below is the WSL view of it.
+# The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
+# The same script runs locally (WSL) and in the GitHub Actions workflow .github/workflows/pages.yml.
+# Environment (all optional; the defaults are the local WSL setup):
+#   MG_DIST              output folder (default: installer/dist in the repository)
+#   MG_TARGET_DIR        cargo target folder of the firmware and the asset generator (default: ~/murlocgotchi-target)
+#   MG_WASM_TARGET_DIR   cargo target folder of the importer (default: ~/mg-importer-target)
+#   MG_ALPHA             the alpha number of the version; without it a counter in ~/.mg-alpha-build counts up (CI: the run number)
+#   MG_COMMIT            the commit name when git cannot read the repository (git in WSL and a Windows worktree)
 set -e
-REPO=/mnt/c/Users/Janva/Development/MurlocGotchi
-. "$HOME/.cargo/env"
-. "$HOME/export-esp.sh"
-export CARGO_TARGET_DIR="$HOME/murlocgotchi-target"
-DIST="$REPO/installer/dist"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Locally the toolchains come from rustup and espup in the home folder; in CI the actions have put them on the PATH already.
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+[ -f "$HOME/export-esp.sh" ] && . "$HOME/export-esp.sh"
+export CARGO_TARGET_DIR="${MG_TARGET_DIR:-$HOME/murlocgotchi-target}"
+WASM_TARGET_DIR="${MG_WASM_TARGET_DIR:-$HOME/mg-importer-target}"
+DIST="${MG_DIST:-$REPO/installer/dist}"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 
@@ -55,14 +70,25 @@ json.dump(files, open(os.path.join(root, "files.json"), "w"))
 print(f"{len(files)} files in assets/files.json")
 PY
 
-# The version on the installer page is the one in Cargo.toml (0.1.0-alpha.N, bumped by hand). The
-# commit the build came from, plus "-dirty" when the working tree had uncommitted changes, goes
-# into build-commit.txt: serve.sh compares it with the checkout to catch a stale build.
-COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
+# The version on the installer page is the one in Cargo.toml without its alpha part, plus an alpha
+# number that counts up with EVERY build (kept in ~/.mg-alpha-build, outside the repository, so all
+# checkouts share it): two builds never look the same on the page, and a flash of an old build is
+# easy to spot. The commit the build came from, plus "-dirty" when the working tree had
+# uncommitted changes, goes into build-commit.txt: serve.sh compares it with the checkout.
+# (git in WSL cannot read a worktree made by Windows git: then MG_COMMIT names the commit)
+COMMIT="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "${MG_COMMIT:-unknown}")"
 # (core.autocrlf=true: the checkout is on Windows with CRLF line ends, which WSL's git would
 # otherwise report as a change in nearly every file)
-if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no)" ]; then COMMIT="$COMMIT-dirty"; fi
-VERSION="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
+if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
+if [ -n "${MG_ALPHA:-}" ]; then
+  ALPHA="$MG_ALPHA"
+else
+  ALPHA_FILE="$HOME/.mg-alpha-build"
+  ALPHA=$(( $(cat "$ALPHA_FILE" 2>/dev/null || echo 0) + 1 ))
+  echo "$ALPHA" > "$ALPHA_FILE"
+fi
+BASE="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/; s/-alpha.*//')"
+VERSION="$BASE-alpha.$ALPHA"
 echo "$COMMIT" > "$DIST/build-commit.txt"
 cat > "$DIST/manifest.json" <<EOF
 {
@@ -77,6 +103,15 @@ cat > "$DIST/manifest.json" <<EOF
   ]
 }
 EOF
-cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$DIST/"
-ls -l "$DIST"
+# The importer page and its encoder (the Rust code of the firmware's file format, as WebAssembly).
+cd "$REPO"
+CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
+cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
+cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/console.html" "$DIST/"
+# the shared look, the check for a local instance (the console page) and the export guide (generated from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
+cp "$REPO/installer/site.css" "$REPO/installer/env.js" "$REPO/installer/export-guide.html" "$DIST/"
+touch "$DIST/.nojekyll"
+# Nothing of the game's files may be in what gets published: only code and the generated placeholders.
+bash "$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
+ls -la "$DIST"
 echo "Serve it with: tools/installer/serve.sh"
