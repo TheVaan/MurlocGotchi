@@ -30,6 +30,8 @@ export function makeSynthetic(src, dest) {
   copy("creature/murlocblueblack", "creature/murlocblueblack", { prefix: "" });
   copy("fonts", "fonts", { prefix: "frizqt" });
   put("fonts/other.ttf", fs.readFileSync(real("fonts/frizqt__.ttf")));
+  // the dueling flag (the fight icon), when the export has it
+  if (fs.existsSync(real("world/generic/passivedoodads/duelingflag"))) copy("world/generic/passivedoodads/duelingflag", "world/generic/passivedoodads/duelingflag", { prefix: "" });
 
   // enemies: a baby murloc model under the name of a boar, a grown one as a wolf (the folder name in capitals)
   copy("creature/murloc", "creature/boar", { prefix: "babymurloc_murlocbabyblue", also: ["murlocbabyblue.png", "tophat.png"], rename: { "babymurloc_murlocbabyblue.gltf": "boar.gltf" } });
