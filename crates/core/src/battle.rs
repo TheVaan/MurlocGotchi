@@ -5,14 +5,19 @@
 //! decided by the numbers of the two sides and the dice passed in, so a fight can be replayed.
 //! The state of a fight is not saved; a fight that is interrupted is simply gone.
 //!
-//! Rules (TP `battle.cpp`, without types and without dodging or mana):
+//! Rules (TP `battle.cpp`, without types and without dodging or mana; the numbers and the
+//! reasons are in `docs/planung/11-kampf-balance.md`):
 //! - the faster side strikes first, on equal agility a coin flip (`battleMovesFirst`), each turn;
-//! - damage `(2 * level / 5 + 2) * 40 * attack / defense / 50 + 2`, a critical hit (1 in 16)
+//! - damage `(2 * level / 5 + 2) * 60 * attack / defense / 50 + 2`, a critical hit (1 in 16)
 //!   doubles it, then a spread of 217 to 255 over 255, at least 1; the attack is the strength of
 //!   the striker and the defense the stamina of the one struck;
-//! - **Defend** gives up the player's own strike and halves the damage the player takes this turn
-//!   (at least 1), **Flee** ends the fight at once, with no strike and no reward (the cost of a
-//!   fight is paid by [`Game::finish_fight`](crate::Game::finish_fight), and fleeing has none);
+//! - **Defend** is the guard: the enemy strikes first into it with half damage (at least 1) and
+//!   the murloc, if it still stands, strikes back with 60 percent of a normal blow (a counter).
+//!   After a counter the guard waits two turns; a Defend while it waits only halves the blow and
+//!   gives up the murloc's own strike. So the rhythm guard, attack, attack pays (about ten points
+//!   of win rate) and spamming the choice does not;
+//! - **Flee** ends the fight at once, with no strike and no reward (the cost of a fight is paid
+//!   by [`Game::finish_fight`](crate::Game::finish_fight), and fleeing has none);
 //! - the enemy always strikes; a fight ends when one side has no hit points left.
 use crate::attributes::Attribute;
 use crate::enemies::Enemy;
@@ -55,6 +60,8 @@ pub struct Strike {
     pub critical: bool,
     /// The player defended, so the damage was halved (only strikes of the enemy).
     pub defended: bool,
+    /// The blow is the counter of a guard (only strikes of the player).
+    pub counter: bool,
 }
 
 /// What happened in one turn, in the order it happened.
@@ -91,6 +98,11 @@ pub struct Battle {
     player_hp: u16,
     enemy_hp: u16,
     turns: u16,
+    /// Turns left until a guard strikes back again (0 = ready).
+    guard_wait: u8,
+    /// The strength of a counter and the wait after one (the constants; the balancing tests try others).
+    counter_percent: u32,
+    guard_turns: u8,
     outcome: Option<BattleOutcome>,
 }
 
@@ -121,8 +133,19 @@ impl Battle {
             player_hp: player_stamina,
             enemy_hp: enemy.max_hp(),
             turns: 0,
+            guard_wait: 0,
+            counter_percent: GUARD_COUNTER_PERCENT,
+            guard_turns: GUARD_WAIT_TURNS,
             outcome: None,
         }
+    }
+
+    /// For the balancing tests: another guard.
+    #[cfg(test)]
+    pub(crate) fn with_guard(mut self, counter_percent: u32, wait_turns: u8) -> Self {
+        self.counter_percent = counter_percent;
+        self.guard_turns = wait_turns;
+        self
     }
 
     pub fn enemy(&self) -> &Enemy {
@@ -173,18 +196,35 @@ impl Battle {
         }
     }
 
-    fn strike_by_player<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Strike {
+    /// A blow of the player; a counter of a guard has only [`GUARD_COUNTER_PERCENT`] of the strength.
+    fn strike_by_player<R: Rng + ?Sized>(&mut self, counter: bool, rng: &mut R) -> Strike {
         let defense = self.enemy.attribute_value(Attribute::Stamina);
-        let (dmg, critical) = damage(self.player_level, self.player_strength, defense, false, rng);
+        let (mut dmg, critical) = damage(self.player_level, self.player_strength, defense, false, rng);
+        if counter {
+            dmg = (u32::from(dmg) * self.counter_percent / 100).max(1) as u16;
+        }
         self.enemy_hp = self.enemy_hp.saturating_sub(dmg);
-        Strike { attacker: Side::Player, damage: dmg, critical, defended: false }
+        Strike { attacker: Side::Player, damage: dmg, critical, defended: false, counter }
     }
 
     fn strike_by_enemy<R: Rng + ?Sized>(&mut self, defended: bool, rng: &mut R) -> Strike {
         let attack = self.enemy.attribute_value(Attribute::Strength);
         let (dmg, critical) = damage(self.enemy.level, attack, self.player_stamina, defended, rng);
         self.player_hp = self.player_hp.saturating_sub(dmg);
-        Strike { attacker: Side::Enemy, damage: dmg, critical, defended }
+        Strike { attacker: Side::Enemy, damage: dmg, critical, defended, counter: false }
+    }
+
+    fn settle(&mut self) {
+        if self.enemy_hp == 0 {
+            self.outcome = Some(BattleOutcome::Victory);
+        } else if self.player_hp == 0 {
+            self.outcome = Some(BattleOutcome::Defeat);
+        }
+    }
+
+    /// Whether a guard strikes back this turn (see [`GUARD_COUNTER_PERCENT`] and [`GUARD_WAIT_TURNS`]).
+    pub fn guard_ready(&self) -> bool {
+        self.guard_wait == 0
     }
 
     /// Play one turn. After the end of the fight this changes nothing and reports the final state.
@@ -192,30 +232,32 @@ impl Battle {
         let mut strikes = [None, None];
         if self.outcome.is_none() {
             self.turns = self.turns.saturating_add(1);
-            if action == BattleAction::Flee {
-                self.outcome = Some(BattleOutcome::Fled);
-            } else {
-                let defended = action == BattleAction::Defend;
-                let player_first = self.player_moves_first(rng);
-                // A defending player does not strike, so only the order of the strikes matters
-                // when the player attacks; the enemy strikes either way.
-                let order = if player_first { [Side::Player, Side::Enemy] } else { [Side::Enemy, Side::Player] };
-                let mut n = 0;
-                for side in order {
-                    if self.outcome.is_some() {
-                        break;
+            match action {
+                BattleAction::Flee => self.outcome = Some(BattleOutcome::Fled),
+                BattleAction::Attack => {
+                    self.guard_wait = self.guard_wait.saturating_sub(1);
+                    let order = if self.player_moves_first(rng) { [Side::Player, Side::Enemy] } else { [Side::Enemy, Side::Player] };
+                    for (n, side) in order.into_iter().enumerate() {
+                        strikes[n] = Some(match side {
+                            Side::Player => self.strike_by_player(false, rng),
+                            Side::Enemy => self.strike_by_enemy(false, rng),
+                        });
+                        self.settle();
+                        if self.outcome.is_some() {
+                            break;
+                        }
                     }
-                    let strike = match side {
-                        Side::Player if defended => continue,
-                        Side::Player => self.strike_by_player(rng),
-                        Side::Enemy => self.strike_by_enemy(defended, rng),
-                    };
-                    strikes[n] = Some(strike);
-                    n += 1;
-                    if self.enemy_hp == 0 {
-                        self.outcome = Some(BattleOutcome::Victory);
-                    } else if self.player_hp == 0 {
-                        self.outcome = Some(BattleOutcome::Defeat);
+                }
+                BattleAction::Defend => {
+                    // the enemy strikes first into the guard (half damage); a guard that is ready
+                    // and still stands strikes back, and then has to wait
+                    let ready = self.guard_ready();
+                    self.guard_wait = if ready { self.guard_turns } else { self.guard_wait.saturating_sub(1) };
+                    strikes[0] = Some(self.strike_by_enemy(true, rng));
+                    self.settle();
+                    if ready && self.outcome.is_none() {
+                        strikes[1] = Some(self.strike_by_player(true, rng));
+                        self.settle();
                     }
                 }
             }
@@ -228,3 +270,5 @@ impl Battle {
 mod tests;
 #[cfg(test)]
 mod balance;
+#[cfg(test)]
+mod economy;

@@ -39,29 +39,32 @@ const CRIT: u32 = 0;
 
 #[test]
 fn the_damage_follows_the_formula() {
-    // level 10, attack 22 against defense 22: (2*10/5 + 2) * 40 * 22 / 22 / 50 + 2 = 6
+    // level 10, attack 22 against defense 22: (2*10/5 + 2) * 60 * 22 / 22 / 50 + 2 = 9
     let (d, crit) = damage(10, 22, 22, false, &mut Script::new(&[NO_CRIT, 38]));
-    assert_eq!((d, crit), (6, false), "the best spread roll (38) is 255 / 255");
+    assert_eq!((d, crit), (9, false), "the best spread roll (38) is 255 / 255");
     let (d, _) = damage(10, 22, 22, false, &mut Script::new(&[NO_CRIT, 0]));
-    assert_eq!(d, 5, "6 * 217 / 255 rounded down");
-    // twice the attack: 240 * 44 / 22 / 50 + 2 = 11
+    assert_eq!(d, 7, "9 * 217 / 255 rounded down");
+    // twice the attack: 360 * 44 / 22 / 50 + 2 = 16
     let (d, _) = damage(10, 44, 22, false, &mut Script::new(&[NO_CRIT, 38]));
-    assert_eq!(d, 11);
-    // a critical hit doubles the 6 before the spread: 12 * 217 / 255
+    assert_eq!(d, 16);
+    // a critical hit doubles the 9 before the spread: 18 * 217 / 255
     let (d, crit) = damage(10, 22, 22, false, &mut Script::new(&[CRIT, 0]));
-    assert_eq!((d, crit), (10, true));
-    // level 1 has the factor (0 + 2): 80 * 11 / 11 / 50 + 2 = 3
+    assert_eq!((d, crit), (15, true));
+    // level 1 has the factor (0 + 2): 120 * 11 / 11 / 50 + 2 = 4
     let (d, _) = damage(1, 11, 11, false, &mut Script::new(&[NO_CRIT, 38]));
-    assert_eq!(d, 3);
+    assert_eq!(d, 4);
     let (d, _) = damage(1, 11, 11, false, &mut Script::new(&[NO_CRIT, 0]));
-    assert_eq!(d, 2, "3 * 217 / 255");
+    assert_eq!(d, 3, "4 * 217 / 255");
+    // level 100: (2*100/5 + 2) * 60 * 200 / 200 / 50 + 2 = 52
+    let (d, _) = damage(100, 200, 200, false, &mut Script::new(&[NO_CRIT, 38]));
+    assert_eq!(d, 52);
 }
 
 #[test]
 fn a_defended_hit_does_half_and_a_hit_is_never_less_than_1() {
     let (d, _) = damage(10, 22, 22, false, &mut Script::new(&[NO_CRIT, 38]));
     let (dd, _) = damage(10, 22, 22, true, &mut Script::new(&[NO_CRIT, 38]));
-    assert_eq!((d, dd), (6, 3));
+    assert_eq!((d, dd), (9, 4));
     // a feeble attacker against a wall: still 1, also when defended
     let (d, _) = damage(1, 1, 1000, false, &mut Script::new(&[NO_CRIT, 0]));
     assert_eq!(d, 1);
@@ -103,34 +106,103 @@ fn the_faster_side_strikes_first_and_a_tie_is_a_coin_flip() {
 
 #[test]
 fn an_attack_turn_reports_both_strikes_and_the_hit_points() {
-    let g = murloc(10, 20, 0); // all 22, hit points 22
-    let enemy = Enemy::new(EnemyKind::Boar, 10); // plain 21: strength 21, agility 17, stamina 23
+    let g = murloc(10, 20, 45); // all 67 (10 + 10 + 2 + 45), hit points 67
+    let enemy = Enemy::new(EnemyKind::Boar, 10); // plain 66: strength 66, agility 56, stamina 68
     let mut b = Battle::new(&g, enemy);
-    assert_eq!((b.player_hp(), b.player_max_hp()), (22, 22));
-    assert_eq!((b.enemy_hp(), b.enemy_max_hp()), (23, 23));
+    assert_eq!((b.player_hp(), b.player_max_hp()), (67, 67));
+    assert_eq!((b.enemy_hp(), b.enemy_max_hp()), (68, 68));
     assert_eq!(b.enemy_name(), "Boar");
-    // the player is faster (22 against 17): no coin
+    assert!(b.guard_ready());
+    // the player is faster (67 against 56): no coin
     let r = b.turn(BattleAction::Attack, &mut Script::new(&[NO_CRIT, 38, NO_CRIT, 38]));
     let p = r.strike_of(Side::Player).unwrap();
     let e = r.strike_of(Side::Enemy).unwrap();
-    // player: 240 * 22 / 23 / 50 + 2 = 6; enemy: 240 * 21 / 22 / 50 + 2 = 6 (the best spread, so 6)
-    assert_eq!((p.damage, p.critical, p.defended), (6, false, false));
-    assert_eq!((e.damage, e.critical, e.defended), (6, false, false));
-    assert_eq!((r.player_hp, r.enemy_hp), (16, 17));
-    assert_eq!((b.player_hp(), b.enemy_hp(), b.turns()), (16, 17, 1));
+    // player: 360 * 67 / 68 / 50 + 2 = 9; enemy: 360 * 66 / 67 / 50 + 2 = 9 (the best spread)
+    assert_eq!((p.damage, p.critical, p.defended, p.counter), (9, false, false, false));
+    assert_eq!((e.damage, e.critical, e.defended, e.counter), (9, false, false, false));
+    assert_eq!((r.player_hp, r.enemy_hp), (58, 59));
+    assert_eq!((b.player_hp(), b.enemy_hp(), b.turns()), (58, 59, 1));
     assert!(!r.is_over() && !b.is_over());
 }
 
+/// The murloc and the boar of the test above: 67 and 68 hit points, both strike for 9 with the
+/// best spread.
+fn guard_fixture() -> Battle {
+    Battle::new(&murloc(10, 20, 45), Enemy::new(EnemyKind::Boar, 10))
+}
+
 #[test]
-fn defending_gives_up_the_strike_and_halves_the_damage() {
-    let g = murloc(10, 20, 0);
-    let mut b = Battle::new(&g, Enemy::new(EnemyKind::Boar, 10));
-    let r = b.turn(BattleAction::Defend, &mut Script::new(&[NO_CRIT, 38]));
-    assert!(r.strike_of(Side::Player).is_none(), "defending is not striking");
+fn a_ready_guard_halves_the_blow_and_strikes_back_with_60_percent() {
+    let mut b = guard_fixture();
+    // the enemy strikes first into the guard, then the murloc counters: two strikes, four dice
+    let mut dice = Script::new(&[NO_CRIT, 38, NO_CRIT, 38]);
+    let r = b.turn(BattleAction::Defend, &mut dice);
+    assert_eq!(dice.used(), 4, "no coin: the guard needs no order");
+    let e = r.strikes[0].unwrap();
+    let p = r.strikes[1].unwrap();
+    assert_eq!((e.attacker, e.defended, e.counter, e.damage), (Side::Enemy, true, false, 4), "9 halved");
+    assert_eq!((p.attacker, p.defended, p.counter, p.damage), (Side::Player, false, true, 5), "60 percent of 9, rounded down");
+    assert_eq!((r.player_hp, r.enemy_hp), (63, 63));
+    assert!(!b.guard_ready(), "the guard has to wait");
+}
+
+#[test]
+fn the_guard_waits_two_turns_and_is_ready_again_after_two_blows() {
+    let mut b = guard_fixture();
+    let strike = || Script::new(&[NO_CRIT, 38, NO_CRIT, 38]);
+    b.turn(BattleAction::Defend, &mut strike());
+    assert!(!b.guard_ready());
+    b.turn(BattleAction::Attack, &mut strike());
+    assert!(!b.guard_ready(), "one turn later it is still waiting");
+    b.turn(BattleAction::Attack, &mut strike());
+    assert!(b.guard_ready(), "after two turns it is ready");
+    let r = b.turn(BattleAction::Defend, &mut strike());
+    assert!(r.strikes[1].unwrap().counter);
+}
+
+#[test]
+fn a_guard_that_is_still_waiting_only_halves_the_blow_and_gives_up_the_strike() {
+    let mut b = guard_fixture();
+    b.turn(BattleAction::Defend, &mut Script::new(&[NO_CRIT, 38, NO_CRIT, 38]));
+    let mut dice = Script::new(&[NO_CRIT, 38]);
+    let r = b.turn(BattleAction::Defend, &mut dice);
+    assert_eq!(dice.used(), 2, "one blow, the enemy's");
+    assert!(r.strike_of(Side::Player).is_none(), "no counter");
     let e = r.strike_of(Side::Enemy).unwrap();
     assert!(e.defended);
-    assert_eq!(e.damage, 3, "6 halved");
-    assert_eq!((r.player_hp, r.enemy_hp), (19, 23));
+    assert_eq!(e.damage, 4);
+    // the turn counted down the wait: one more waiting turn and the guard is ready again
+    assert!(!b.guard_ready());
+    b.turn(BattleAction::Defend, &mut Script::new(&[NO_CRIT, 38]));
+    assert!(b.guard_ready(), "waiting turns count too");
+}
+
+#[test]
+fn a_guard_does_not_strike_back_when_the_blow_defeats_the_murloc() {
+    // a level 1 murloc against a level 10 spider that kills it with one critical hit, guarded or not
+    let g = murloc(1, 16, 0);
+    let mut b = Battle::new(&g, Enemy::new(EnemyKind::Spider, 10));
+    let mut dice = Script::new(&[CRIT, 38]);
+    let r = b.turn(BattleAction::Defend, &mut dice);
+    assert_eq!(dice.used(), 2, "no counter from the dead");
+    assert_eq!(r.outcome, Some(BattleOutcome::Defeat));
+    assert!(r.strikes[1].is_none());
+}
+
+#[test]
+fn a_counter_can_win_the_fight() {
+    let mut b = guard_fixture();
+    b.enemy_hp = 3;
+    let r = b.turn(BattleAction::Defend, &mut Script::new(&[NO_CRIT, 38, NO_CRIT, 38]));
+    assert_eq!(r.outcome, Some(BattleOutcome::Victory));
+    assert_eq!(r.enemy_hp, 0);
+}
+
+#[test]
+fn fleeing_does_not_use_the_guard() {
+    let mut b = guard_fixture();
+    b.turn(BattleAction::Flee, &mut Script::new(&[]));
+    assert!(b.guard_ready());
 }
 
 #[test]
@@ -214,18 +286,19 @@ fn the_same_dice_replay_the_same_fight() {
 }
 
 #[test]
-fn only_defending_does_not_stall_the_fight_it_is_lost_slowly() {
-    // a hit is never less than 1, so even halved damage wears the player down
+fn only_defending_does_not_stall_the_fight_and_strikes_back_every_third_turn() {
     let g = murloc(10, 31, 100);
     let mut b = Battle::new(&g, Enemy::new(EnemyKind::Spider, 10));
     let mut rng = crate::rng::XorShift32::new(3);
-    let mut turns = 0;
+    let mut turns = 0u32;
     while !b.is_over() {
         let r = b.turn(BattleAction::Defend, &mut rng);
         assert!(r.strike_of(Side::Enemy).unwrap().damage >= 1);
+        // a counter on the first turn and then on every third one (if the murloc still stands)
+        let counter = r.strike_of(Side::Player).is_some();
+        assert_eq!(counter, turns % 3 == 0 && r.player_hp > 0, "turn {turns}");
         turns += 1;
         assert!(turns < 1000);
     }
-    assert_eq!(b.outcome(), Some(BattleOutcome::Defeat));
-    assert_eq!(b.enemy_hp(), b.enemy_max_hp(), "a defender never hurts the enemy");
+    assert!(turns > 3, "a fight against a level 10 spider lasts longer than one counter");
 }

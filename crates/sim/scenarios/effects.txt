@@ -13,9 +13,9 @@ wait 2
 expect scene main
 set energy 90 food 90 joy 90 hygiene 90 poops 0
 
-# A critical hit is one blow in sixteen, so the first two fights are played without a picture
-# (six rounds of attack each, then away) to reach a fight with one: the dice are fixed. Changing
-# anything before this point or in these fights changes the dice and moves the critical hit.
+# A critical hit is one blow in sixteen, so the first four fights are played without a picture
+# (rounds of attack, then away) to reach a fight with one: the dice are fixed. Changing anything
+# before this point or in these fights changes the dice and moves the critical hit.
 set energy 90 food 90 joy 90 hygiene 90
 press fight
 press fight-attack
@@ -65,7 +65,7 @@ wait 3
 press egg
 wait 1
 
-# the third fight: two rounds, then the round with the critical hit
+# the third and fourth fight: three rounds each, then away
 set energy 90 food 90 joy 90 hygiene 90
 press fight
 press fight-attack
@@ -74,6 +74,32 @@ wait 0.6
 press fight-attack
 wait 0.75
 wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+set energy 90 food 90 joy 90 hygiene 90
+press fight
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-attack
+wait 0.75
+wait 0.6
+press fight-flee
+wait 3
+press egg
+wait 1
+
+# the fifth fight: the round with the critical hit comes first
+set energy 90 food 90 joy 90 hygiene 90
+press fight
 press fight-attack
 wait 0.1
 shot fx_00_first_blow_of_the_round

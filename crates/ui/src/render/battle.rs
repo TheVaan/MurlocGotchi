@@ -6,7 +6,7 @@
 //! an enemy `e0`..`e4`). A slot that is not on the card falls back to another one (see the
 //! constants below), so a creature that only has its idle, eat, play, sad and sleep pictures can
 //! fight as well.
-use super::{button, effective_skin, Renderer, WHITE};
+use super::{button, button_colored, effective_skin, Renderer, BUTTON_PAD, WHITE};
 use crate::assets::{anim_info, Assets};
 use crate::creature_meta::CreatureMeta;
 use crate::effects;
@@ -117,7 +117,9 @@ impl Renderer {
         }
 
         // the names and the bars
-        let name = format!("{} {}", enemy_name(lang, kind), battle.enemy().level);
+        // a champion carries a star
+        let star = if battle.enemy().champion { "* " } else { "" };
+        let name = format!("{star}{} {}", enemy_name(lang, kind), battle.enemy().level);
         draw_label(fb, 280, 46, &name, 2, WHITE);
         let (player_hp, enemy_hp) = v.shown_hp(now_ms);
         hp_bar(fb, ENEMY_BAR, enemy_hp, battle.enemy_max_hp());
@@ -128,7 +130,12 @@ impl Renderer {
         match v.phase() {
             Phase::Choose => {
                 button(fb, fight_choice(0), tr(lang, Key::FightAttack), 2);
-                button(fb, fight_choice(1), tr(lang, Key::FightDefend), 2);
+                // the guard that strikes back is green; one that is still waiting only blocks
+                if battle.guard_ready() {
+                    button_colored(fb, fight_choice(1), tr(lang, Key::FightDefend), 2, BUTTON_PAD, rgb565(34, 96, 60), rgb565(110, 220, 150));
+                } else {
+                    button(fb, fight_choice(1), tr(lang, Key::FightDefend), 2);
+                }
                 button(fb, fight_choice(2), tr(lang, Key::FightFlee), 2);
             }
             Phase::Showing { .. } => {

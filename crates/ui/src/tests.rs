@@ -328,7 +328,7 @@ fn swiping_down_leaves_the_game_and_what_was_caught_counts() {
     assert_eq!(r.app.scene(), Scene::Main);
     assert!(has_sound(&ev, "favorite") && ev.contains(&Event::Save));
     // 5 fish: joy +4, energy -10, food -4; agility trains by 5
-    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 });
     assert_eq!(r.game().training[Attribute::Agility.index()], 5);
     assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
     assert!(r.app.heart_active(r.now_ms).is_some(), "5 fish earn a heart");
@@ -340,7 +340,7 @@ fn leaving_at_once_still_gives_the_costs_of_the_game_and_no_training() {
     r.game_mut().needs = Needs { food: 80, joy: 40, energy: 80, hygiene: 80 };
     r.start_fishing();
     r.gesture(Gesture::SwipeDown);
-    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!(r.game().needs, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 });
     assert_eq!(r.game().training, [0; 5]);
     assert!(r.app.heart_active(r.now_ms).is_none());
 }
@@ -811,12 +811,18 @@ fn four_days_of_good_care_through_the_touch_screen_keep_the_murloc_well_and_evol
                 r.tap(food_icon((step + k) % 3));
             }
         }
-        if r.game().needs.energy < 35 {
+        // (a training game costs up to 25 energy and a need of 10 or less is a care mistake)
+        if r.game().needs.energy < 60 {
             r.tap(action_icon(3)); // to bed
             continue;
         }
+        // joy comes from stroking the murloc (a game gives only 4 and costs 25 energy)
         if r.game().needs.joy < 70 {
-            r.play_fish(5);
+            r.tap(CREATURE_BODY);
+            r.tap(CREATURE_BODY);
+            if r.game().needs.energy >= 70 {
+                r.play_fish(5);
+            }
         }
         if r.game().evolution_offered() {
             r.tap(EVOLVE_BUTTON);
@@ -1837,7 +1843,7 @@ fn leaving_the_bag_early_gives_strength_experience_bond_and_the_costs_for_the_hi
     assert!(ev.contains(&Event::Save));
     // 12 hits: strength 12 / 4 = 3, bond 2 + 3 / 6, experience 3, weight 12 / 3
     let g = r.game();
-    assert_eq!(g.needs, Needs { food: 75, joy: 46, energy: 68, hygiene: 80 });
+    assert_eq!(g.needs, Needs { food: 75, joy: 46, energy: 56, hygiene: 80 });
     assert_eq!((g.training[Attribute::Strength.index()], g.xp, g.bond, g.weight), (3, 3, 12, 36));
     assert_eq!(g.training[Attribute::Agility.index()], 0);
     assert_eq!(r.app.pose(r.now_ms).0, Pose::Play);
@@ -1861,7 +1867,7 @@ fn a_bag_game_that_runs_out_shows_the_results_first_pays_once_and_a_good_result_
     assert!(hits >= 72, "{hits} hits");
     let g = r.game().clone();
     assert_eq!(g.training[Attribute::Strength.index()], 18, "the most one game trains");
-    assert_eq!((g.xp, g.needs.energy, g.needs.food, g.needs.joy), (18, 68, 75, 46));
+    assert_eq!((g.xp, g.needs.energy, g.needs.food, g.needs.joy), (18, 56, 75, 46));
     assert_eq!(g.bond, 10 + 2 + 3);
     assert_eq!(r.app.trained().map(|t| (t.gain, t.trained)), Some((18, 18)));
     // a tap right after the end does not skip the results
@@ -1893,7 +1899,7 @@ fn the_rune_game_shows_the_row_takes_the_taps_and_a_mistake_ends_it_with_the_rou
     assert_eq!(ev.iter().filter(|e| **e == Event::Save).count(), 1);
     // two rounds: intellect 4, experience 4, bond 2, energy -10, food -4, joy +4, no weight lost
     let g = r.game();
-    assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+    assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 });
     assert_eq!((g.training[Attribute::Intellect.index()], g.xp, g.bond, g.weight), (4, 4, 12, 40));
     r.run_game(1000);
     r.tap(SCREEN);
@@ -1949,7 +1955,7 @@ fn the_meditation_counts_taps_on_the_beat_and_trains_spirit() {
     assert_eq!(r.app.meditation().unwrap().score(), 15);
     // 15 beats: spirit 7, experience 7, bond 2 + 1, energy -5, food -3, joy +4
     let g = r.game();
-    assert_eq!(g.needs, Needs { food: 77, joy: 44, energy: 75, hygiene: 80 });
+    assert_eq!(g.needs, Needs { food: 77, joy: 44, energy: 65, hygiene: 80 });
     assert_eq!((g.training[Attribute::Spirit.index()], g.xp, g.bond, g.weight), (7, 7, 13, 40));
     assert!(r.app.trained().is_some_and(|t| t.outcome.heart));
 }
@@ -1967,10 +1973,10 @@ fn a_tap_beside_the_beat_in_the_meditation_is_stray_and_scores_nothing() {
 #[test]
 fn every_game_can_be_left_at_once_and_still_gives_its_costs_and_no_training() {
     for (game, costs) in [
-        (MiniGame::Bag, Needs { food: 75, joy: 46, energy: 68, hygiene: 80 }),
-        (MiniGame::Fishing, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 }),
-        (MiniGame::Runes, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 }),
-        (MiniGame::Meditation, Needs { food: 77, joy: 44, energy: 75, hygiene: 80 }),
+        (MiniGame::Bag, Needs { food: 75, joy: 46, energy: 56, hygiene: 80 }),
+        (MiniGame::Fishing, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 }),
+        (MiniGame::Runes, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 }),
+        (MiniGame::Meditation, Needs { food: 77, joy: 44, energy: 65, hygiene: 80 }),
     ] {
         let mut r = Rig::trainee();
         r.start(game);

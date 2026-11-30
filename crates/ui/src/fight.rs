@@ -35,7 +35,7 @@ impl FightView {
     /// level is picked.
     pub fn start<R: Rng + ?Sized>(game: &Game, rng: &mut R) -> Option<Self> {
         game.can_fight().ok()?;
-        let enemy = Enemy::pick(game.level(), rng);
+        let enemy = Enemy::pick(game, rng);
         Some(Self { battle: Battle::new(game, enemy), phase: Phase::Choose, last: None, reward: None })
     }
 
@@ -88,7 +88,8 @@ impl FightView {
                 false
             }
             Some(outcome) => {
-                self.reward = game.finish_fight(outcome, rng).ok();
+                let enemy = *self.battle.enemy();
+                self.reward = game.finish_fight_against(&enemy, outcome, rng).ok();
                 self.phase = Phase::Result { since_ms: now_ms };
                 true
             }
