@@ -1,0 +1,78 @@
+# Versionen und Veröffentlichung
+
+Wie aus Commits eine Version wird, wie ein Release abläuft und was dafür einmalig einzustellen ist. Die Installer-Seite im Netz und die Firmware-Abbilder gibt es **nur für veröffentlichte Versionen**.
+
+## Die Regeln
+
+- Die Version folgt [Semantic Versioning](https://semver.org/lang/de/) und wird **aus den Conventional Commits berechnet** (nicht von Hand vergeben). Das Werkzeug dafür ist `release-please` (Workflow `.github/workflows/release.yml`, Einstellungen in `release-please-config.json` und `.release-please-manifest.json`).
+- Jede Version ist ein Git-Tag `vX.Y.Z` mit einem GitHub-Release, einem Eintrag in `CHANGELOG.md` und zwei Dateien am Release: `murlocgotchi-firmware-vX.Y.Z.bin` (das Abbild ab Adresse 0, wie der Installer es flasht) und `murlocgotchi-installer-vX.Y.Z.zip` (die Installer-Seite). Die erste Version ist `v0.1.0`.
+- GitHub Pages (https://thevaan.github.io/MurlocGotchi/) zeigt **immer das neueste Release** und sonst nichts. Ein Push nach `main` veröffentlicht nichts.
+
+### Commit-Typ und Versionssprung (solange die Hauptnummer 0 ist)
+
+| Commit | Sprung | Beispiel | im Changelog |
+|---|---|---|---|
+| `feat:` | Minor (0.1.0 → 0.2.0) | `feat(ui): add the dance game` | ja, „Features“ |
+| `fix:` | Patch (0.2.0 → 0.2.1) | `fix(firmware): keep the save on flashing` | ja, „Bug Fixes“ |
+| `perf:` | Patch | `perf(ui): redraw only the fish area` | ja, „Performance“ |
+| `refactor:` | Patch | `refactor(core): split the battle module` | ja, „Refactoring“ |
+| Breaking Change: `!` hinter Typ und Scope oder `BREAKING CHANGE:` in der Beschreibung | **Minor** (solange 0.x; ab 1.0.0 Major) | `refactor(core)!: save format is version 1` | ja, mit Hinweis |
+| `docs:` `build:` `ci:` `test:` `style:` `chore:` | keiner | `docs: update the handover` | **nein** (versteckt) |
+
+- Der **Titel des Pull Requests** wird beim Squash-Merge zum Commit-Titel und muss deshalb ein Conventional Commit sein (englisch, Imperativ, kleingeschrieben, siehe `CLAUDE.md`). Die gesamte bisherige Historie von `main` hält sich daran.
+- Gibt es seit dem letzten Release nur versteckte Typen (nur `docs:`, `chore:` …), entsteht **kein** Release-Pull-Request. Welche Typen sichtbar sind, steht in `changelog-sections` in `release-please-config.json` (`docs` ist dort bewusst versteckt, weil fast jede Übergabe-Änderung ein `docs:`-Commit ist; auf `"hidden": false` stellen, wenn Dokumentation Releases auslösen soll).
+- Eine bestimmte Version erzwingen (zum Beispiel `1.0.0`): in einem Commit auf `main` die Fußzeile `Release-As: 1.0.0` setzen. Ab 1.0.0 wird ein `!` zum Major-Sprung, ein `feat` zum Minor-Sprung.
+- **Von Hand ändert niemand eine Versionsnummer, die `CHANGELOG.md` oder `version.txt` und legt niemand ein Tag an.** Das erledigt `release-please` im Release-Pull-Request. Ein Test im CI (`tools/release/check-versions.py`) schlägt an, wenn `Cargo.toml`, `firmware/Cargo.toml` und die beiden `Cargo.lock` nicht dieselbe Version tragen.
+
+## So läuft ein Release ab
+
+1. **Normal weiterarbeiten:** Feature-Pull-Requests nach `main` zusammenführen, wie bisher.
+2. Nach jedem Push nach `main` läuft der Workflow „Release“. Sobald es einen sichtbaren Commit seit dem letzten Release gibt, öffnet `release-please` einen **Release-Pull-Request** („chore(main): release 0.2.0“) und aktualisiert ihn bei jedem weiteren Push. Er enthält: die neue Version in `Cargo.toml`, `firmware/Cargo.toml`, beiden `Cargo.lock` und `version.txt`, den neuen Abschnitt in `CHANGELOG.md` und den neuen Stand in `.release-please-manifest.json`.
+3. **Prüfen:** Stimmt der Changelog (Titel lesen, Breaking Changes vorhanden)? Stimmt der Versionssprung? Ist der Job `verify-release-pr` im Lauf „Release“ grün (Actions → Release)? Der Release-Pull-Request bekommt **kein CI** (siehe unten), dieser Job prüft das Wichtige: alle Versionsdateien gleich und `cargo metadata --locked` für beide Workspaces.
+4. **Zusammenführen** (der Auftraggeber, wann er ein Release will; vorher kann der Pull-Request beliebig lange offen bleiben und wächst mit).
+5. Der Workflow „Release“ läuft erneut und macht der Reihe nach:
+   - Job `release-please`: das Tag `vX.Y.Z` und das GitHub-Release mit dem Changelog-Text.
+   - Job `pages`: baut den Stand **des Tags** (`pages.yml`, mit `MG_VERSION` = Tag ohne `v`; der Build bricht ab, wenn `Cargo.toml` etwas anderes sagt) und veröffentlicht die Seite. Der erste Lauf mit leerem Cache braucht lange (Größenordnung 15 bis 25 Minuten, nicht gemessen).
+   - Job `assets`: hängt das Abbild und das ZIP an das Release (kurz nach dem Anlegen des Releases hat es sie also noch nicht).
+6. **Prüfen:** Auf der Seite steht unter dem Titel die neue Version (ohne `-dev`), unter Releases liegen die beiden Dateien.
+
+**Warum alles in einem Workflow:** Tags, Releases und Pull Requests, die mit dem eingebauten `GITHUB_TOKEN` entstehen, starten **keine anderen Workflows** (Schutz von GitHub gegen Endlosschleifen). Ein Workflow „bei Tag“ würde deshalb nie laufen; `release.yml` ruft `pages.yml` und den Upload selbst auf, abhängig von den Ausgaben von `release-please` (`release_created`, `tag_name`).
+
+### Ein Hotfix
+
+Es gibt nur `main` (keinen Wartungszweig): Den Fehler mit einem `fix:`-Commit auf `main` beheben (Pull-Request wie sonst), der Release-Pull-Request schlägt `X.Y.Z+1` vor, prüfen, zusammenführen. Ein eilig nötiger Stand ohne andere angefangene Arbeit: vorher nichts anderes mehr nach `main` zusammenführen. Einen Fehler **im** Release-Prozess (Tag da, Build kaputt) nicht durch Verschieben oder Löschen des Tags „reparieren“, sondern vorwärts: `fix:` und ein neues Release.
+
+### Eine Version neu veröffentlichen
+
+Seite aus einem vorhandenen Tag neu bauen und veröffentlichen (zum Beispiel nach einem Ausfall von Pages): **Actions → Pages → Run workflow**, Branch **`main`**, Feld `tag` = `v0.1.0` (leer = das neueste Release). Der Build läuft auf dem Stand des Tags. Der Lauf auf einem anderen Branch oder ohne Release baut nur (ein Test des Workflows). Die Dateien am Release ändert das nicht; fehlen sie, im Lauf „Release“ **Re-run failed jobs** (das Zwischenergebnis der Dateien bleibt 14 Tage).
+
+### Lokale Versionen
+
+`tools/installer/build.sh` ohne `MG_VERSION` baut eine Entwicklerversion: `X.Y.Z-dev.N+<Commit>` (zum Beispiel `0.1.0-dev.12+a1b2c3d-dirty`), wobei `X.Y.Z` die Version in `Cargo.toml` ist (die des **letzten** Releases), `N` ein Zähler, der bei jedem lokalen Bau hochzählt (`~/.mg-alpha-build` in WSL), und `-dirty` anzeigt, dass uncommittete Änderungen drin sind. Eine solche Version steht in `manifest.json` und auf der Seite und kann nie mit einem Release verwechselt werden. `MG_VERSION` ist für den Workflow gedacht; es mit einer Zahl zu setzen, die nicht zu `Cargo.toml` passt, bricht den Bau ab (`tools/installer/version.sh`).
+
+## Einmalig einzurichten (Einstellungen im Repository)
+
+1. **Settings → Actions → General → Workflow permissions → „Allow GitHub Actions to create and approve pull requests“ ankreuzen.** Ohne das scheitert `release-please` beim Anlegen des Pull-Requests („GitHub Actions is not permitted to create or approve pull requests“).
+2. **Settings → Pages → Source: „GitHub Actions“** (steht schon so, siehe `docs/INSTALLATION.md`).
+3. **Das erste Release (`v0.1.0`):**
+   - Den Pull-Request mit dieser Einrichtung zusammenführen. Danach legt der erste Lauf von „Release“ den Release-Pull-Request „chore(main): release 0.1.0“ an. Bis zum ersten Release zeigt die Seite im Netz den Stand von vor der Umstellung.
+   - **Warum 0.1.0:** `.release-please-manifest.json` beginnt bei `0.0.0`. Die `feat`-Commits seit dem Start führen nach den 0.x-Regeln von selbst auf `0.1.0`. Es gibt deshalb **kein `release-as`**, das man hinterher wieder entfernen müsste. Die bisherige Version `0.1.0-alpha.1` in den Dateien wird dabei zu `0.1.0`.
+   - **Warum das Changelog kurz ist:** `bootstrap-sha` in `release-please-config.json` ist der Commit `c8c6337` („use 0.1.0-alpha.1 as the version“). Das erste Changelog führt nur Commits seit dort auf, nicht alle 131 der Geschichte (die stehen in `git log` und in `docs/HANDOVER.md`). `bootstrap-sha` wirkt nur, bis es ein Release gibt; danach ist es ohne Wirkung und kann stehen bleiben.
+   - Den Release-Pull-Request prüfen (siehe oben, Schritt 3), zusammenführen und dem Lauf „Release“ zusehen. Danach muss auf der Seite `0.1.0` stehen und das Release die zwei Dateien haben.
+4. Nichts weiter: kein Geheimnis, kein eigenes Token.
+
+### Der Release-Pull-Request hat kein CI
+
+Auch Pull Requests, die mit dem `GITHUB_TOKEN` entstehen, starten keine Workflows, also läuft das CI (`ci.yml`) auf dem Release-Pull-Request nicht. Das ist unkritisch, weil er nur Versionsnummern, `version.txt` und den Changelog ändert; der Job `verify-release-pr` prüft genau das. Wer trotzdem CI darauf möchte:
+
+- **Schnell, von Hand:** den Pull-Request schließen und wieder öffnen (ein von einer Person ausgelöstes „reopened“ startet das CI). Bei jedem neuen Push von `release-please` nochmal.
+- **Dauerhaft:** ein persönliches Zugriffstoken (oder eine GitHub-App) als Geheimnis anlegen (`RELEASE_PLEASE_TOKEN`) und in `release.yml` beim Schritt `release-please` mit `token: ${{ secrets.RELEASE_PLEASE_TOKEN }}` übergeben. Dann starten Pull-Requests und Tags des Werkzeugs Workflows wie die einer Person. Es ändert sonst nichts am Ablauf; es ist nicht nötig.
+
+## Was die Programmversion **nicht** ist
+
+Die Version des Programms (`vX.Y.Z`) ist unabhängig von den Versionen der Dateiformate. Diese haben eigene Nummern, die sich nur ändern, wenn sich das jeweilige Layout ändert, und **nicht** automatisch mit einem Release:
+
+- **Speicherformat:** `FORMAT_VERSION` in `crates/core/src/save.rs` (heute 1). Ändert sich das Layout des Spielstands, muss `FORMAT_VERSION` erhöht werden **und** es muss dabei neu entschieden werden, ob ein alter Stand mitgenommen wird (dann braucht es einen Leser für die alte Version); heute gibt es keine Umsetzer, ein Stand fremder Version wird vom Spiel nicht angefasst und löst die Meldung zum Löschen aus (`docs/HANDOVER.md`, Zeile „Speicherformat wieder Version 1“). Ein Versionssprung des Programms (zum Beispiel 0.3.0) sagt darüber nichts, und ein Spielstand überlebt ein Update, solange das Layout gleich bleibt.
+- **Asset-Formate:** `.mgi` (Bilder), `.mgf` (Schrift, Version 2; die Platzhalter-Schrift Version 1), `.mgs` (Töne), `MGM1` (Metadaten der Kreaturen) und das USB-Übertragungsprotokoll (`VERSION` in `crates/transfer`).
+
+Ein Release, das eines dieser Layouts ändert, gehört mit `!` gekennzeichnet (Breaking Change), wenn bestehende Spielstände oder Dateien auf der SD-Karte davon betroffen sind.

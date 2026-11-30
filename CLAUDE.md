@@ -13,6 +13,12 @@ Diese Regeln gelten für alle Agents (z. B. Claude Code mit Sonnet), die an dies
 - Im Repo nur eigene Platzhalter-Assets (generiert oder selbst erstellt)
 - Keine Blizzard-Logos oder -Markennamen im Code bzw. in der UI, außer bei rein beschreibenden Begriffen in der Doku
 
+## Versionen
+- Die Version ergibt sich aus den Conventional Commits (SemVer, in 0.x: `feat` hebt die Minor-Nummer, `fix` die Patch-Nummer). Der Commit-Typ und der Titel des Pull Requests zählen deshalb wirklich: **Breaking Changes immer mit `!` kennzeichnen** (`refactor(core)!: …`) oder mit `BREAKING CHANGE:` in der Beschreibung; nur `feat`, `fix`, `perf` und `refactor` erscheinen im Changelog
+- Versionsnummern (`version` in `Cargo.toml`, `firmware/Cargo.toml`, beide `Cargo.lock`, `version.txt`, `.release-please-manifest.json`) und `CHANGELOG.md` **niemals von Hand ändern**: release-please schreibt sie im Release-Pull-Request, den der Auftraggeber zusammenführt
+- **Nie von Hand taggen oder ein Release anlegen.** Ablauf und Regeln: `docs/RELEASE.md`
+- Das Speicherformat (`FORMAT_VERSION` in `crates/core/src/save.rs`) und die Formate der Asset-Dateien haben eigene Versionen und sind von der Programmversion unabhängig
+
 ## Sprache
 - Code, Bezeichner und Code-Kommentare: Englisch
 - Planungs- und Übergabedokumente in `docs/`: Deutsch
