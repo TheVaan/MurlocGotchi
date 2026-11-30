@@ -164,7 +164,7 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::FightCritical => if de { "Treffer!" } else { "Critical!" },
         Key::FightLevelUp => if de { "Stufe hoch!" } else { "Level up!" },
         Key::HintTooTired => if de { "Zu müde!" } else { "Too tired!" },
-        Key::HintAsleep => if de { "Er schläft!" } else { "Asleep!" },
+        Key::HintAsleep => if de { "Schläft!" } else { "Asleep!" },
     }
 }
 
