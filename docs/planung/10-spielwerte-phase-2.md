@@ -80,8 +80,8 @@ Kein Tageslimit; begrenzt durch das Limit, die Energie und den Bindungs-Tagescap
 | **Niederlage** | Erfahrung +5; **Energie −20** (−10 wie beim Sieg, −10 zusätzlich); **Hygiene −5**; keine Bindung (**E10**); kein Tod, keine Wertverluste | neu (TP: keine Strafe) |
 | Fliehen | beendet den Kampf ohne Belohnung und ohne Kosten | TP (`TamaPoke.ino` 4022) |
 
-## 7. Speicherformat v2
-Neue Felder: Erfahrung `xp`, Veranlagung und Training je fünf Attribute, Spezialisierung (keine / Krieger / Gezeitenjäger / Orakel). `FORMAT_VERSION` 2. **Keine Umstellung von v1:** ein Stand der Version 1 wird nicht gelesen, das Gerät startet ein neues Spiel (ein Test sichert das ab). Beim Flashen reicht das; wer sicher gehen will, setzt im Dialog das Häkchen „Erase device“. Siehe `06-speicherformat.md`.
+## 7. Speicherformat (damals v2, heute Version 1)
+Neue Felder: Erfahrung `xp`, Veranlagung und Training je fünf Attribute, Spezialisierung (keine / Krieger / Gezeitenjäger / Orakel). `FORMAT_VERSION` 2. **Keine Umstellung von v1:** ein Stand der Version 1 wird nicht gelesen, das Gerät startet ein neues Spiel (ein Test sichert das ab). Beim Flashen reicht das; wer sicher gehen will, setzt im Dialog das Häkchen „Erase device“. Siehe `06-speicherformat.md`. **Überholt am 2026-11-30:** Die Versionsnummer ist wieder 1 (das Layout dieser Felder, Byte für Byte), es gibt keinen Migrationscode und keine Leser für ältere Versionen; ein Stand mit einer anderen Version wird nie überschrieben, das Gerät zeigt die Meldung.
 
 ## Abnahme
 E8 (Stufen 5 und 10), E9 (Fische fangen als Beweglichkeitstraining) und E10 (Erfahrungszahlen, Niederlage ohne Bindung) hat der Auftraggeber am 2026-11-29 bestätigt. Änderungen an Zahlen laufen weiter über den Simulator (20-Stunden-Durchlauf) und werden hier nachgetragen.

@@ -219,7 +219,7 @@ Zum Vergleich der Stand **vor** der Änderung (alte Kosten, nur die Schwelle von
 - **Das Modell eines Spielers ist grob:** feste Besuche, feste Zeit je Handlung, kein Vergessen, Krieger-Wahl, „immer Angriff“ als Spielweise im Kampf. Es zeigt die Größenordnung, nicht den Tag.
 - **Zufall und Rundung:** die Siegquote einer einzelnen Art auf einer einzelnen Stufe streut um ±20 Punkte; die Tests prüfen Mittel über Arten, Stufen und Veranlagungen (18, 20, 22).
 - Keine Aussage über den Offline-Fall mit Aus-Zeiten über 14 Tage, über Heilung zwischen Kämpfen (der Murloc startet jeden Kampf voll) und über die Bildschirmzeit der Ergebnisanzeige.
-- **Speicherformat unverändert** (Version 3, `FORMAT_VERSION` blieb): es gibt keine neuen Felder, die Gegner und die Wache werden nie gespeichert.
+- **Speicherformat unverändert** (damals Version 3, `FORMAT_VERSION` blieb; heute heißt das Layout Version 1): es gibt keine neuen Felder, die Gegner und die Wache werden nie gespeichert.
 
 ## 11. Nachlesen und Nachmessen
 

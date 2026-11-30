@@ -17,17 +17,20 @@
 //! [`load_best`] picks the newest of them. Reading takes the valid record with the highest
 //! sequence number. A ring of many slots spreads the wear of frequent saving.
 //!
-//! Versions: [`FORMAT_VERSION`] is the current one. To change the payload, bump the version, keep
-//! the old reader as `read_payload_vN` and convert in [`decode`] (migration); a record with a
-//! newer version than this firmware knows is refused (never overwritten) with
-//! [`LoadError::NewerVersion`].
+//! Version: [`FORMAT_VERSION`] is 1, the only layout there is. There are no saves of any other
+//! layout in the world and none is ever carried over, so there is no migration code: [`decode`]
+//! reads exactly this version. A record of any other version (a later firmware, or a layout from
+//! before the numbering was reset) is refused with [`LoadError::NewerVersion`] or
+//! [`LoadError::OlderVersion`] and never overwritten: the host shows a notice and writes nothing
+//! until the player agrees to erase it. A future change of the layout would bump the version (and
+//! would have to decide again whether anything must be carried over).
 use crate::game::{Area, Game, Needs, SleepOrigin, Stage};
 use crate::settings::{Language, Settings};
 use crate::time::valid_timezone;
 use crate::values::*;
 
 pub const MAGIC: [u8; 4] = *b"MGSV";
-pub const FORMAT_VERSION: u16 = 4;
+pub const FORMAT_VERSION: u16 = 1;
 const HEADER_LEN: usize = 12;
 const CRC_LEN: usize = 4;
 /// A buffer of this size holds any record of the current version.
@@ -52,7 +55,7 @@ pub enum DecodeError {
     BadCrc,
     /// The record is intact but written by a newer firmware.
     NewerVersion(u16),
-    /// The record is intact but its version is older than any this firmware can read.
+    /// The record is intact but its version is below this firmware's (only 0 can be: not mine).
     OlderVersion(u16),
     /// Length field and record do not fit together.
     BadLength,
@@ -68,7 +71,8 @@ pub enum LoadError {
     Corrupt,
     /// A slot holds a record from a newer firmware; nothing is loaded and nothing must be written.
     NewerVersion(u16),
-    /// Only records from versions that can no longer be read exist.
+    /// Only records of a version below this firmware's exist; nothing is loaded and nothing must
+    /// be written.
     OlderVersion(u16),
 }
 
@@ -215,7 +219,7 @@ fn origin_from(i: u8) -> Option<SleepOrigin> {
     }
 }
 
-// ---- payload, version 4 (1 had no experience points, 2 no attributes, 3 no specialization; there are no saves to migrate) ----
+// ---- payload (version 1) ----
 
 fn write_payload(w: &mut Writer, d: &SaveData) {
     let g = &d.game;
@@ -255,29 +259,22 @@ fn write_payload(w: &mut Writer, d: &SaveData) {
     w.u8(s.brightness);
     w.u8(s.volume);
     w.bool(s.sound_on);
-    // (added in version 4, at the end so that the older offsets stay)
     w.u8(g.specialization.map_or(0, |s| s.index() + 1));
     w.u8(g.specialization_declined_level);
 }
 
-/// Read a payload of version 1 to 4 (the current one); `None` if it is cut short or holds values
-/// the game cannot have. Each version only added fields to the one before (version 2 the
-/// experience points after the age, version 3 the potential and training of the attributes after
-/// them, version 4 the specialization at the end), so one reader serves all: what an old record
-/// lacks is made up as the game would have had it.
-fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
+/// Read the payload; `None` if it is cut short, has trailing bytes or holds values the game
+/// cannot have.
+fn read_payload(payload: &[u8]) -> Option<SaveData> {
     let mut r = Reader { buf: payload, pos: 0 };
     let stage = stage_from(r.u8()?)?;
     let area = Area::from_index(r.u8()?)?;
     let age_min = r.u32()?;
-    // version 1 had no experience: the time alone gives it (one point per 15 minutes)
-    let xp = if version >= 2 { r.u32()? } else { age_min / 15 };
+    let xp = r.u32()?;
     let mut potential = [0u8; ATTRIBUTE_COUNT];
     let mut training = [0u8; ATTRIBUTE_COUNT];
-    if version >= 3 {
-        for v in potential.iter_mut().chain(training.iter_mut()) {
-            *v = r.u8()?;
-        }
+    for v in potential.iter_mut().chain(training.iter_mut()) {
+        *v = r.u8()?;
     }
     let needs = Needs { food: r.u8()?, joy: r.u8()?, energy: r.u8()?, hygiene: r.u8()? };
     let weight = r.u8()?;
@@ -304,17 +301,10 @@ fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
     let brightness = r.u8()?;
     let volume = r.u8()?;
     let sound_on = r.bool()?;
-    let (specialization_code, specialization_declined_level) = if version >= 4 { (r.u8()?, r.u8()?) } else { (0, 0) };
+    let specialization_code = r.u8()?;
+    let specialization_declined_level = r.u8()?;
     if r.pos != payload.len() {
         return None; // trailing bytes: not a payload of this version
-    }
-    if version < 3 {
-        // an older murloc has no potential yet: roll it now, from the save itself, so that the same
-        // record always gives the same numbers (nothing is trained, so nothing is lost)
-        let mut dice = crate::rng::XorShift32::new(age_min ^ (last_unix as u32) ^ 0x5EED);
-        for p in potential.iter_mut() {
-            *p = crate::attributes::roll_potential(&mut dice, 0);
-        }
     }
 
     let sane = needs.food <= 100
@@ -323,6 +313,7 @@ fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
         && needs.hygiene <= 100
         && weight <= 100
         && poops <= MAX_POOPS
+        && skin < SKIN_COUNT
         && favorite_food < FOOD_KINDS
         && egg_taps < EGG_TAPS_TO_HATCH
         && bond <= 100
@@ -351,7 +342,7 @@ fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
             poops,
             sleeping,
             sleep_origin,
-            skin: skin.min(SKIN_COUNT - 1), // a save of the old eight colors must not leave the six
+            skin,
             skin_pool: SKIN_POOL_ALL,
             skin_chosen: false,
             favorite_food,
@@ -421,9 +412,10 @@ pub fn decode(slot: &[u8]) -> Result<(SaveData, u32), DecodeError> {
     let version = u16::from_le_bytes([slot[4], slot[5]]);
     let seq = u32::from_le_bytes([slot[6], slot[7], slot[8], slot[9]]);
     let payload = &slot[HEADER_LEN..HEADER_LEN + payload_len];
-    // Migration: one reader per version, all producing the current `SaveData`.
+    // Only this version is read. Any other one (including the layout of the builds before the
+    // numbering was reset) is refused, and `load_best` leaves the flash untouched.
     let data = match version {
-        1..=FORMAT_VERSION => read_payload(payload, version).ok_or(DecodeError::Invalid)?,
+        FORMAT_VERSION => read_payload(payload).ok_or(DecodeError::Invalid)?,
         v if v > FORMAT_VERSION => return Err(DecodeError::NewerVersion(v)),
         v => return Err(DecodeError::OlderVersion(v)),
     };
