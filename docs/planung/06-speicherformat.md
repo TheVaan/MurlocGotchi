@@ -1,9 +1,9 @@
-# Speicherformat (Phase 1, Stand 2026-11-26)
+# Speicherformat (Phase 1, Stand 2026-11-26; Version seit 2026-11-30 wieder 1, siehe „Stand der Version“)
 
 Aufgabe 5 aus `docs/auftraege/phase-1-mvp.md`; Code in `crates/core/src/save.rs` (Format, Lesen, Schreiben, Slot-Wahl) und `settings.rs`.
 
 ## Was gespeichert wird
-- **Der Murloc** (`Game`): Phase, Gebiet, Alter, **Erfahrung** (ab Version 2), **Veranlagung und Training der fünf Attribute** (ab Version 3), vier Bedürfnisse, Gewicht, Kot, Schlaf (Zustand und Ursache), Hautfarbe, Lieblingssorte (und ob entdeckt), Ei-Tipper, Pflegefehler samt Sperrzeit, Vernachlässigung, Bindung, Serie, abgelehnte Entwicklung, **Bildschirm aus**, **Zeitzone** und der **Zeitbezug** (`last_unix`, bis wohin die Minuten schon gerechnet sind)
+- **Der Murloc** (`Game`): Phase, Gebiet, Alter, **Erfahrung**, **Veranlagung und Training der fünf Attribute**, **Spezialisierung** (und das abgelehnte Angebot), vier Bedürfnisse, Gewicht, Kot, Schlaf (Zustand und Ursache), Hautfarbe, Lieblingssorte (und ob entdeckt), Ei-Tipper, Pflegefehler samt Sperrzeit, Vernachlässigung, Bindung, Serie, abgelehnte Entwicklung, **Bildschirm aus**, **Zeitzone** und der **Zeitbezug** (`last_unix`, bis wohin die Minuten schon gerechnet sind)
 - **Einstellungen** (`Settings`): Sprache (DE/EN), Helligkeit (0–255), Lautstärke (0–100), Ton an/aus. Zeitzone und Gebiet liegen im Murloc, weil die Regeln sie brauchen
 - Nicht gespeichert: Zufallszustand (die Firmware setzt ihn beim Start aus der Uhrzeit), alles, was nur gezeichnet wird
 
@@ -14,10 +14,10 @@ Aufgabe 5 aus `docs/auftraege/phase-1-mvp.md`; Code in `crates/core/src/save.rs`
 | 2 | Formatversion (aktuell 1) |
 | 4 | Folgenummer, steigt bei jedem Speichern um 1 |
 | 2 | Länge der Nutzdaten |
-| n | Nutzdaten (derzeit 50 Byte, Reihenfolge in `write_payload`) |
+| n | Nutzdaten (derzeit 66 Byte, Reihenfolge in `write_payload`) |
 | 4 | CRC-32 (IEEE, wie zlib) über alles davor |
 
-Ein Eintrag ist derzeit 66 Byte lang; `MAX_RECORD_LEN` = 128 reicht für alle Versionen bis auf Weiteres. Die Slots dürfen größer sein (ein Flash-Sektor), gelesen wird nur, was die Längenangabe nennt.
+Ein Eintrag ist derzeit 82 Byte lang; `MAX_RECORD_LEN` = 128 reicht für alle Versionen bis auf Weiteres. Die Slots dürfen größer sein (ein Flash-Sektor), gelesen wird nur, was die Längenangabe nennt.
 
 ## Zwei Slots im Wechsel
 - Das Gerät hat **zwei Slots** (zwei Flash-Sektoren). Gespeichert wird in den Slot, der **nicht** den letzten guten Eintrag hält, mit der nächsten Folgenummer (`next_write`)
@@ -31,17 +31,20 @@ Ein Eintrag ist derzeit 66 Byte lang; `MAX_RECORD_LEN` = 128 reicht für alle Ve
 | beide Slots gelöscht (alles `0xFF`) | `Empty`: neues Spiel |
 | mindestens ein gültiger Eintrag | der mit der höheren Folgenummer |
 | kein gültiger Eintrag (Bitfehler, abgeschnitten, Müll) | `Corrupt` |
-| Eintrag ist intakt, aber **neuere Version** als die Firmware kennt | `NewerVersion(v)`: es wird **nichts geladen und nichts geschrieben**, damit der neuere Spielstand nicht überschrieben wird |
-| nur Einträge in einer nicht mehr lesbaren **älteren Version** | `OlderVersion(v)` |
+| Eintrag ist intakt, aber seine Version ist **größer als 1** (eine spätere Firmware, **auch Version 4 aus der Zeit vor dem Zurücksetzen der Nummer**) | `NewerVersion(v)`: es wird **nichts geladen und nichts geschrieben**, damit der Stand nicht überschrieben wird; das Gerät zeigt die Meldung `Scene::NewerSave` |
+| nur Einträge mit Version **kleiner als 1** (also 0) | `OlderVersion(v)`: ebenfalls nichts laden, nichts schreiben |
 | Eintrag intakt (CRC stimmt), aber unmögliche Werte (Phase 9, Hunger 101, Zeitzone ohne 15-Minuten-Schritt, Bool 2 …) | wird abgelehnt, **nie** geladen |
 
 Das Prüfen läuft in der Reihenfolge Länge, Kennung, CRC, Version, Nutzdaten. Jeder einzelne Bitfehler im Eintrag wird erkannt (Test über alle Bits).
 
-## Neue Version einführen (Migration)
-1. `FORMAT_VERSION` erhöhen, das neue `write_payload` schreiben
-2. Das bisherige Lesen als `read_payload_v1` behalten und in `decode` einen Zweig `1 => umwandeln(read_payload_v1(..))` ergänzen, der den alten Stand in die neue Struktur überführt (neue Felder mit Vorgabewerten)
-3. Test: ein mit der alten Version erzeugter Eintrag muss in der neuen Firmware laden
-**Stand:** Die Version ist 3 (2: Erfahrung `xp` nach dem Alter; 3: danach fünf Veranlagungen und fünf Trainingswerte, je ein Byte; geprüft wird Veranlagung 8 bis 31 und Training höchstens das Limit der Veranlagung). Es gibt **keinen Leser für Version 1 und 2** und keine Umwandlung: Es existierten keine Spielstände, der Auftraggeber beginnt neu. Ein Eintrag einer älteren Version ergibt `OlderVersion(v)`, das Gerät startet ein neues Spiel (ein Test sichert das ab). Jede weitere Änderung der Felder in Phase 2 hebt die Version an, ohne Umwandlung, solange es keine Spielstände gibt, die man behalten will. Der Test `a_newer_version_is_refused_clearly_and_an_older_one_too` prüft das Verhalten an den Grenzen.
+## Stand der Version (Beschluss vom 2026-11-30)
+Das Layout ist **Version 1** (`FORMAT_VERSION = 1`). Es gibt keine fremden oder alten Spielstände, und es wird nie einen geben, der in eine neuere Version getragen werden müsste. Darum gibt es **keinen Migrationscode**: `decode` liest genau diese eine Version (`read_payload(payload)`), alles andere wird abgelehnt (`NewerVersion` für Versionen über 1, `OlderVersion` für 0) und von `load_best` als „nicht meins“ behandelt: nichts laden, nichts überschreiben, Meldung auf dem Gerät (`LoadError::keeps_old_save()`, `Store::writable`, `Scene::NewerSave`). Das ist die **Sicherung**, sie bleibt.
+
+Das Layout ist dasselbe, das vorher als Version 4 geführt wurde (Erfahrung nach dem Alter, danach fünf Veranlagungen und fünf Trainingswerte, am Ende Spezialisierung und das abgelehnte Angebot; geprüft wird unter anderem Veranlagung 8 bis 31, Training höchstens das Limit der Veranlagung, Skin unter 6). **Ein Gerät mit dem alten Spielstand (Version 4) zeigt nach dem Flashen die Meldung und spielt erst nach dem Löschen** („Alten Stand löschen“ mit Rückfrage, oder „Erase device“ im Installer). Ein Test baut einen Eintrag mit Versionsbyte 4 und prüft, dass er weder geladen noch überschrieben wird.
+
+**Wenn sich das Layout später ändert:** `FORMAT_VERSION` erhöhen, das neue `write_payload` schreiben, und **neu entscheiden**, ob ein alter Stand getragen werden muss. Falls ja, den alten Leser als eigene Funktion behalten und in `decode` umwandeln; falls nein, nichts weiter (die Sicherung fängt den alten Stand ab). Der Test `a_version_other_than_1_is_refused_clearly_whichever_way_it_differs` prüft das Verhalten an den Grenzen.
+
+*Verlauf:* Phase 1 hatte Version 1; die Phase 2 hob sie auf 2, 3 und 4 (Erfahrung, Attribute, Spezialisierung), anfangs ohne Leser für ältere Versionen, dann mit Lesern für 1 bis 3 (2026-11-30, `feat/experience-and-level`). Diese Leser sind wieder entfernt.
 
 ## Umsetzung in der Firmware (Aufgabe 9, geprüft am 2026-11-27)
 - **Partition:** `firmware/partitions.csv` legt hinter der App (ab `0x400000`) die Datenpartition `mgsave` mit 64 KB an: **16 Sektoren zu 4 KB als Ring**. Geflasht wird mit `espflash flash --partition-table partitions.csv …` (das Skript `mg-flash.sh` tut das); ein neues Programm lässt den Spielstand unberührt. Die Firmware findet die Partition über die Partitionstabelle im Flash (`esp-bootloader-esp-idf`), mit Rückfall auf den festen Offset, falls sie mit der Standardtabelle geflasht wurde. Der Untertyp heißt `undefined`, weil die Bibliothek keine eigenen Untertypen kennt
