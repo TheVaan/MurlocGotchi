@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.0...v0.1.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* draft releases for immutable releases, six-color placeholders, refusal hint ([00815dd](https://github.com/TheVaan/MurlocGotchi/commit/00815dd017cffce4e15d059221e5a7208ed2c93c))
+
 ## 0.1.0 (2026-11-30)
 
 
