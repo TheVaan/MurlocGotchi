@@ -222,7 +222,7 @@ fn garbage_and_erased_flash_are_refused() {
 // ---- versions ----
 
 #[test]
-fn a_newer_version_is_refused_clearly_and_an_older_one_too() {
+fn a_version_other_than_1_is_refused_clearly_whichever_way_it_differs() {
     let mut rec = encoded(&sample(), 1);
     rec[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::NewerVersion(FORMAT_VERSION + 1)));
@@ -231,69 +231,50 @@ fn a_newer_version_is_refused_clearly_and_an_older_one_too() {
     assert_eq!(decode(&reseal(rec)), Err(DecodeError::OlderVersion(0)));
 }
 
-/// A record of an older version, made from a current one by cutting out what that version did not
-/// have: the specialization (2 bytes at the end) from 4, the potential and training (10 bytes after
-/// the experience) from 3 and the experience (4 bytes after the age) from 2.
-fn legacy(d: &SaveData, version: u16) -> Vec<u8> {
-    let rec = encoded(d, 9);
-    let mut payload = rec[HEADER_LEN..rec.len() - CRC_LEN].to_vec();
-    if version < 4 {
-        payload.truncate(payload.len() - 2);
+#[test]
+fn the_record_carries_version_1() {
+    let rec = encoded(&sample(), 1);
+    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(&rec[..4], b"MGSV");
+    assert_eq!(&rec[4..6], &[1, 0]);
+    // the layout is fixed: 12 bytes of header, 66 of payload, 4 of CRC
+    assert_eq!(u16::from_le_bytes([rec[10], rec[11]]), 66);
+    assert_eq!(rec.len(), 82);
+}
+
+/// The layout of the builds before the numbering was reset (their version byte was 4) is the same
+/// as today's, byte for byte, but it is not this format's version: it is "not mine", whatever
+/// the payload looks like, and nothing is loaded from it.
+#[test]
+fn a_record_of_version_4_is_not_read_and_not_overwritten() {
+    let mut rec = encoded(&sample(), 8);
+    rec[4..6].copy_from_slice(&4u16.to_le_bytes());
+    let v4 = reseal(rec);
+    assert_eq!(decode(&v4), Err(DecodeError::NewerVersion(4)));
+
+    let erased = vec![0xFFu8; 4096];
+    for slots in [[&v4, &erased], [&erased, &v4]] {
+        let err = load_best(&[slots[0], slots[1]]).unwrap_err();
+        assert_eq!(err, LoadError::NewerVersion(4));
+        assert!(err.keeps_old_save(), "the host must not write over it");
     }
-    if version < 3 {
-        payload.drain(10..20);
-    }
-    if version < 2 {
-        payload.drain(6..10);
-    }
-    let mut out = rec[..HEADER_LEN].to_vec();
-    out[4..6].copy_from_slice(&version.to_le_bytes());
-    out[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&(payload.len() as u16).to_le_bytes());
-    out.extend_from_slice(&payload);
-    out.extend_from_slice(&[0; CRC_LEN]);
-    reseal(out)
+    // even next to a good record of ours: the foreign one stops loading, it is not skipped
+    let good = encoded(&sample(), 5);
+    assert_eq!(load_best(&[&v4, &good]), Err(LoadError::NewerVersion(4)));
+    assert_eq!(load_best(&[&good, &v4]), Err(LoadError::NewerVersion(4)));
 }
 
 #[test]
-fn a_save_of_an_older_version_is_read_and_keeps_what_it_had() {
-    let current = sample();
-    for version in 1..FORMAT_VERSION {
-        let (data, seq) = decode(&legacy(&current, version)).unwrap_or_else(|e| panic!("version {version}: {e:?}"));
-        assert_eq!(seq, 9);
-        let (g, c) = (&data.game, &current.game);
-        assert_eq!((g.stage, g.area, g.age_min, g.needs, g.bond, g.streak, g.tz_offset_min, g.last_unix), (c.stage, c.area, c.age_min, c.needs, c.bond, c.streak, c.tz_offset_min, c.last_unix), "version {version}");
-        assert_eq!((g.skin, g.favorite_food, g.care_mistakes, g.screen_off), (c.skin, c.favorite_food, c.care_mistakes, c.screen_off));
-        assert_eq!(data.settings, current.settings);
-        if version >= 2 {
-            assert_eq!(g.xp, c.xp, "version {version} has the experience");
-        } else {
-            assert_eq!(g.xp, c.age_min / 15, "version 1 had none: the time gives it");
-        }
-        if version >= 3 {
-            assert_eq!((g.potential, g.training), (c.potential, c.training), "version {version}");
-        } else {
-            assert!(g.potential.iter().all(|p| (POTENTIAL_MIN..=POTENTIAL_MAX).contains(p)), "rolled");
-            assert_eq!(g.training, [0; ATTRIBUTE_COUNT]);
-            assert_eq!(decode(&legacy(&current, version)).unwrap().0.game.potential, g.potential, "the same record gives the same numbers");
-        }
-        assert_eq!((g.specialization, g.specialization_declined_level), (None, 0), "no version before 4 had one");
+fn a_skin_beyond_the_six_colors_is_refused() {
+    let base = encoded(&sample(), 9);
+    for bad in [SKIN_COUNT, 7, 255] {
+        let mut rec = base.clone();
+        rec[PAYLOAD_AT + 28] = bad;
+        assert_eq!(decode(&reseal(rec)), Err(DecodeError::Invalid), "skin {bad}");
     }
-    // version 4 itself keeps its specialization
-    assert_eq!(decode(&legacy(&current, 4)).unwrap().0, current);
-    // an old record cut short or with extra bytes is damaged, not guessed at
-    let mut short = legacy(&current, 2);
-    short.truncate(short.len() - 6);
-    let payload_len = (short.len() - HEADER_LEN - CRC_LEN) as u16;
-    short[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&payload_len.to_le_bytes());
-    assert_eq!(decode(&reseal(short)), Err(DecodeError::Invalid));
-}
-
-#[test]
-fn a_skin_beyond_the_six_colors_is_clamped_to_the_last_one() {
-    let mut rec = encoded(&sample(), 9);
-    rec[PAYLOAD_AT + 28] = 7;
-    let (data, _) = decode(&reseal(rec)).unwrap();
-    assert_eq!(data.game.skin, SKIN_COUNT - 1);
+    let mut rec = base;
+    rec[PAYLOAD_AT + 28] = SKIN_COUNT - 1;
+    assert_eq!(decode(&reseal(rec)).unwrap().0.game.skin, SKIN_COUNT - 1);
 }
 
 #[test]
