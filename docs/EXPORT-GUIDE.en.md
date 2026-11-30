@@ -90,7 +90,7 @@ The page sorts the models by the file name of the `.gltf` (upper and lower case 
 
 ### What is the least that makes sense
 
-Egg, one baby and one adult in the **same** color (for example blue) and the font. The game only hatches baby colors whose pictures are on the card; if an adult lacks the color of the pet, it takes a substitute color (blue, green, orange and white stay, pink and purple become gray) and, if that is missing too, the first one that exists.
+Egg, one baby and one adult in the **same** color (for example blue) and the font. The game only hatches baby colors whose pictures are on the card; if an adult lacks the color of the pet, it takes a substitute color (blue, green, orange, purple and white stay, pink becomes purple) and, if that is missing too, the first one that exists.
 
 ## Step by step: the export settings once, in the “Models” tab
 

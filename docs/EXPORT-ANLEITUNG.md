@@ -90,7 +90,7 @@ Die Seite ordnet die Modelle nach dem Dateinamen der `.gltf` (Groß- und Kleinsc
 
 ### Was mindestens sinnvoll ist
 
-Ei, ein Baby und ein Erwachsener in **derselben** Farbe (zum Beispiel blau) und die Schrift. Das Spiel schlüpft nur Baby-Farben, für die Bilder auf der Karte liegen; fehlt einem Erwachsenen die Farbe des Tiers, nimmt es eine Ersatzfarbe (blau, grün, orange und weiß bleiben, rosa und lila werden grau) und, wenn auch die fehlt, die erste vorhandene.
+Ei, ein Baby und ein Erwachsener in **derselben** Farbe (zum Beispiel blau) und die Schrift. Das Spiel schlüpft nur Baby-Farben, für die Bilder auf der Karte liegen; fehlt einem Erwachsenen die Farbe des Tiers, nimmt es eine Ersatzfarbe (blau, grün, orange, lila und weiß bleiben, rosa wird lila) und, wenn auch die fehlt, die erste vorhandene.
 
 ## Schritt für Schritt: einmal die Export-Einstellungen im Reiter „Models“
 
