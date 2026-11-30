@@ -447,7 +447,9 @@ impl Renderer {
         // the sword at the left, where the evolve button is at the right: a fight is possible
         if g.can_fight().is_ok() {
             let r = FIGHT_BUTTON;
-            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(70, 36, 36));
+            // a light disc with a dark rim: the dueling flag is brown and would be lost on a dark one
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(96, 60, 36));
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 3, rgb565(236, 222, 184));
             self.icon(fb, assets, "afight", r);
         }
 
