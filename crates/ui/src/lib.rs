@@ -41,7 +41,7 @@ pub use format::{FormatChoice, FormatState};
 pub use loading::LoadingScreen;
 pub use transfer::{TransferScreen, TransferStatus, TransferView, PROGRESS_AREA, PULSE_AREA};
 pub use training::Session;
-pub use render::{effective_skin, installed_skins, preload_paths, preload_plan, Renderer};
+pub use render::{effective_skin, installed_skins, preload_paths, preload_plan, preload_rare, Renderer};
 
 #[cfg(test)]
 mod tests;

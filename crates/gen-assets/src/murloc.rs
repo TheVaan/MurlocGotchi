@@ -35,6 +35,10 @@ pub struct Pose {
     pub zzz: u8,
     /// Size factor on top of the baby/adult size.
     pub size: f32,
+    /// Sideways shift of the whole creature in pixels (swaying).
+    pub dx: f32,
+    /// Stunned: crossed-out eyes.
+    pub dazed: bool,
 }
 
 impl Default for Pose {
@@ -50,6 +54,8 @@ impl Default for Pose {
             tear: false,
             zzz: 0,
             size: 1.0,
+            dx: 0.0,
+            dazed: false,
         }
     }
 }
@@ -84,7 +90,7 @@ fn draw_into(cv: &mut Canvas, look: Look, pose: Pose) {
     let bottom = GROUND - 12.0 * s - pose.dy;
     let cy = bottom - bh;
     let top = cy - bh;
-    let cx = 120.0;
+    let cx = 120.0 + pose.dx;
 
     // shadow on the ground, smaller while jumping
     let shadow = (1.0 - pose.dy / 120.0).clamp(0.5, 1.0);
@@ -136,7 +142,13 @@ fn draw_into(cv: &mut Canvas, look: Look, pose: Pose) {
     let ey = cy - bh * 0.42;
     for sx in [-1.0f32, 1.0] {
         let ex = cx + sx * bw * 0.52;
-        if pose.eyes_open < 0.15 {
+        if pose.dazed {
+            // stunned: a white eye with a cross over it
+            cv.ellipse(ex, ey, er, er, rgb(250, 250, 250), 1.0);
+            let k = er * 0.62;
+            cv.line(ex - k, ey - k, ex + k, ey + k, 3.2 * s, INK);
+            cv.line(ex - k, ey + k, ex + k, ey - k, 3.2 * s, INK);
+        } else if pose.eyes_open < 0.15 {
             // closed: a gentle arc
             let n = 6;
             let mut prev = (ex - er, ey);
@@ -283,6 +295,43 @@ fn animation_poses() -> Vec<(&'static str, u8, Vec<Pose>)> {
                     ..Pose::default()
                 },
                 4,
+            ),
+        ),
+        // unwell: swaying with crossed-out eyes and a wobbly mouth
+        (
+            "stun",
+            5,
+            pose_seq(
+                |i| Pose {
+                    dx: [-5.0, 0.0, 5.0, 0.0][i],
+                    squash: 0.95 + 0.02 * wave(i, 4),
+                    dazed: true,
+                    mouth_curve: -0.4,
+                    ..Pose::default()
+                },
+                4,
+            ),
+        ),
+        // evolving: crouch, jump with the arms up and sway, land and stand (the game holds the
+        // last picture and adds the flash and the stars itself)
+        (
+            "evolve",
+            8,
+            pose_seq(
+                |i| {
+                    let peak = (2..=5).contains(&i);
+                    Pose {
+                        dy: [0.0, 6.0, 18.0, 30.0, 30.0, 18.0, 6.0, 3.0][i],
+                        squash: [0.88, 1.0, 1.06, 1.08, 1.08, 1.04, 0.96, 1.0][i],
+                        dx: [0.0, -3.0, 3.0, -3.0, 3.0, -3.0, 0.0, 0.0][i],
+                        arms_up: if peak { 0.7 } else { 0.2 },
+                        mouth_open: if peak { 0.7 } else { 0.0 },
+                        mouth_curve: 1.0,
+                        eyes_open: if (3..=4).contains(&i) { 0.1 } else { 1.0 },
+                        ..Pose::default()
+                    }
+                },
+                8,
             ),
         ),
     ]
@@ -443,7 +492,7 @@ mod tests {
             for skin in 0..SKIN_COUNT {
                 let anims = animations(Look { adult, skin });
                 let names: Vec<_> = anims.iter().map(|a| (a.0, a.2.len())).collect();
-                assert_eq!(names, [("idle", 6), ("eat", 6), ("play", 6), ("sleep", 4), ("sad", 4)]);
+                assert_eq!(names, [("idle", 6), ("eat", 6), ("play", 6), ("sleep", 4), ("sad", 4), ("stun", 4), ("evolve", 8)]);
             }
         }
     }

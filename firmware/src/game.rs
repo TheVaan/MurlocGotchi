@@ -47,7 +47,7 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_hw_drivers::pcf85063::{DateTime, Pcf85063};
 use murlocgotchi_hw_drivers::power_button::{PowerButton, PowerEvent};
 use murlocgotchi_hw_drivers::tca9554::{self, Tca9554};
-use murlocgotchi_ui::{installed_skins, preload_paths, preload_plan, App, Scene, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
+use murlocgotchi_ui::{installed_skins, preload_paths, preload_plan, preload_rare, App, Scene, Assets, Battery, CachedAssets, Event, Framebuffer, LoadingScreen, Renderer};
 
 /// Everything the game needs from the board.
 pub struct Board<I2C> {
@@ -226,8 +226,11 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
     // Load what the game needs right away (a stall of about a second, before the first picture).
     let mut preload_key = app.game.as_ref().map(|g| (g.area.index(), g.stage, g.skin));
     // Files that can wait (the other animations of the stage): loaded one by one when the game
-    // has time, so a change of stage does not stall it for long.
-    let mut lazy_files: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
+    // has time, so a change of stage does not stall it for long. After the start these are the rare
+    // ones that the preload left out (the stunned look, the evolve animation, the grown-up form),
+    // without those the meta file says the creature does not have.
+    let mut lazy_files: alloc::vec::Vec<alloc::string::String> = preload_rare(app.game.as_ref(), &assets);
+    lazy_files.retain(|p| !app.creature_meta().says_missing(p));
     // The rune keeps pulsing while the files are read: the card reports after every piece it reads.
     let mut preload_ms = {
         let t = Instant::now();
@@ -588,6 +591,7 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
             assets.prefetch(now.iter().map(alloc::string::String::as_str));
             lazy_files = later;
             app.refresh_creature_meta(&assets);
+            lazy_files.retain(|p| !app.creature_meta().says_missing(p));
             preload_ms = t.elapsed().as_millis();
             // a hatching animation must not run out while the pictures load
             if preload_ms > 100 {

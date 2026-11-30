@@ -79,8 +79,13 @@ pub const SLEEP_HYGIENE_FLOOR: u8 = 45;
 pub const MISTAKE_LIMIT: u8 = 10;
 /// A mistake counts once per this many minutes.
 pub const MISTAKE_COOLDOWN: u8 = 60;
-/// Minutes with every need at zero are counted up to this (no consequence in phase 1).
+/// Minutes with every need at zero are counted up to this.
 pub const NEGLECT_LIMIT: u8 = 60;
+/// A murloc is unwell (the stunned look, see `Game::is_sick`) while a need is at the bottom
+/// ([`MISTAKE_LIMIT`]) and it has made this many care mistakes, or after this many minutes with
+/// every need at zero. Nothing is stored for it: it follows from the needs and the mistakes.
+pub const SICK_MISTAKES: u32 = 3;
+pub const SICK_NEGLECT_MINUTES: u8 = 30;
 
 // Catching up after the device was off or asleep.
 /// Less than this many minutes is left for the next call.

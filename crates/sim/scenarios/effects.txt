@@ -98,11 +98,12 @@ shot fx_04_crumbs_falling
 wait 1.2
 shot fx_05_meal_over
 
-# a murloc that is not well: green bubbles rise from its head
-set food 10
+# a murloc that is not well (a need at the bottom after three care mistakes): green bubbles rise
+# from its head; the stunned pose itself is shown in poses.txt
+set food 10 mistakes 3
 wait 0.3
 shot fx_06_unwell
-set food 90
+set food 90 mistakes 0
 
 # stars: a training game that gives a level
 set xp 99
