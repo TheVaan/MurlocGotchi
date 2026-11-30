@@ -1,13 +1,14 @@
 //! Drawing the scenes into a frame buffer.
 use crate::app::{App, MiniGame, Pose, Scene, SETTINGS_ROWS};
 use crate::assets::{anim_info, Assets, ImageDrawer};
-use crate::fb::{fill_circle, rgb565, Framebuffer, H, W};
+use crate::fb::{fill_circle, rgb565, Framebuffer, Logged, H, W};
 use crate::fishing::{FishGame, MAX_MISSES, TIME_BAR, WATER_Y};
 use crate::i18n::{area_name, tr, Key};
 use crate::layout::*;
-use crate::text::{draw_label, draw_text_centered};
+use crate::text::{draw_label, draw_text_centered, fit_scale, measure, Fonts, FONT_PATHS};
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use murlocgotchi_core::{time, Attribute, Game, Language, Settings, Specialization, Stage, Trained, Training};
 
@@ -68,6 +69,8 @@ pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, V
         later.push(format!("spr/{letter}{skin}{anim}.mgi"));
     }
     now.push(String::from("spr/poop.mgi"));
+    // the font files of the card, those that exist (a card without them keeps the built-in font)
+    now.extend(FONT_PATHS.iter().filter(|p| assets.exists(p)).map(|p| String::from(*p)));
     // the sounds: loaded now, so the first one does not wait for the card in the middle of a game
     for name in SOUNDS {
         now.push(format!("snd/{name}.mgs"));
@@ -110,6 +113,9 @@ pub fn effective_skin(assets: &dyn Assets, stage: char, skin: u8) -> u8 {
 
 pub struct Renderer {
     drawer: ImageDrawer,
+    /// The proportional font of the card, read once (`None`: not read yet, or there is none).
+    fonts: Option<Arc<Fonts>>,
+    fonts_read: bool,
 }
 
 impl Default for Renderer {
@@ -120,7 +126,20 @@ impl Default for Renderer {
 
 impl Renderer {
     pub fn new() -> Self {
-        Self { drawer: ImageDrawer::default() }
+        Self { drawer: ImageDrawer::default(), fonts: None, fonts_read: false }
+    }
+
+    /// Read the font files of the card now (the firmware does it right after the preload, so the
+    /// first picture does not wait for it). Without this call the first drawing does it. A card
+    /// without font files, or with damaged ones, leaves the built-in font; it is not looked at again.
+    pub fn load_fonts(&mut self, assets: &dyn Assets) {
+        self.fonts = Fonts::load(assets).map(Arc::new);
+        self.fonts_read = true;
+    }
+
+    /// The pixel sizes of the font in use, empty for the built-in font.
+    pub fn font_sizes(&self) -> Vec<u8> {
+        self.fonts.as_ref().map(|f| f.sizes()).unwrap_or_default()
     }
 
     /// Draw the whole screen for the current state. `now_unix` is the clock (for day and night),
@@ -133,6 +152,10 @@ impl Renderer {
     /// the needs), so the caller can keep other work going during the 50 ms a whole screen takes:
     /// the firmware tops up the sound buffer there.
     pub fn render_with(&mut self, app: &App, fb: &mut Framebuffer, assets: &dyn Assets, now_unix: u64, now_ms: u64, tick: &mut dyn FnMut()) {
+        if !self.fonts_read {
+            self.load_fonts(assets);
+        }
+        fb.set_fonts(self.fonts.clone());
         let lang = app.language();
         match app.scene() {
             Scene::LanguageSelect => self.language_select(fb, assets),
@@ -483,9 +506,11 @@ impl Renderer {
             let boosted = g.specialization.is_some_and(|s| s.boosts(*attr));
             crate::text::draw_text(fb, 80, y + 6, tr(lang, *key), 2, WHITE);
             let value = format!("{}", g.attribute_value(*attr));
-            crate::text::draw_text(fb, 296 - crate::text::text_width(&value, 3), y, &value, 3, if boosted { rgb565(240, 200, 100) } else { WHITE });
+            let value_x = 296 - measure(fb, &value, 3);
+            crate::text::draw_text(fb, value_x, y, &value, 3, if boosted { rgb565(240, 200, 100) } else { WHITE });
             let training = format!("{}/{}", g.training[attr.index()], g.training_cap(*attr));
-            crate::text::draw_text(fb, 386 - crate::text::text_width(&training, 2), y + 6, &training, 2, rgb565(170, 190, 230));
+            let training_x = 386 - measure(fb, &training, 2);
+            crate::text::draw_text(fb, training_x, y + 6, &training, 2, rgb565(170, 190, 230));
         }
     }
 
@@ -535,7 +560,8 @@ impl Renderer {
         ];
         for (i, text) in rows.iter().enumerate() {
             let r = settings_row(i);
-            button(fb, r, text, 2);
+            // the arrows at both ends need 44 px each
+            button_padded(fb, r, text, 2, 44);
             if i < SETTINGS_ROWS - 1 {
                 draw_text_centered(fb, r.x + 24, r.y + r.h / 2 - 12, "<", 3, WHITE);
                 draw_text_centered(fb, r.x + r.w - 24, r.y + r.h / 2 - 12, ">", 3, WHITE);
@@ -551,19 +577,31 @@ pub fn format_offset(minutes: i16) -> String {
     format!("{sign}{}:{:02}", m / 60, m % 60)
 }
 
+/// Space kept free at each side of the text of a button, in pixels.
+const BUTTON_PAD: i32 = 12;
+
 pub(crate) fn button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
-    button_colored(fb, r, text, scale, BUTTON, BUTTON_EDGE);
+    button_colored(fb, r, text, scale, BUTTON_PAD, BUTTON, BUTTON_EDGE);
+}
+
+/// A button whose text must keep `pad` pixels from each side (a row with arrows at its ends).
+fn button_padded(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32, pad: i32) {
+    button_colored(fb, r, text, scale, pad, BUTTON, BUTTON_EDGE);
 }
 
 /// A button for something that cannot be undone: reddish.
 pub(crate) fn danger_button(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32) {
-    button_colored(fb, r, text, scale, rgb565(104, 34, 38), rgb565(220, 110, 110));
+    button_colored(fb, r, text, scale, BUTTON_PAD, rgb565(104, 34, 38), rgb565(220, 110, 110));
 }
 
-fn button_colored(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32, fill: u16, edge: u16) {
+/// The text goes at `scale`, or smaller when it would not fit between the sides of the button
+/// (a proportional font can be wider than the built-in one).
+fn button_colored(fb: &mut Framebuffer, r: Rect, text: &str, scale: i32, pad: i32, fill: u16, edge: u16) {
     fb.fill_rect(r.x, r.y, r.w, r.h, fill);
     fb.rect_outline(r.x, r.y, r.w, r.h, 2, edge);
-    draw_text_centered(fb, r.x + r.w / 2, r.y + (r.h - 9 * scale) / 2, text, scale, WHITE);
+    fb.log_entry(Logged::Button(r));
+    let s = fit_scale(fb, text, scale, r.w - 2 * pad);
+    draw_text_centered(fb, r.x + r.w / 2, r.y + (r.h - 9 * s) / 2, text, s, WHITE);
 }
 
 /// For the tests and the simulator: the local hour on screen.
