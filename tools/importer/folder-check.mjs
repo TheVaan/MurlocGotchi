@@ -50,7 +50,8 @@ const STAGE_FILES = {
   font: () => [16, 24, 32, 48].map((s) => `font/f${s}.mgf`),
   flag: () => ["icons/afight.mgi"],
 };
-// path of the glTF (or font) -> what the rules have to make of it (the blue/black murloc has no Stun clip: its `sad` stays the placeholder)
+// path of the glTF (or font) -> what the rules have to make of it (the retail export: the egg, six babies, the six grown ups
+// murloc2_<skin> the game uses, the dueling flag and the font; the other grown up skins are ignored, see below)
 const REAL = {
   "creature/egg/eggcreature01.gltf": { rule: "egg", files: STAGE_FILES.e() },
   "creature/murloc/babymurloc_murlocbabyblue.gltf": { rule: "murloc", files: STAGE_FILES.b(0) },
@@ -59,13 +60,13 @@ const REAL = {
   "creature/murloc/babymurloc_murlocbabypink.gltf": { rule: "murloc", files: STAGE_FILES.b(3) },
   "creature/murloc/babymurloc_murlocbabypurple.gltf": { rule: "murloc", files: STAGE_FILES.b(4) },
   "creature/murloc/babymurloc_murlocbabywhite.gltf": { rule: "murloc", files: STAGE_FILES.b(5) },
-  "creature/murloc/murloc_sahauginskin.gltf": { rule: "murloc", files: STAGE_FILES.a(1) },
-  "creature/murloc/murloc_sahauginskinblue.gltf": { rule: "murloc", files: STAGE_FILES.a(0) },
-  "creature/murloc/murloc_sahauginskingray.gltf": { rule: "murloc", files: STAGE_FILES.a(6) },
-  "creature/murloc/murloc_sahauginskinorange.gltf": { rule: "murloc", files: STAGE_FILES.a(2) },
-  "creature/murloc/murloc_sahauginskinwhite.gltf": { rule: "murloc", files: STAGE_FILES.a(5) },
-  "creature/murlocblueblack/murlocblueblack_3987167.gltf": { rule: "murloc", files: STAGE_FILES.a(7, ["sad"]) },
+  // the grown ups keep the number of the baby: purple is the grown up of the pink baby (3), darkpurple that of the purple one (4)
+  "creature/murloc2/murloc2_blue.gltf": { rule: "murloc", files: STAGE_FILES.a(0) },
   "creature/murloc2/murloc2_green.gltf": { rule: "murloc", files: STAGE_FILES.a(1) },
+  "creature/murloc2/murloc2_orange.gltf": { rule: "murloc", files: STAGE_FILES.a(2) },
+  "creature/murloc2/murloc2_purple.gltf": { rule: "murloc", files: STAGE_FILES.a(3) },
+  "creature/murloc2/murloc2_darkpurple.gltf": { rule: "murloc", files: STAGE_FILES.a(4) },
+  "creature/murloc2/murloc2_white.gltf": { rule: "murloc", files: STAGE_FILES.a(5) },
   "world/generic/passivedoodads/duelingflag/duelingflag.gltf": { rule: "fightflag", files: STAGE_FILES.flag() },
   "fonts/frizqt__.ttf": { rule: "font", files: STAGE_FILES.font() },
 };
@@ -73,20 +74,22 @@ const SYNTHETIC = {
   "creature/egg/eggcreature01.gltf": { rule: "egg", files: STAGE_FILES.e() },
   "creature/egg2/eggcreature01.gltf": { rule: "egg", unchecked: true },
   "creature/murloc/babymurloc_murlocbabyblue.gltf": { rule: "murloc", files: STAGE_FILES.b(0) },
-  "creature/murlocblueblack/murlocblueblack_3987167.gltf": { rule: "murloc", files: STAGE_FILES.a(7, ["sad"]) },
+  "creature/murloc2/murloc2_blue.gltf": { rule: "murloc", files: STAGE_FILES.a(0) },
   "creature/boar/boar.gltf": { rule: "enemy", files: STAGE_FILES.enemy(0) },
   "creature/Wolf/WOLF.gltf": { rule: "enemy", files: STAGE_FILES.enemy(1) },
-  "creature/notex/murloc_sahauginskingray.gltf": { rule: "murloc", files: STAGE_FILES.a(6), warning: /Texture missing/ },
+  "creature/notex/murloc2_green.gltf": { rule: "murloc", files: STAGE_FILES.a(1), warning: /Texture missing/ },
   "creature/trunc/babymurloc_murlocbabygreen.gltf": { rule: "murloc", failsWhenRun: true },
   "world/generic/passivedoodads/duelingflag/duelingflag.gltf": { rule: "fightflag", files: STAGE_FILES.flag() },
   "fonts/frizqt__.ttf": { rule: "font", files: STAGE_FILES.font() },
   "fonts/other.ttf": { rule: "font", unchecked: true },
 };
 const IGNORED_SYNTHETIC = [
-  [/creature\/broken\/murloc_sahauginskinwhite\.gltf/, /File missing/],
-  [/creature\/garbage\/murloc_sahauginskinorange\.gltf/, /not readable/],
+  [/creature\/broken\/murloc2_white\.gltf/, /File missing/],
+  [/creature\/garbage\/murloc2_orange\.gltf/, /not readable/],
   [/creature\/empty\/eggcreature01\.gltf/, /no fitting clip/],
-  [/creature\/odd\/murlocgolem\.gltf/, /unknown color/],
+  [/creature\/odd\/murlocgolem\.gltf/, /not used by the game/],
+  [/creature\/odd\/murlocblueblack_3987167\.gltf/, /not used by the game/],
+  [/creature\/murloc2\/murloc2_fel\.gltf/, /not used by the game/],
   [/creature\/stag\/stag\.gltf/, /No rule/],
   [/sounds\/\*\.ogg/, /Sound/],
   [/sounds\/\*\.wav/, /Sound/],
@@ -165,10 +168,13 @@ try {
     const stag = plan.ignored.find((r) => /stag\.gltf/.test(r.path));
     check(stag?.count === 4, `the files of the ignored stag go with it (${stag?.count} of 4)`);
   } else {
-    // only the particle textures of the dueling flag (partrock, dust2b) are left over, when the flag is in the folder
+    // left over: the particle textures of the dueling flag (partrock, dust2b), when the flag is in the folder, and
+    // the grown up skins of the retail export the game does not use (fel, murk, red, yellow), when they are in it
     const flagged = fs.existsSync(path.join(folder, "world/generic/passivedoodads/duelingflag/duelingflag.gltf"));
-    const rest = plan.ignored.filter((r) => !(flagged && /duelingflag\/\*\.png$/.test(r.path) && r.count === 2));
-    check(rest.length === 0, `nothing ignored in the real folder but the 2 particle textures of the flag (${JSON.stringify(plan.ignored)})`);
+    const unusedSkins = ["fel", "murk", "red", "yellow"].filter((s) => fs.existsSync(path.join(folder, `creature/murloc2/murloc2_${s}.gltf`)));
+    const rest = plan.ignored.filter((r) => !(flagged && /duelingflag\/\*\.png$/.test(r.path) && r.count === 2) && !unusedSkins.some((s) => r.path.endsWith(`murloc2_${s}.gltf`) && /not used by the game/.test(r.reason)));
+    check(rest.length === 0, `nothing ignored in the real folder but the 2 particle textures of the flag and the unused skins ${unusedSkins.join(", ")} (${JSON.stringify(plan.ignored.map((r) => r.path))})`);
+    check(plan.ignored.length === unusedSkins.length + (flagged ? 1 : 0), `${plan.ignored.length} ignored rows`);
   }
   await page.screenshot({ path: path.join(outDir, "folder-plan.png"), fullPage: true });
   // the collapsed list of the ignored: open it for the picture

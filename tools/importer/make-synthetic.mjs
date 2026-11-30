@@ -1,5 +1,5 @@
 // Builds a test folder for the importer from a real wow.export folder: the real files of the egg, a
-// baby murloc, a grown one and the blue/black murloc, plus copies renamed to look like other
+// baby murloc, a grown one and a grown skin the game does not use, plus copies renamed to look like other
 // creatures (a boar, a wolf) and a set of broken or useless things, to see what the importer does
 // with them (tools/importer/folder-check.mjs --synthetic).
 // Usage: node make-synthetic.mjs <real-export-folder> <new-folder>
@@ -24,10 +24,11 @@ export function makeSynthetic(src, dest) {
     }
   };
 
-  // what is real: the egg, one baby, the blue/black murloc, the font
+  // what is real: the egg, one baby, one grown up, a grown up skin the game does not use (fel), the font
   copy("creature/egg", "creature/egg", { prefix: "" });
   copy("creature/murloc", "creature/murloc", { prefix: "babymurloc_murlocbabyblue", also: ["murlocbabyblue.png", "tophat.png"] });
-  copy("creature/murlocblueblack", "creature/murlocblueblack", { prefix: "" });
+  copy("creature/murloc2", "creature/murloc2", { prefix: "murloc2_blue", also: ["armorreflect4.png"] });
+  copy("creature/murloc2", "creature/murloc2", { prefix: "murloc2_fel" });
   copy("fonts", "fonts", { prefix: "frizqt" });
   put("fonts/other.ttf", fs.readFileSync(real("fonts/frizqt__.ttf")));
   // the dueling flag (the fight icon), when the export has it
@@ -35,7 +36,7 @@ export function makeSynthetic(src, dest) {
 
   // enemies: a baby murloc model under the name of a boar, a grown one as a wolf (the folder name in capitals)
   copy("creature/murloc", "creature/boar", { prefix: "babymurloc_murlocbabyblue", also: ["murlocbabyblue.png", "tophat.png"], rename: { "babymurloc_murlocbabyblue.gltf": "boar.gltf" } });
-  copy("creature/murloc", "creature/Wolf", { prefix: "murloc_sahauginskinblue", also: ["sahauginskinblue.png", "sahauginreflect.png"], rename: { "murloc_sahauginskinblue.gltf": "WOLF.gltf" } });
+  copy("creature/murloc2", "creature/Wolf", { prefix: "murloc2_blue", also: ["armorreflect4.png"], rename: { "murloc2_blue.gltf": "WOLF.gltf" } });
 
   // a second egg: the same place on the card, only one can go
   copy("creature/egg", "creature/egg2", { prefix: "" });
@@ -46,17 +47,18 @@ export function makeSynthetic(src, dest) {
   put("creature/stag/stag_anim0-0.bin", Buffer.alloc(16));
   put("creature/stag/stag.png", Buffer.alloc(32));
 
-  // a murloc of a color the game has not: ignored with the reason
+  // a murloc of a color the game has not, and the old blue and black one (not in retail): ignored with the reason
   put("creature/odd/murlocgolem.gltf", "{}");
+  put("creature/odd/murlocblueblack_3987167.gltf", "{}");
 
   // data file missing: the model cannot be made (and the others are not harmed)
-  copy("creature/murloc", "creature/broken", { prefix: "murloc_sahauginskinwhite.gltf" });
+  copy("creature/murloc2", "creature/broken", { prefix: "murloc2_white.gltf" });
   // not a glTF at all
-  put("creature/garbage/murloc_sahauginskinorange.gltf", "{ this is not json");
+  put("creature/garbage/murloc2_orange.gltf", "{ this is not json");
   // a glTF with no animation
   put("creature/empty/eggcreature01.gltf", JSON.stringify({ asset: { version: "2.0" }, buffers: [], animations: [] }));
   // a texture missing: still made, drawn grey, with a warning
-  copy("creature/murloc", "creature/notex", { prefix: "murloc_sahauginskingray", also: ["sahauginreflect.png"] });
+  copy("creature/murloc2", "creature/notex", { prefix: "murloc2_green", skip: ["murloc2_green.png"] });
   // a data file cut short: the plan looks fine, the conversion of this one fails, the others go on
   copy("creature/murloc", "creature/trunc", { prefix: "babymurloc_murlocbabygreen", also: ["murlocbabygreen.png", "tophat.png"] });
   fs.writeFileSync(path.join(dest, "creature/trunc/babymurloc_murlocbabygreen.bin"), Buffer.alloc(100));

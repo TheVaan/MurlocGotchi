@@ -12,7 +12,7 @@ import {
   RULES, describeModel, entriesFromFiles, estimateItem, makeEntry, parseEnemyName, parseMurlocName, planImport, summarizeGltf, totals,
 } from "../../installer/import-rules.js";
 import { useLang } from "../../installer/i18n.js";
-import { COLORS, ENEMY_KINDS, OPTIONS, STAGES, clipMatches, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor } from "../../installer/import-slots.js";
+import { COLORS, SKIN_NAMES, ENEMY_KINDS, OPTIONS, STAGES, clipMatches, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor } from "../../installer/import-slots.js";
 import { makeZip, readEntryTree, readZip, writeFilesToDirectory } from "../../installer/import-files.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -61,11 +61,16 @@ test("a murloc name gives stage and color, the real names of the export included
     ["babymurloc_murlocbabywhite", "b", "white", 5],
     ["murloc_sahauginskin", "a", "green", 1],
     ["murloc_sahauginskinblue", "a", "blue", 0],
-    ["murloc_sahauginskingray", "a", "gray", 6],
-    ["murlocblueblack_3987167", "a", "black", 7],
-    ["MurlocBlueBlack_3987167", "a", "black", 7],
     ["Murloc_SahauginSkinOrange", "a", "orange", 2],
-    ["murloc_sahauginskingrey", "a", "gray", 6],
+    // the retail models: the adult names differ from the baby names for skins 3 and 4
+    ["babymurloc_murlocbabypurple", "b", "purple", 4],
+    ["murloc2_blue", "a", "blue", 0],
+    ["murloc2_green", "a", "green", 1],
+    ["murloc2_orange", "a", "orange", 2],
+    ["murloc2_purple", "a", "purple", 3],
+    ["murloc2_darkpurple", "a", "darkpurple", 4],
+    ["Murloc2_DarkPurple", "a", "darkpurple", 4],
+    ["murloc2_white", "a", "white", 5],
   ];
   for (const [stem, stage, color, skin] of cases) {
     const m = parseMurlocName(stem);
@@ -74,10 +79,29 @@ test("a murloc name gives stage and color, the real names of the export included
 });
 
 test("a murloc of a color the game does not have is known and ignored with a reason, a baby without color too", () => {
-  assert.match(parseMurlocName("murlocgolem").ignore, /unknown color “golem”/);
+  assert.match(parseMurlocName("murlocgolem").ignore, /Skin not used by the game: “golem”/);
   assert.match(parseMurlocName("babymurloc_murlocbaby").ignore, /without a color/);
   assert.equal(parseMurlocName("boar"), null);
   assert.equal(parseMurlocName("eggcreature01"), null);
+});
+
+test("the skins the game does not use are ignored: the other retail skins, gray and black, a name of the other stage", () => {
+  for (const stem of ["murloc2_fel", "murloc2_murk", "murloc2_red", "murloc2_yellow", "murloc_sahauginskingray", "murlocblueblack_3987167", "babymurloc_murlocbabygray", "babymurloc_murlocbabyblack"]) {
+    const m = parseMurlocName(stem);
+    assert.match(m.ignore, /^Skin not used by the game: “\w+” \(the game uses: blue, green, orange, /, stem);
+    assert.equal(m.skin, undefined, stem);
+  }
+  // the names are per stage: "pink" is a baby, "darkpurple" a grown up only
+  assert.equal(parseMurlocName("murloc2_pink").ignore.includes("purple, darkpurple, white"), true);
+  assert.equal(parseMurlocName("babymurloc_murlocbabydarkpurple").ignore.includes("pink, purple, white"), true);
+});
+
+test("the six skins: the baby and the grown up have the same numbers, 3 and 4 under other names", () => {
+  assert.equal(SKIN_NAMES.b.length, 6);
+  assert.equal(SKIN_NAMES.a.length, 6);
+  for (const stage of ["b", "a"]) SKIN_NAMES[stage].forEach((name, skin) => assert.equal(parseMurlocName(stage === "b" ? `babymurloc_murlocbaby${name}` : `murloc2_${name}`).skin, skin, `${stage} ${name}`));
+  assert.deepEqual(SKIN_NAMES.b.filter((n, i) => SKIN_NAMES.a[i] !== n), ["pink", "purple"]);
+  assert.deepEqual(SKIN_NAMES.a.filter((n, i) => SKIN_NAMES.b[i] !== n), ["purple", "darkpurple"]);
 });
 
 test("describeModel still answers like the first importer for its names (and knows more now)", () => {
@@ -88,7 +112,8 @@ test("describeModel still answers like the first importer for its names (and kno
   assert.equal(describeModel("tophat.gltf"), null);
   assert.equal(describeModel("murlocgolem.gltf"), null);
   assert.equal(describeModel("babymurloc_murlocbabyred.gltf"), null);
-  assert.equal(describeModel("murlocblueblack_3987167.gltf").skin, 7);
+  assert.deepEqual(describeModel("murloc2_darkpurple.gltf"), { stage: "a", color: "darkpurple", skin: 4 });
+  assert.equal(describeModel("murlocblueblack_3987167.gltf"), null);
   assert.deepEqual([describeModel("boar.gltf").stage, describeModel("boar.gltf").index], ["enemy", 0]);
 });
 
@@ -114,12 +139,12 @@ test("the enemy kinds are the ones of the placeholders, in the same order (crate
 test("the file names of every slot are FAT 8.3 names the card accepts", () => {
   for (const [stage, def] of Object.entries(STAGES)) {
     for (const s of def.slots) {
-      for (const skin of [0, 7]) {
+      for (const skin of [0, 5]) {
         const p = slotPath({ stage, skin, index: 4 }, s.slot);
         assert.match(p, stage === "icon" ? /^icons\/[a-z0-9]{1,8}\.mgi$/ : /^spr\/[a-z0-9]{1,8}\.mgi$/, p);
       }
     }
-    const meta = metaPath({ stage, skin: 7 });
+    const meta = metaPath({ stage, skin: 5 });
     if (meta) assert.match(meta, /^spr\/[a-z0-9]{1,8}\.mgm$/);
   }
   assert.equal(slotPath({ stage: "b", skin: 3 }, "idle"), "spr/b3idle.mgi");
@@ -129,8 +154,8 @@ test("the file names of every slot are FAT 8.3 names the card accepts", () => {
   assert.equal(metaPath({ stage: "enemy", index: 1 }), null);
 });
 
-test("the options switch on the slots that name them, the colors are the eight of the game", () => {
-  assert.equal(COLORS.length, 8);
+test("the options switch on the slots that name them, the colors are the six of the game", () => {
+  assert.equal(COLORS.length, 7, "six skins, the grown up of skin 4 is called darkpurple");
   const plain = slotsFor("b", {}).map((s) => s.slot);
   assert.deepEqual(plain, ["idle", "eat", "play", "sad", "sleep", "hatch"]);
   assert.equal(slotsFor("b", { battle: true }).length, 12);
@@ -174,8 +199,8 @@ const REAL_SHAPE = {
   "creature/murloc/murlocbabypink.png": "",
   ...model("creature/murloc", "murloc_sahauginskin", standard("murloc_sahauginskin", MURLOC_CLIPS, "sahauginskin.png")),
   "creature/murloc/sahauginskin.png": "",
-  ...model("creature/murlocblueblack", "murlocblueblack_3987167", standard("murlocblueblack_3987167")),
-  "creature/murlocblueblack/murlocblueblack_3987167.png": "",
+  ...model("creature/murloc2", "murloc2_darkpurple", standard("murloc2_darkpurple")),
+  "creature/murloc2/murloc2_darkpurple.png": "",
   "fonts/frizqt__.ttf": "ttf",
 };
 
@@ -185,7 +210,7 @@ test("a folder like the real export becomes one item per model and one for the f
     ["egg", "Egg", true],
     ["murloc", "Baby murloc, pink (color 3)", true],
     ["murloc", "Adult murloc, green (color 1)", true],
-    ["murloc", "Adult murloc, black (color 7)", true],
+    ["murloc", "Adult murloc, dark purple (color 4)", true],
     ["font", "Font (TrueType): frizqt__.ttf", true],
   ]);
   assert.deepEqual(p.ignored, []);
@@ -193,18 +218,16 @@ test("a folder like the real export becomes one item per model and one for the f
   // the files an item needs: the glTF, its data files and its texture
   const baby = p.items.find((i) => i.label.startsWith("Baby"));
   assert.deepEqual(baby.files.map((f) => f.name).sort(), ["babymurloc_murlocbabypink.bin", "babymurloc_murlocbabypink.gltf", "babymurloc_murlocbabypink_anim0-0.bin", "murlocbabypink.png"]);
-  assert.match(p.items.find((i) => i.label.includes("black")).note, /guessed/);
 });
 
 test("the report speaks the language that is set: German too", async () => {
   useLang("de");
   try {
     const p = await plan({ ...REAL_SHAPE, "sounds/a.ogg": "" });
-    assert.deepEqual(p.items.map((i) => i.label), ["Ei", "Baby-Murloc, rosa (Farbe 3)", "Erwachsener Murloc, grün (Farbe 1)", "Erwachsener Murloc, schwarz (Farbe 7)", "Schrift (TrueType): frizqt__.ttf"]);
-    assert.match(p.items.find((i) => i.label.includes("schwarz")).note, /geschätzt/);
+    assert.deepEqual(p.items.map((i) => i.label), ["Ei", "Baby-Murloc, rosa (Farbe 3)", "Erwachsener Murloc, grün (Farbe 1)", "Erwachsener Murloc, dunkellila (Farbe 4)", "Schrift (TrueType): frizqt__.ttf"]);
     assert.match(p.ignored.find((r) => r.path === "sounds/*.ogg").reason, /^Ton/);
     assert.equal(p.items[1].title, "Murloc (Baby oder Erwachsener, Farbe aus dem Namen)");
-    assert.match(parseMurlocName("murlocgolem").ignore, /unbekannter Farbe „golem“/);
+    assert.match(parseMurlocName("murloc2_fel").ignore, /Skin wird vom Spiel nicht verwendet: „fel“/);
     assert.ok(OPTIONS.every((o) => /[äöü]|Zubehör|Kampf/.test(o.label)));
   } finally {
     useLang("en");
@@ -255,7 +278,7 @@ test("a model with a problem is ignored with the reason, the others go on", asyn
     // not json
     "creature/b/murloc_sahauginskinorange.gltf": "{ nope",
     // no animation
-    "creature/c/murloc_sahauginskingray.gltf": gltf({ buffers: [], images: [] }),
+    "creature/c/murloc2_purple.gltf": gltf({ buffers: [], images: [] }),
     // a clip, but none the stage uses
     "creature/d/murloc_sahauginskinblue.gltf": gltf({ animations: clips("Walk (ID 4 variation 0)"), buffers: [], images: [] }),
   });
@@ -263,7 +286,7 @@ test("a model with a problem is ignored with the reason, the others go on", asyn
   const reasons = Object.fromEntries(p.ignored.map((r) => [r.path, r.reason]));
   assert.match(reasons["creature/a/murloc_sahauginskinwhite.gltf"], /File missing: gone\.bin/);
   assert.match(reasons["creature/b/murloc_sahauginskinorange.gltf"], /not readable/);
-  assert.match(reasons["creature/c/murloc_sahauginskingray.gltf"], /no fitting clip/);
+  assert.match(reasons["creature/c/murloc2_purple.gltf"], /no fitting clip/);
   assert.match(reasons["creature/d/murloc_sahauginskinblue.gltf"], /no fitting clip/);
 });
 
@@ -279,12 +302,12 @@ test("a missing texture is a warning, the model stays importable and the texture
 
 test("a name in another case or another place goes through the same rule", async () => {
   const p = await plan({
-    ...model("Creature/MurlocBlueBlack", "MurlocBlueBlack_3987167", standard("MurlocBlueBlack_3987167")),
-    "Creature/MurlocBlueBlack/MurlocBlueBlack_3987167.png": "",
+    ...model("Creature/Murloc2", "Murloc2_DarkPurple", standard("Murloc2_DarkPurple")),
+    "Creature/Murloc2/Murloc2_DarkPurple.png": "",
     ...model("creature/Wolf", "WOLF", standard("WOLF", clips("Stand (ID 0 variation 0)", "Death (ID 1 variation 0)"))),
     "creature/Wolf/WOLF.png": "",
   });
-  assert.deepEqual(p.items.map((i) => [i.rule, i.params.model.stage, i.params.model.skin ?? i.params.model.index]).sort(), [["enemy", "enemy", 1], ["murloc", "a", 7]]);
+  assert.deepEqual(p.items.map((i) => [i.rule, i.params.model.stage, i.params.model.skin ?? i.params.model.index]).sort(), [["enemy", "enemy", 1], ["murloc", "a", 4]]);
   assert.deepEqual(p.ignored, []);
 });
 

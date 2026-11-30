@@ -14,18 +14,21 @@ import { t } from "./i18n.js";
 import "./text-import.js";
 
 /**
- * The skin colors of the game and their fixed numbers (the file `spr/b3idle.mgi` is the pink
- * baby): the same list as `SKIN_COUNT` in crates/core. The firmware hatches only colors that are
- * on the card, and draws another one when a stage lacks a color.
+ * The six skins of the game (`SKIN_COUNT` in crates/core), the same number for the baby and the
+ * grown up (the file `spr/b3idle.mgi` is the pink baby, `spr/a3idle.mgi` its grown up). The index
+ * in the list is the skin number; the names are the ones of the retail models (`babymurloc_murlocbaby<color>`,
+ * `murloc2_<color>`). The grown up of the pink baby is the game's "purple" one, the grown up of the
+ * purple baby its "darkpurple"; that is why the lists differ. A skin of a model that is in neither
+ * list (`fel`, `murk`, `red`, `yellow`, ...) is not used by the game. The firmware hatches only
+ * colors that are on the card, and draws another one when a stage lacks a color.
  */
-export const COLORS = ["blue", "green", "orange", "pink", "purple", "white", "gray", "black"];
-
-/** Spellings of a color in a file name that are not in `COLORS` (compact, lowercase) and the color they mean. */
-export const COLOR_ALIASES = {
-  grey: "gray",
-  // `murlocblueblack` is a blue and black murloc: the dark one, so it becomes the black grown up
-  blueblack: "black",
+export const SKIN_NAMES = {
+  b: ["blue", "green", "orange", "pink", "purple", "white"],
+  a: ["blue", "green", "orange", "purple", "darkpurple", "white"],
 };
+
+/** Every color name of `SKIN_NAMES` once (the page names a color by it, see `color_<name>` in text-import.js). */
+export const COLORS = [...new Set([...SKIN_NAMES.b, ...SKIN_NAMES.a])];
 
 /**
  * The sizes of a picture: `size` is the width and height in pixels, `feetRow` the row the feet
