@@ -86,6 +86,14 @@ pub fn food_flight_to(mouth: Option<(i32, i32)>, adult: bool, progress: f32) -> 
     (from.0 + ((mx - from.0) as f32 * p) as i32, from.1 + ((my - from.1) as f32 * p) as i32)
 }
 
+/// Everything the flying food can cover, from beside the creature to the mouth, icon included.
+pub fn food_flight_area(mouth: Option<(i32, i32)>, adult: bool) -> Rect {
+    let (a, b) = (food_flight_to(mouth, adult, 0.0), food_flight_to(mouth, adult, 1.0));
+    let (x0, y0) = (a.0.min(b.0) - ICON / 2, a.1.min(b.1) - ICON / 2);
+    let (x1, y1) = (a.0.max(b.0) + ICON / 2, a.1.max(b.1) + ICON / 2);
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
 /// Touch target for stroking: the body, not the whole frame.
 pub const CREATURE_BODY: Rect = Rect::new(150, 170, 166, 170);
 
