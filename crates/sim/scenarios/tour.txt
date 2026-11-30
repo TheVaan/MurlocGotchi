@@ -48,6 +48,8 @@ shot 12_eating
 press bath
 wait 0.3
 shot 13_bath
+# a day of neglect left the murloc without energy: too tired for a training game
+set energy 90
 press play
 expect scene games
 shot 13b_games
