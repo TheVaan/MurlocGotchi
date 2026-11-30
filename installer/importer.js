@@ -5,77 +5,17 @@
 // No DOM in here, so a test can drive it (tools/importer/render-check.mjs).
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { COLORS, SHEETS, STAGES, SLOTS_BY_STAGE, pickClip, slotFrames, slotPath, slotsFor, metaPath } from "./import-slots.js";
+import { describeModel } from "./import-rules.js";
+
+// The slot tables (which animation fills which picture), the colors and the names of the files are
+// in import-slots.js, the rules that tell what a file is in import-rules.js; kept exported from here
+// as before.
+export { COLORS, SLOTS_BY_STAGE, describeModel };
 
 /** Size of a creature frame in the game and the row its feet stand on (crates/ui layout). */
-export const SIZE = 240;
-export const FEET_ROW = 220;
-/** Free space kept around the creature. */
-const PAD = 8;
-
-/**
- * The animations of the game and which animation of the model fills them. `clip` is the name
- * wow.export gives (`Stand (ID 0 variation 0)` is `Stand` and variation 0). A slot without a clip
- * in the model stays as the placeholder.
- */
-export const SLOTS_BY_STAGE = {
-  // baby murloc: it dances for joy and cowers when sad; it has no eating, sleeping or hatching
-  // clip, so eating is the Stand variation in which the mouth opens, sleeping the last picture of
-  // Death (lying on its side, breathing a little) and hatching a growing Stand
-  b: [
-    { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
-    { slot: "eat", clip: "Stand", variation: 3, fps: 6 },
-    { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
-    { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
-    { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
-    { slot: "hatch", clip: "Stand", variation: 0, fps: 8, kind: "grow", count: 12 },
-    // the fight (only with the option "battle"; the game does not use them yet): `sweep` takes the
-    // pictures evenly over the whole clip, so a long clip (Death: 3.9 s) is shown in a few pictures
-    { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, battle: true },
-    { slot: "hurt", clip: "CombatWound", variation: 0, fps: 10, kind: "sweep", count: 5, battle: true },
-    { slot: "defend", clip: "Cower", variation: 0, fps: 0, kind: "still", at: 0.2, count: 1, battle: true },
-    { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, battle: true },
-    { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, battle: true, own: true },
-    { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, battle: true },
-  ],
-  // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
-  // (hunched over) is the sad one; no eating clip either (its Stand variation 1 has to do)
-  a: [
-    { slot: "idle", clip: "Stand", variation: 0, fps: 4 },
-    { slot: "eat", clip: "Stand", variation: 1, fps: 4 },
-    { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8 },
-    { slot: "sad", clip: "Stun", variation: 0, fps: 3 },
-    { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
-    { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, battle: true },
-    { slot: "hurt", clip: "CombatWound", variation: 0, fps: 10, kind: "sweep", count: 5, battle: true },
-    { slot: "defend", clip: "CombatWound", variation: 0, fps: 0, kind: "still", at: 0.15, count: 1, battle: true },
-    { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, battle: true },
-    { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, battle: true, own: true },
-    { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, battle: true },
-  ],
-};
-
-/**
- * The skin colors of the game and their fixed numbers (the file `spr/b3idle.mgi` is the pink
- * baby): the same list as `SKIN_COUNT` in crates/core. The firmware hatches only colors that are
- * on the card, and draws another one when a stage lacks a color.
- */
-// The egg: a creature model of its own. `egg` is the wobbling egg of the start, `egg1` and `egg2`
-// the egg after the first and the second tap; the model has no cracks of its own, so those are
-// two moments of its hatching clip (Despawn: the lid lifts off). The files are named without a
-// skin: `spr/egg.mgi`, `spr/egg1.mgi`, `spr/egg2.mgi`.
-SLOTS_BY_STAGE.e = [
-  { slot: "egg", clip: "Stand", variation: 0, fps: 6, kind: "wobble", count: 6 },
-  { slot: "egg1", clip: "Despawn", variation: 0, fps: 0, kind: "still", at: 0.05, count: 1 },
-  { slot: "egg2", clip: "Despawn", variation: 0, fps: 0, kind: "still", at: 0.1, count: 1 },
-];
-
-export const COLORS = ["blue", "green", "orange", "pink", "purple", "white", "gray", "black"];
-
-/** Materials that are accessories (hat, stick): hidden unless the player asks for them. */
-export const ACCESSORY_MATERIALS = ["tophat"];
-
-/** Materials that are effects of the model (the dark ground plate and the water blobs of the egg): never drawn. */
-export const EFFECT_MATERIALS = ["waterblobs1", "shockwave1"];
+export const SIZE = SHEETS.creature.size;
+export const FEET_ROW = SHEETS.creature.feetRow;
 
 const baseName = (path) => decodeURIComponent(path.split("?")[0].split("/").pop()).toLowerCase();
 
@@ -105,32 +45,47 @@ export function findModels(files) {
   return [...files.keys()].filter((n) => n.toLowerCase().endsWith(".gltf"));
 }
 
-/**
- * What a model file is: `{ stage: "b" | "a", color, skin }`, or null when this importer does not
- * know it. `babymurloc_murlocbabypink.gltf` is the pink baby (`b`, skin 3); `murloc_sahauginskinblue.gltf`
- * the blue grown one (`a`); `murloc_sahauginskin.gltf` has no color in its name and is the green one.
- */
-export function describeModel(gltfName) {
-  const name = gltfName.toLowerCase();
-  let stage = null;
-  let color = null;
-  let m;
-  if ((m = /^babymurloc_murlocbaby([a-z]+)\.gltf$/.exec(name))) [stage, color] = ["b", m[1]];
-  else if ((m = /^murloc_sahauginskin([a-z]*)\.gltf$/.exec(name))) [stage, color] = ["a", m[1] || "green"];
-  if (name === "eggcreature01.gltf") return { stage: "e", color: null, skin: null };
-  const skin = COLORS.indexOf(color);
-  return stage && skin >= 0 ? { stage, color, skin } : null;
+/** Materials that are accessories (hat, stick): hidden unless the player asks for them. */
+export const ACCESSORY_MATERIALS = ["tophat"];
+
+/** Materials that are effects of the model (the dark ground plate and the water blobs of the egg): never drawn. */
+export const EFFECT_MATERIALS = ["waterblobs1", "shockwave1"];
+
+/** A 1x1 grey picture: stands in for a texture the export lacks, so one missing file does not lose the model. */
+let greyPng = null;
+function grey() {
+  if (!greyPng) {
+    const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+    const g = c.getContext("2d");
+    g.fillStyle = "#9a9a9a";
+    g.fillRect(0, 0, 1, 1);
+    greyPng = c.toDataURL("image/png");
+  }
+  return greyPng;
 }
 
-async function loadGltf(files, gltfName) {
+/**
+ * Let the page breathe: the work of a model is one long loop, so now and then (at most every 40 ms of
+ * work) the loop gives the browser a turn to paint the progress and to answer clicks.
+ */
+let lastBreath = 0;
+async function breathe() {
+  const now = performance.now();
+  if (now - lastBreath < 40) return;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  lastBreath = performance.now();
+}
+
+async function loadGltf(files, gltfName, greyFor = []) {
   const urls = new Map([...files].map(([name, blob]) => [name.toLowerCase(), URL.createObjectURL(blob)]));
+  for (const name of greyFor) if (!urls.has(name.toLowerCase())) urls.set(baseName(name), grey());
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((u) => urls.get(baseName(u)) ?? u);
   try {
     return await new GLTFLoader(manager).parseAsync(await files.get(gltfName).text(), "");
   } finally {
     // the loader has read everything when parseAsync is done
-    for (const u of urls.values()) URL.revokeObjectURL(u);
+    for (const u of urls.values()) if (u !== greyPng) URL.revokeObjectURL(u);
   }
 }
 
@@ -141,25 +96,27 @@ function visibleBox(root) {
   return box;
 }
 
-function findClip(gltf, { clip, variation }) {
-  const want = `${clip} (ID `;
-  return gltf.animations.find((a) => a.name.startsWith(want) && a.name.endsWith(`variation ${variation})`));
-}
-
 /**
  * Render the frames of every slot the model can fill and encode them.
- * `options`: `{ accessories: boolean, battle: boolean, onProgress(text) }`. `battle` adds the
- * fight animations (attack, hurt, defend, cast, defeat, stun). The files are named after the model:
- * `spr/<stage><skin><slot>.mgi` (see [`describeModel`]).
+ * `options`: `{ accessories: boolean, battle: boolean, onProgress(text, done, total), model, missingTextures }`.
+ * Any option of `OPTIONS` (import-slots.js) switches on the slots that name it, `battle` adds the
+ * fight animations (attack, hurt, defend, cast, defeat, stun). `model` is what the rules made of
+ * the file name (`{ stage, skin, index }`; else `describeModel(gltfName)` decides) and
+ * `missingTextures` the names of textures the export lacks (drawn grey). `done` and `total` count
+ * the pictures of both passes (the picture section, then the rendering).
+ * The files are named after the model: `spr/<stage><skin><slot>.mgi` (see `slotPath`).
  * Returns `{ files: Map(path -> Uint8Array), previews: Map(slot -> { rgba, width, height }), report: [...] }`.
  */
 export async function convert(files, gltfName, encoder, options = {}) {
-  const { accessories = false, battle = false, onProgress = () => {} } = options;
-  const model = describeModel(gltfName);
+  const { accessories = false, onProgress = () => {}, missingTextures = [] } = options;
+  const model = options.model ?? describeModel(gltfName);
   if (!model) throw new Error(`${gltfName}: Modell wird noch nicht unterstützt`);
-  const SLOTS = SLOTS_BY_STAGE[model.stage].filter((s) => battle || !s.battle);
-  onProgress("Modell wird gelesen");
-  const gltf = await loadGltf(files, gltfName);
+  const stage = STAGES[model.stage];
+  // the size of a picture, the feet row, the margin and the facing (a model of the fight faces left)
+  const { size: SIZE, feetRow: FEET_ROW, pad: PAD, mirror } = SHEETS[stage.sheet];
+  const SLOTS = slotsFor(model.stage, options);
+  onProgress("Modell wird gelesen", 0, 1);
+  const gltf = await loadGltf(files, gltfName, missingTextures);
   const root = gltf.scene;
   const materialName = (o) => (o.material && o.material.name ? o.material.name.toLowerCase() : "");
   root.traverse((o) => {
@@ -186,9 +143,13 @@ export async function convert(files, gltfName, encoder, options = {}) {
   scene.add(root);
 
   const mixer = new THREE.AnimationMixer(root);
-  const slots = SLOTS.map((s) => ({ ...s, source: findClip(gltf, s) })).filter((s) => s.source);
-  const missing = SLOTS.filter((s) => !findClip(gltf, s)).map((s) => s.slot);
-  for (const s of slots) s.count = s.count ?? Math.max(2, Math.round(s.source.duration * s.fps));
+  const slots = SLOTS.map((s) => ({ ...s, source: pickClip(gltf.animations, s) })).filter((s) => s.source);
+  const missing = SLOTS.filter((s) => !pickClip(gltf.animations, s)).map((s) => s.slot);
+  if (!slots.length) throw new Error(`${gltfName}: das Modell hat keine der erwarteten Animationen`);
+  for (const s of slots) s.count = slotFrames(s, s.source.duration);
+  // the work of both passes in pictures, for the progress
+  const total = 2 * slots.reduce((n, s) => n + s.count, 0);
+  let done = 0;
 
   // One fixed picture section for the whole creature (not per animation): the union of the
   // space it takes in any frame of any animation, seen from the 3/4 view the game uses.
@@ -205,6 +166,9 @@ export async function convert(files, gltfName, encoder, options = {}) {
     if (s.kind === "sweep") {
       // evenly over the whole clip, the last picture is the end of it
       t = s.count > 1 ? (i / (s.count - 1)) * Math.max(0, s.source.duration - 0.01) : 0;
+    } else if (s.kind === "loop") {
+      // evenly over the clip without its end (which is its start again): a loop with no stutter
+      t = (i / s.count) * s.source.duration;
     } else if (s.kind === "still") {
       t = s.at;
     } else if (s.kind === "wobble") {
@@ -244,7 +208,8 @@ export async function convert(files, gltfName, encoder, options = {}) {
   for (const s of slots) {
     perSlot[s.slot] = emptyExtent();
     for (let i = 0; i < s.count; i++) {
-      onProgress(`Ausschnitt: ${s.slot} ${i + 1}/${s.count}`);
+      onProgress(`Ausschnitt: ${s.slot} ${i + 1}/${s.count}`, ++done, total);
+      await breathe();
       pose(s, i);
       for (const { mesh, vertices } of parts) {
         for (const v of vertices) {
@@ -253,7 +218,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
             .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
           // the common section follows the standing animations; a lying creature and a growing
           // one get their place from those (the growing one ends as the standing one)
-          for (const q of s.kind === "lying" || s.kind === "grow" || s.battle ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
+          for (const q of s.kind === "lying" || s.kind === "grow" || s.option || s.apart ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
             if (vertex.x < q.minX) q.minX = vertex.x;
             if (vertex.x > q.maxX) q.maxX = vertex.x;
             if (vertex.y < q.minY) q.minY = vertex.y;
@@ -284,8 +249,6 @@ export async function convert(files, gltfName, encoder, options = {}) {
 
   const gl = renderer.getContext();
   const raw = new Uint8Array(SIZE * SIZE * 4);
-  // the files of the egg have no stage and skin in their names
-  const fileFor = (slot) => (model.stage === "e" ? `spr/${slot}.mgi` : `spr/${model.stage}${model.skin}${slot}.mgi`);
   const out = { files: new Map(), previews: new Map(), report: [], missing, scale, extent, perSlot };
   // What the game needs to know about this creature besides its pictures (spr/<stage><skin>meta.mgm):
   // where the mouth is (the food flies there), the box of the standing creature (what a stroke
@@ -296,33 +259,50 @@ export async function convert(files, gltfName, encoder, options = {}) {
     frame(framing(s));
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
     for (let i = 0; i < s.count; i++) {
-      onProgress(`Bilder: ${s.slot} ${i + 1}/${s.count}`);
+      onProgress(`Bilder: ${s.slot} ${i + 1}/${s.count}`, ++done, total);
+      await breathe();
       pose(s, i);
       renderer.render(scene, camera);
       gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, raw);
       // WebGL reads from the bottom row up, the file wants the top row first
       for (let y = 0; y < SIZE; y++) {
-        all.set(raw.subarray((SIZE - 1 - y) * SIZE * 4, (SIZE - y) * SIZE * 4), (i * SIZE + y) * SIZE * 4);
+        const at = (i * SIZE + y) * SIZE * 4;
+        all.set(raw.subarray((SIZE - 1 - y) * SIZE * 4, (SIZE - y) * SIZE * 4), at);
+        if (mirror) {
+          // left to right (the picture section is the same on both sides of its middle)
+          for (let x = 0; x < SIZE >> 1; x++) {
+            for (let c = 0; c < 4; c++) {
+              const a = at + x * 4 + c;
+              const b = at + (SIZE - 1 - x) * 4 + c;
+              const keep = all[a];
+              all[a] = all[b];
+              all[b] = keep;
+            }
+          }
+        }
       }
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
-    const box = alphaBox(all, s.count);
+    // the boxes and the mouth are for the creatures of the home screen (the 240 pictures); not for the egg or an enemy
+    const box = stage.meta ? alphaBox(all, s.count) : null;
     if (box && s.slot === "idle") {
       boxes.idle = box;
       Object.assign(mouth, mouthFromPicture(all, box));
     }
     if (box && s.slot !== "hatch") boxes.all = boxes.all ? unionBox(boxes.all, box) : box;
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
-    const path = fileFor(s.slot);
+    const path = slotPath(model, s.slot);
     out.files.set(path, bytes);
     out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
   }
-  if (model.stage !== "e" && boxes.idle && boxes.all) {
+  if (stage.meta && boxes.idle && boxes.all) {
     out.meta = creatureMeta(mouth, boxes);
     out.mouth = mouth;
-    out.files.set(`spr/${model.stage}${model.skin}meta.mgm`, new TextEncoder().encode(out.meta));
+    out.files.set(metaPath(model), new TextEncoder().encode(out.meta));
   }
   renderer.dispose();
+  // a page makes a context for every model: let go of it now, the browser allows only a few at once
+  renderer.forceContextLoss();
   return out;
 }
 
