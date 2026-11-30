@@ -1,0 +1,23 @@
+# Changelog
+
+## 0.1.0 (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** save format is version 1, no migration code ([#30](https://github.com/TheVaan/MurlocGotchi/issues/30))
+
+### Features
+
+* **importer:** stun and evolve poses, measured meta lines, compress and reverse options ([10293a7](https://github.com/TheVaan/MurlocGotchi/commit/10293a763bfd9412863a31c0854ae66fa6def1a4))
+* **importer:** turn the dueling flag into the fight icon ([#26](https://github.com/TheVaan/MurlocGotchi/issues/26)) ([7322af1](https://github.com/TheVaan/MurlocGotchi/commit/7322af1a5fab8687733a332488a24144d523e2e7))
+* **installer:** drop the card reader route, the files go onto the sd card over usb only ([95b8e8c](https://github.com/TheVaan/MurlocGotchi/commit/95b8e8cb54b17f7794cee331a4f9ba28a69a9064))
+* **installer:** step order, public build without console, English by default ([#24](https://github.com/TheVaan/MurlocGotchi/issues/24)) ([d08df5a](https://github.com/TheVaan/MurlocGotchi/commit/d08df5a099abe15c2d15b30d79790d11b56161dc))
+* phase 2 with experience, attributes, training games, fights, importer and a font from the card ([#23](https://github.com/TheVaan/MurlocGotchi/issues/23)) ([7f23ffc](https://github.com/TheVaan/MurlocGotchi/commit/7f23ffc0aec760022562827ac7b71a3a96f15105))
+* six retail skins for baby and grown-up ([#29](https://github.com/TheVaan/MurlocGotchi/issues/29)) ([8cd1245](https://github.com/TheVaan/MurlocGotchi/commit/8cd124563f38023f830c289b8b3991c81eaf1458))
+* **ui:** let a pink baby grow up purple and keep gray and black ([#28](https://github.com/TheVaan/MurlocGotchi/issues/28)) ([3ef1ffe](https://github.com/TheVaan/MurlocGotchi/commit/3ef1ffe114e6fde32e5a3bc01a232f2ed33a7e45))
+
+
+### Refactoring
+
+* **core:** save format is version 1, no migration code ([#30](https://github.com/TheVaan/MurlocGotchi/issues/30)) ([2da6772](https://github.com/TheVaan/MurlocGotchi/commit/2da67724bd9c8823ca80abd7914ddd08279ba67f))
