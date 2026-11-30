@@ -416,3 +416,49 @@ fn the_result_of_a_fight_is_refused_for_an_egg_and_for_a_sleeper() {
     assert_eq!(g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)), Err(ActionError::Asleep));
     assert_eq!(g, before);
 }
+
+#[test]
+fn a_victory_counts_as_care_and_a_defeat_does_not_the_decision_of_the_balance_document() {
+    // the first victory of a day: the daily bonus, the streak and the bond of the fight itself
+    let mut g = fighter();
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Victory, &mut Fixed(0)).unwrap();
+    assert_eq!((g.streak, g.bond), (2, 10 + WIN_BOND_GAIN + BOND_DAILY_BONUS));
+    // a defeat leaves the day without care
+    let mut g = fighter();
+    let day = (g.last_unix / 86_400) as u32;
+    g.last_unix += DAY;
+    g.finish_fight(BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((g.streak, g.bond, g.last_care_day), (1, 10, day));
+}
+
+#[test]
+fn a_victory_over_a_champion_gives_twice_the_experience_and_nothing_else_changes() {
+    use crate::enemies::{Enemy, EnemyKind};
+    let normal = Enemy::new(EnemyKind::Boar, 5);
+    let champion = Enemy::champion(EnemyKind::Boar, 5);
+    let (mut a, mut b) = (fighter(), fighter());
+    let ra = a.finish_fight_against(&normal, BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    let rb = b.finish_fight_against(&champion, BattleOutcome::Victory, &mut Fixed(1)).unwrap();
+    assert_eq!((ra.xp, rb.xp), (WIN_XP, WIN_XP * CHAMPION_XP_FACTOR));
+    assert_eq!((a.training, a.bond, a.needs), (b.training, b.bond, b.needs));
+    assert_eq!(b.xp, 40);
+    // a defeat by a champion costs the same as a defeat by any other enemy
+    let (mut a, mut b) = (fighter(), fighter());
+    a.finish_fight_against(&normal, BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    b.finish_fight_against(&champion, BattleOutcome::Defeat, &mut Fixed(0)).unwrap();
+    assert_eq!((a.xp, a.needs), (b.xp, b.needs));
+}
+
+#[test]
+fn a_training_game_needs_15_energy_to_start() {
+    let mut g = fighter();
+    g.needs.energy = PLAY_MIN_ENERGY;
+    assert_eq!(g.can_play(), Ok(()));
+    g.needs.energy = PLAY_MIN_ENERGY - 1;
+    assert_eq!(g.can_play(), Err(ActionError::TooTired));
+    g.needs.energy = 100;
+    g.sleeping = true;
+    assert_eq!(g.can_play(), Err(ActionError::Asleep));
+    assert_eq!(Game::new(T0, Area::Mulgore).can_play(), Err(ActionError::IsEgg));
+}

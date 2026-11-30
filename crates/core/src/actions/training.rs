@@ -52,10 +52,10 @@ impl Training {
 
     pub const fn costs(self) -> Costs {
         match self {
-            Training::Bag => Costs { energy: 12, food: 5, joy: 6 },
+            Training::Bag => Costs { energy: 24, food: 5, joy: 6 },
             // the rune game costs the same as the fishing game
-            Training::Fishing | Training::Runes => Costs { energy: 10, food: 4, joy: 4 },
-            Training::Meditation => Costs { energy: 5, food: 3, joy: 4 },
+            Training::Fishing | Training::Runes => Costs { energy: 25, food: 4, joy: 4 },
+            Training::Meditation => Costs { energy: 15, food: 3, joy: 4 },
         }
     }
 
@@ -108,9 +108,12 @@ impl Game {
     /// Needs stay within 0 to 100.
     pub fn train_result(&mut self, attribute: Attribute, earned: u8, costs: Costs, weight_burn: u8) -> Result<Trained, ActionError> {
         self.require_awake_baby()?;
-        let earned = earned.min(TRAIN_MAX_GAIN);
+        // a tired murloc cannot give its all: with less energy to spend than the game costs, the
+        // result shrinks in the same ratio (and the energy still stops at the floor)
+        let spend = self.needs.energy.saturating_sub(PLAY_GAME_FLOOR).min(costs.energy);
+        let earned = if costs.energy == 0 { earned } else { (u32::from(earned.min(TRAIN_MAX_GAIN)) * u32::from(spend) / u32::from(costs.energy)) as u8 };
         self.needs.joy = gain(self.needs.joy, costs.joy);
-        self.needs.energy = lower_to(self.needs.energy, costs.energy, PLAY_GAME_FLOOR);
+        self.needs.energy -= spend;
         self.needs.food = lower_to(self.needs.food, costs.food, PLAY_GAME_FLOOR);
         self.weight = self.weight.saturating_sub(weight_burn);
         self.add_bond(2 + earned / 6);
@@ -160,11 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn the_bag_costs_12_energy_5_food_gives_6_joy_and_burns_a_third_of_the_hits_in_weight() {
+    fn the_bag_costs_24_energy_5_food_gives_6_joy_and_burns_a_third_of_the_hits_in_weight() {
         let mut g = baby();
         g.weight = 30;
         let t = g.train(Training::Bag, 12).unwrap();
-        assert_eq!(g.needs, Needs { food: 75, joy: 46, energy: 68, hygiene: 80 });
+        assert_eq!(g.needs, Needs { food: 75, joy: 46, energy: 56, hygiene: 80 });
         assert_eq!(g.weight, 26);
         assert_eq!((t.gain, t.trained), (3, 3));
         assert_eq!(g.training[Attribute::Strength.index()], 3);
@@ -172,11 +175,11 @@ mod tests {
     }
 
     #[test]
-    fn fishing_trains_agility_for_10_energy_4_food_and_gives_only_4_joy() {
+    fn fishing_trains_agility_for_25_energy_4_food_and_gives_only_4_joy() {
         let mut g = baby();
         g.weight = 30;
         let t = g.train(Training::Fishing, 5).unwrap();
-        assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+        assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 });
         assert_eq!(g.weight, 20, "two per fish, as before");
         assert_eq!(g.training[Attribute::Agility.index()], 5);
         assert!(t.outcome.heart, "five points show a heart");
@@ -187,16 +190,16 @@ mod tests {
         let mut g = baby();
         g.weight = 30;
         g.train(Training::Runes, 4).unwrap();
-        assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 70, hygiene: 80 });
+        assert_eq!(g.needs, Needs { food: 76, joy: 44, energy: 55, hygiene: 80 });
         assert_eq!(g.weight, 30);
         assert_eq!(g.training[Attribute::Intellect.index()], 8);
     }
 
     #[test]
-    fn meditation_costs_5_energy_3_food_and_gives_4_joy() {
+    fn meditation_costs_15_energy_3_food_and_gives_4_joy() {
         let mut g = baby();
         g.train(Training::Meditation, 14).unwrap();
-        assert_eq!(g.needs, Needs { food: 77, joy: 44, energy: 75, hygiene: 80 });
+        assert_eq!(g.needs, Needs { food: 77, joy: 44, energy: 65, hygiene: 80 });
         assert_eq!(g.training[Attribute::Spirit.index()], 7);
     }
 
@@ -262,12 +265,45 @@ mod tests {
         let xp = g.xp;
         let t = g.train(Training::Fishing, 0).unwrap();
         assert_eq!((t.gain, t.trained), (0, 0));
+        g.needs.energy = 100;
         let t = g.train_result(Attribute::Strength, 10, Training::Bag.costs(), 0).unwrap();
         assert_eq!((t.gain, t.trained), (10, 2));
         assert_eq!(g.training[Attribute::Strength.index()], cap);
+        g.needs.energy = 100;
         let t = g.train_result(Attribute::Strength, 10, Training::Bag.costs(), 0).unwrap();
         assert_eq!((t.gain, t.trained), (10, 0));
         assert_eq!(g.xp, xp + 20);
+    }
+
+    #[test]
+    fn a_tired_murloc_gives_less_in_the_ratio_of_the_energy_it_can_spend() {
+        // the bag costs 24; with 20 energy there are 15 above the floor of 5 to spend
+        let mut g = baby();
+        g.needs.energy = 20;
+        let t = g.train(Training::Bag, 40).unwrap();
+        assert_eq!(t.gain, 10 * 15 / 24, "ten points for a full bag, 15 of 24 of the energy");
+        assert_eq!(g.needs.energy, PLAY_GAME_FLOOR);
+        assert_eq!(g.training[Attribute::Strength.index()], t.gain);
+        // at the floor there is nothing to spend: the game gives nothing (and costs nothing)
+        let t = g.train(Training::Bag, 40).unwrap();
+        assert_eq!((t.gain, g.needs.energy), (0, PLAY_GAME_FLOOR));
+        // a game that costs less than the energy above the floor is not cut
+        let mut g = baby();
+        g.needs.energy = 20;
+        assert_eq!(g.train(Training::Meditation, 14).unwrap().gain, 7);
+        assert_eq!(g.needs.energy, 5);
+    }
+
+    #[test]
+    fn every_game_gives_about_the_same_training_per_energy_at_a_usual_score() {
+        // bag 30 hits, 9 fish, 5 rounds, 12 beats: the points per energy are within a factor of
+        // two of each other (the balance document, section 4)
+        let per_energy: Vec<f64> = [(Training::Bag, 30), (Training::Fishing, 9), (Training::Runes, 5), (Training::Meditation, 12)]
+            .iter()
+            .map(|(k, score)| f64::from(k.gain(*score)) / f64::from(k.costs().energy))
+            .collect();
+        let (lo, hi) = per_energy.iter().fold((f64::MAX, 0.0f64), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+        assert!(hi < 2.0 * lo && lo > 0.25 && hi < 0.5, "{per_energy:?}");
     }
 
     #[test]

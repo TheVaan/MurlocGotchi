@@ -138,7 +138,11 @@ impl Game {
     /// Whether the mini game may be started now (not in the egg, not asleep): the same check
     /// [`train`](Self::train) makes, so the game is not entered only to be refused at the end.
     pub fn can_play(&self) -> Result<(), ActionError> {
-        self.require_awake_baby()
+        self.require_awake_baby()?;
+        if self.needs.energy < PLAY_MIN_ENERGY {
+            return Err(ActionError::TooTired);
+        }
+        Ok(())
     }
 
     /// Play without a mini game (a fixed gain); the screens use the training games instead.
@@ -173,6 +177,16 @@ impl Game {
     /// Not an egg and not asleep, as for the other actions; the energy is not checked here (the
     /// fight was allowed when it began).
     pub fn finish_fight<R: Rng + ?Sized>(&mut self, outcome: BattleOutcome, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.settle_fight(outcome, false, rng)
+    }
+
+    /// Like [`finish_fight`](Self::finish_fight) for a fight against `enemy`: a victory over a
+    /// champion gives [`CHAMPION_XP_FACTOR`] times the experience.
+    pub fn finish_fight_against<R: Rng + ?Sized>(&mut self, enemy: &crate::enemies::Enemy, outcome: BattleOutcome, rng: &mut R) -> Result<FightReward, ActionError> {
+        self.settle_fight(outcome, enemy.champion, rng)
+    }
+
+    fn settle_fight<R: Rng + ?Sized>(&mut self, outcome: BattleOutcome, champion: bool, rng: &mut R) -> Result<FightReward, ActionError> {
         self.require_awake_baby()?;
         let mut reward = FightReward::default();
         match outcome {
@@ -187,8 +201,8 @@ impl Game {
                     reward.trained = Some(Attribute::ALL[i]);
                     reward.training = self.add_training(Attribute::ALL[i], points);
                 }
-                reward.xp = WIN_XP;
-                reward.leveled_up = self.add_xp(WIN_XP);
+                reward.xp = if champion { WIN_XP * CHAMPION_XP_FACTOR } else { WIN_XP };
+                reward.leveled_up = self.add_xp(reward.xp);
                 reward.heart = true;
                 self.needs.energy = self.needs.energy.saturating_sub(WIN_ENERGY_COST);
                 self.add_bond(WIN_BOND_GAIN);

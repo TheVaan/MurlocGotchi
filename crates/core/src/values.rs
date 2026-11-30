@@ -135,30 +135,64 @@ pub const BOND_DAILY_CAP: u8 = 20;
 /// Bond for the first care of a new day.
 pub const BOND_DAILY_BONUS: u8 = 4;
 
-// Fights (`docs/planung/10-spielwerte-phase-2.md`, section 6; TP `battle.cpp`).
-/// The strongest enemy level of the first version.
-pub const ENEMY_MAX_LEVEL: u8 = 10;
+// Fights (`docs/planung/10-spielwerte-phase-2.md`, section 6; TP `battle.cpp`; the changes and the
+// reasons for them are in `docs/planung/11-kampf-balance.md`).
+/// The strongest enemy level: the enemies grow with the murloc to the end of the levels.
+pub const ENEMY_MAX_LEVEL: u8 = MAX_LEVEL;
 /// Every enemy has this potential in each attribute (TP "easy" trainers, `trainers.h`).
 pub const ENEMY_POTENTIAL: u8 = 16;
-/// The power of the one attack there is (TP has a move table).
-pub const BATTLE_MOVE_POWER: u32 = 40;
+/// The power of the one attack there is (TP has a move table; 60 and not 40 so that a fight lasts
+/// four to nine turns on every level: the level factor of the damage grows slower than the values).
+pub const BATTLE_MOVE_POWER: u32 = 60;
 /// One strike in this many is a critical hit (TP `battle.cpp`), doing double damage.
 pub const CRIT_ONE_IN: u32 = 16;
 /// The damage is multiplied by `(SPREAD_MIN + 0..SPREAD_SPAN) / SPREAD_DIVISOR` (TP: 217 to 255).
 pub const SPREAD_MIN: u32 = 217;
 pub const SPREAD_SPAN: u32 = 39;
 pub const SPREAD_DIVISOR: u32 = 255;
+
+// Enemies. The training an enemy has "at the usual pace of play" grows with its level; its
+// strength then follows the murloc's (`enemies::Enemy::for_game`).
+/// Training points of an enemy per level above level 1, in tenths (5 points a level) ...
+pub const ENEMY_TRAINING_TENTHS_PER_LEVEL: u32 = 50;
+/// ... up to this many (a murloc that plays at the usual pace is at its caps from level 20 on).
+pub const ENEMY_TRAINING_MAX: u8 = 75;
+/// How far the strength of an enemy follows the murloc's instead of the curve of the level, in
+/// percent: 0 = only the curve, 100 = the murloc's own value (weighted mean of strength and
+/// stamina). The win rate is a steep function of the strength, so a fixed curve would be
+/// hopeless for a murloc that trained a little less and a walkover for one that trained more.
+pub const ENEMY_ADAPT_PERCENT: u32 = 80;
+/// The kobold, the weak one, only appears up to this level.
+pub const KOBOLD_MAX_LEVEL: u8 = 30;
+/// One enemy in this many is a champion, with [`CHAMPION_PERCENT`] of the attribute values; a
+/// victory over it gives [`CHAMPION_XP_FACTOR`] times the experience. Running away costs nothing.
+pub const CHAMPION_ONE_IN: u32 = 6;
+pub const CHAMPION_PERCENT: u32 = 103;
+pub const CHAMPION_XP_FACTOR: u32 = 2;
+
+// The guard (the Defend choice). The enemy's blow is halved; if the murloc still stands it
+// strikes back with this percent of a normal blow, and the guard then has to wait: a Defend in
+// the next `GUARD_WAIT_TURNS` turns only halves the blow (no counter, no strike of its own).
+pub const GUARD_COUNTER_PERCENT: u32 = 60;
+pub const GUARD_WAIT_TURNS: u8 = 2;
+
+// The result of a fight.
 /// A fight needs at least this much energy: a defeat costs 20, so the murloc is not sent into a
 /// fight it cannot pay for. Our own.
 pub const FIGHT_MIN_ENERGY: u8 = 20;
 /// Victory: training points `WIN_TRAINING_BASE + 0..WIN_TRAINING_SPAN` (TP "easy"), experience,
-/// bond (through the daily cap) and energy.
+/// bond (through the daily cap) and energy. A victory counts as care of the day.
 pub const WIN_TRAINING_BASE: u32 = 3;
 pub const WIN_TRAINING_SPAN: u32 = 3;
 pub const WIN_XP: u32 = 20;
 pub const WIN_BOND_GAIN: u8 = 2;
 pub const WIN_ENERGY_COST: u8 = 10;
-/// Defeat: some experience, 20 energy in all (the victory's 10 and 10 more), hygiene, no bond.
+/// Defeat: some experience, 20 energy in all (the victory's 10 and 10 more), hygiene, no bond,
+/// no care of the day.
 pub const DEFEAT_XP: u32 = 5;
 pub const DEFEAT_ENERGY_COST: u8 = 20;
 pub const DEFEAT_HYGIENE_COST: u8 = 5;
+/// A training game needs at least this much energy to start: the floor of 5 that a game leaves
+/// plus 10. With less energy than the game costs above the floor, the result shrinks in the
+/// same ratio (`actions::training`).
+pub const PLAY_MIN_ENERGY: u8 = 15;
