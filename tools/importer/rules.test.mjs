@@ -157,10 +157,11 @@ test("the file names of every slot are FAT 8.3 names the card accepts", () => {
 test("the options switch on the slots that name them, the colors are the six of the game", () => {
   assert.equal(COLORS.length, 7, "six skins, the grown up of skin 4 is called darkpurple");
   const plain = slotsFor("b", {}).map((s) => s.slot);
-  assert.deepEqual(plain, ["idle", "eat", "play", "sad", "sleep", "hatch"]);
+  assert.deepEqual(plain, ["idle", "eat", "play", "sad", "sleep", "stun", "hatch"], "the sick slot is not an option of the fight");
+  assert.deepEqual(slotsFor("a", {}).map((s) => s.slot), ["idle", "eat", "play", "sad", "sleep", "stun", "evolve"], "only the grown up evolves");
   assert.equal(slotsFor("b", { battle: true }).length, 12);
-  assert.equal(slotsFor("a", { battle: true }).length, 11);
-  assert.deepEqual(defaultOptions(), { accessories: false, battle: false });
+  assert.equal(slotsFor("a", { battle: true }).length, 12);
+  assert.deepEqual(defaultOptions(), { accessories: false, battle: false, compact: false, reverse: {} });
   assert.ok(OPTIONS.every((o) => o.id && o.label));
   // every option a slot names exists
   for (const def of Object.values(STAGES)) for (const s of def.slots) if (s.option) assert.ok(OPTIONS.some((o) => o.id === s.option), s.slot);
@@ -344,8 +345,8 @@ test("the estimate counts the pictures the slots will make, the options add slot
   const baby = p.items.find((i) => i.label.startsWith("Baby"));
   const e = estimateItem(baby, { battle: false });
   // 2 s clips: idle 12, eat 12, play 20, sad 8, sleep 4 (fixed), hatch 12 (fixed); the clips of the fight are not there
-  assert.deepEqual(e.slots.map((s) => [s.slot, s.frames]), [["idle", 12], ["eat", 12], ["play", 20], ["sad", 8], ["sleep", 4], ["hatch", 12]]);
-  assert.equal(e.files, 7);
+  assert.deepEqual(e.slots.map((s) => [s.slot, s.frames]), [["idle", 12], ["eat", 12], ["play", 20], ["sad", 8], ["sleep", 4], ["stun", 4], ["hatch", 12]]);
+  assert.equal(e.files, 8);
   assert.ok(e.bytes > 0);
   const withBattle = estimateItem(baby, { battle: true });
   // (the clips of the made-up model lack the attack, the wound and the spell)

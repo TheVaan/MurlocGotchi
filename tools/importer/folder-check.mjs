@@ -3,10 +3,11 @@
 // found and how, runs "import all selected", asserts the files that came out, compares them byte for
 // byte with what the old flow (one model folder at a time, importer.js of an older commit) makes, and
 // writes the files and screenshots to an output folder.
-// Usage: node folder-check.mjs <export-folder> <out-folder> <importer.wasm> [--synthetic] [--battle]
+// Usage: node folder-check.mjs <export-folder> <out-folder> <importer.wasm> [--synthetic] [--battle] [--compact]
 //   --synthetic  builds a test folder from the real one (make-synthetic.mjs: copies renamed as a boar
 //                and a wolf, broken and useless files) and checks that the page handles all of it
 //   --battle     with the option "Kampf-Animationen" on
+//   --compact    with the option "Zeitverdichtung" on (the pictures differ from the old flow on purpose: not compared)
 // Environment: CHROME (default C:/Program Files/Google/Chrome/Application/chrome.exe), LEGACY_REV
 // (the commit whose installer/importer.js is the old flow; default 68e157e).
 // Needs Chrome and network access (the page loads three.js from unpkg). The folder holds game files of
@@ -23,11 +24,12 @@ import { readZip } from "../../installer/import-files.js";
 const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
 const [exportDir, outDir, wasmPath] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 if (!exportDir || !outDir || !wasmPath) {
-  console.error("usage: node folder-check.mjs <export-folder> <out-folder> <importer.wasm> [--synthetic] [--battle]");
+  console.error("usage: node folder-check.mjs <export-folder> <out-folder> <importer.wasm> [--synthetic] [--battle] [--compact]");
   process.exit(1);
 }
 const synthetic = flags.includes("--synthetic");
 const battle = flags.includes("--battle");
+const compact = flags.includes("--compact");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const site = path.join(repo, "installer");
@@ -43,8 +45,8 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 // ---- what the check expects ----
 
 const STAGE_FILES = {
-  b: (n) => ["idle", "eat", "play", "sad", "sleep", "hatch"].map((s) => `spr/b${n}${s}.mgi`).concat(`spr/b${n}meta.mgm`),
-  a: (n, skip = []) => ["idle", "eat", "play", "sad", "sleep"].filter((s) => !skip.includes(s)).map((s) => `spr/a${n}${s}.mgi`).concat(`spr/a${n}meta.mgm`),
+  b: (n) => ["idle", "eat", "play", "sad", "sleep", "stun", "hatch"].map((s) => `spr/b${n}${s}.mgi`).concat(`spr/b${n}meta.mgm`),
+  a: (n, skip = []) => ["idle", "eat", "play", "sad", "sleep", "stun", "evolve"].filter((s) => !skip.includes(s)).map((s) => `spr/a${n}${s}.mgi`).concat(`spr/a${n}meta.mgm`),
   e: () => ["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"],
   enemy: (n) => ["idle", "attack", "hurt", "defeat"].map((s) => `spr/e${n}${s}.mgi`),
   font: () => [16, 24, 32, 48].map((s) => `font/f${s}.mgf`),
@@ -183,6 +185,7 @@ try {
 
   // 3. import all selected
   if (battle) await page.check("#battle");
+  if (compact) await page.check("#compact");
   const t0 = Date.now();
   await page.click("#convert");
   await page.waitForFunction(() => /^(Finished|Error)/.test(document.getElementById("status").textContent), null, { timeout: 900000 });
@@ -205,7 +208,7 @@ try {
     if (want?.files) {
       // with the option battle there are the fight slots besides
       const extra = r.files.filter((f) => !want.files.includes(f));
-      const extraOk = extra.every((f) => battle && /(attack|hurt|defend|cast|defeat|stun).mgi$/.test(f));
+      const extraOk = extra.every((f) => battle && /(attack|hurt|defend|cast|defeat).mgi$/.test(f));
       check(want.files.every((f) => r.files.includes(f)) && extraOk, `${r.path}: files ${r.files.join(" ")}`);
     }
     if (r.ok && r.estimate) {
@@ -236,9 +239,33 @@ try {
     fs.writeFileSync(target, Buffer.from(b64, "base64"));
     hashes.set(p, hash);
   }
+  const metas = new Map(made.filter(([p]) => p.endsWith(".mgm")).map(([p, b64]) => [p, Buffer.from(b64, "base64").toString("utf8")]));
   console.log(`${made.length} files written to ${path.join(outDir, "files")}`);
   const total = made.reduce((n, [, b64]) => n + Buffer.from(b64, "base64").length, 0);
   console.log(`${(total / 1024).toFixed(1)} KB`, await page.textContent("#missing"));
+
+  // 5b. the meta files: every line the game reads, the numbers in the picture, the slots line = the slots written
+  for (const [p, text] of metas) {
+    const stage = p.slice(4, 6);
+    const lines = text.split("\n").filter(Boolean);
+    const word = (name) => lines.find((l) => l.split(" ")[0] === name);
+    const nums = (l) => l.split(" ").slice(1).map(Number);
+    const inPicture = (name, n) => { const l = word(name); return !!l && nums(l).length === n && nums(l).every((v) => Number.isInteger(v) && v >= 0 && v <= 240); };
+    check(lines[0] === "MGM1" && ["mouth", "feet", "head"].every((n) => inPicture(n, 2)) && ["body", "anim", "shield"].every((n) => inPicture(n, 4)), `${p}: mouth, body, anim, feet, head, shield are in the picture (${lines.slice(1, 8).join("; ")})`);
+    const written = made.map(([q]) => q).filter((q) => q.startsWith(p.slice(0, 6)) && q.endsWith(".mgi")).map((q) => q.slice(6, -4)).filter((x) => x !== "hatch");
+    const said = (word("slots") ?? "").split(" ").slice(1);
+    check(said.length === written.length && written.every((x) => said.includes(x)), `${p}: the slots line (${said.join(" ")}) is the slots written (${written.join(" ")})`);
+    check(inPicture("head.sleep", 2) && inPicture("head.sick", 2), `${p}: head.sleep and head.sick (${word("head.sleep")}; ${word("head.sick")})`);
+    // the grown up has the evolution, the baby has not
+    check(said.includes("stun") && (said.includes("evolve") === (stage[0] === "a")), `${p}: stun for both, evolve only for the grown up`);
+    // the anim box holds the body box
+    const [bx, by, bw, bh] = nums(word("body"));
+    const [ax, ay, aw, ah] = nums(word("anim"));
+    check(ax <= bx && ay <= by && ax + aw >= bx + bw && ay + ah >= by + bh, `${p}: anim holds body`);
+    // the head lies in the upper half of the body box of the standing creature
+    const [hx, hy] = nums(word("head"));
+    check(hx >= bx && hx <= bx + bw && hy >= by && hy < by + bh / 2, `${p}: head (${hx},${hy}) in the upper half of the body box`);
+  }
 
   // 6. the old flow: one model folder at a time, the old importer.js; byte for byte the same?
   const legacy = await page.evaluate(async (opts) => {
@@ -254,7 +281,7 @@ try {
       try { one = await old.convert(files, i.entry.name, enc, { battle: opts.battle }); } catch (e) { out.push({ path: i.entry.path, error: e.message }); continue; }
       const list = [];
       for (const [p, b] of one.files) {
-        list.push([p, [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("")]);
+        list.push([p, [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join(""), p.endsWith(".mgm") ? new TextDecoder().decode(b) : null]);
       }
       out.push({ path: i.entry.path, files: list });
     }
@@ -266,9 +293,19 @@ try {
     if (l.error) { check(!!EXPECT[l.path]?.failsWhenRun, `${l.path}: the old flow fails too (${l.error})`); continue; }
     // (a model with a missing texture: the old flow drew it without, the new one grey, so they differ on purpose)
     if (EXPECT[l.path]?.warning) { console.log(`     ${l.path}: missing texture, not comparable`); continue; }
-    const same = l.files.filter(([p, h]) => hashes.get(p) === h).length;
-    compared += l.files.length;
-    check(same === l.files.length, `${l.path}: ${same} of ${l.files.length} files byte-identical with the old flow`);
+    if (compact) { console.log(`     ${l.path}: option compact, not comparable`); continue; }
+    // what is not compared on purpose: the meta file (the new lines, see below: only its mouth and body must be the same) and the stun
+    // slot with the option battle (the old flow swept the clip, it is a loop now so that its last picture leads into the first)
+    const plain = l.files.filter(([p]) => !p.endsWith(".mgm") && !(battle && p.endsWith("stun.mgi")));
+    const same = plain.filter(([p, h]) => hashes.get(p) === h).length;
+    compared += plain.length;
+    check(same === plain.length, `${l.path}: ${same} of ${plain.length} files byte-identical with the old flow`);
+    for (const [p, , oldMeta] of l.files.filter((f) => f[2])) {
+      const lines = (text) => Object.fromEntries(text.split("\n").slice(1).filter(Boolean).map((x) => [x.split(" ")[0], x]));
+      const was = lines(oldMeta);
+      const now = lines(metas.get(p));
+      check(was.mouth === now.mouth && was.body === now.body, `${p}: mouth and body as in the old flow (${now.mouth}; ${now.body})`);
+    }
   }
   console.log(`${compared} files compared with the old flow`);
 

@@ -5,7 +5,8 @@
 // No DOM in here, so a test can drive it (tools/importer/render-check.mjs).
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { COLORS, SHEETS, STAGES, SLOTS_BY_STAGE, pickClip, slotFrames, slotPath, slotsFor, metaPath } from "./import-slots.js";
+import { COLORS, SHEETS, STAGES, SLOTS_BY_STAGE, pickClip, sampleAt, slotFrames, slotPath, slotsFor, speedOf, metaPath } from "./import-slots.js";
+import { alphaBox, unionBox, mouthFromPicture, feetFromPictures, headTopNear, headFromTopRows, lyingHeadFromPicture, meanPoint, shieldFromBody, boxRect, creatureMeta } from "./import-measure.js";
 import { describeModel } from "./import-rules.js";
 import { t } from "./i18n.js";
 import "./text-import.js";
@@ -18,6 +19,9 @@ export { COLORS, SLOTS_BY_STAGE, describeModel };
 /** Size of a creature frame in the game and the row its feet stand on (crates/ui layout). */
 export const SIZE = SHEETS.creature.size;
 export const FEET_ROW = SHEETS.creature.feetRow;
+
+/** How long the pose of the evolution lasts in the game (`EVOLVE_MS` in crates/ui/src/app.rs): what is longer is cut off. */
+export const EVOLVE_SECONDS = 2.4;
 
 const baseName = (path) => decodeURIComponent(path.split("?")[0].split("/").pop()).toLowerCase();
 
@@ -91,6 +95,27 @@ async function loadGltf(files, gltfName, greyFor = []) {
   }
 }
 
+/**
+ * The bone of the head of a model: a node with "head" in its name (the retail murlocs have
+ * `bone_Head`, and `bone_Head_p` above it, the pivot), the one that is no pivot. Null if the model has none.
+ */
+export function findHeadBone(root) {
+  let best = null;
+  root.traverse((o) => {
+    if (!/head/i.test(o.name || "")) return;
+    if (!best || (/_p$/i.test(best.name) && !/_p$/i.test(o.name))) best = o;
+  });
+  return best;
+}
+
+/** A point of the scene in the pixels of the picture the camera sees (top row first), or null if the camera does not see it. */
+function toPicture(point, camera, size) {
+  const p = point.clone().project(camera);
+  const x = ((p.x + 1) / 2) * size;
+  const y = ((1 - p.y) / 2) * size;
+  return p.z > 1 || !Number.isFinite(x) || !Number.isFinite(y) ? null : { x, y };
+}
+
 /** The space the visible meshes take in the current pose (a hidden accessory must not count). */
 function visibleBox(root) {
   const box = new THREE.Box3();
@@ -157,34 +182,15 @@ export async function convert(files, gltfName, encoder, options = {}) {
   // space it takes in any frame of any animation, seen from the 3/4 view the game uses.
   const dir = new THREE.Vector3(Math.sin(VIEW.yaw), VIEW.height, Math.cos(VIEW.yaw)).normalize();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
-  // A slot is a clip played from the start, or: `lying` (the last picture of the clip, with a
-  // slow breathing), `grow` (the clip while the creature grows from small, with a little
-  // overshoot, to its size: the hatching).
+  // A slot is a clip played from the start, or spread over the whole clip (`sweep`, `loop`: the time
+  // compression), one moment (`still`), `lying` (the last picture of the clip, with a slow breathing),
+  // `grow` (the hatching: the model grows from small to its size). Which time, scale and tilt picture
+  // `i` gets, and the reversing, is `sampleAt` (import-slots.js).
   const pose = (s, i) => {
     mixer.stopAllAction();
     mixer.clipAction(s.source).reset().play();
-    let t = i / s.fps;
-    let k = 1;
-    if (s.kind === "sweep") {
-      // evenly over the whole clip, the last picture is the end of it
-      t = s.count > 1 ? (i / (s.count - 1)) * Math.max(0, s.source.duration - 0.01) : 0;
-    } else if (s.kind === "loop") {
-      // evenly over the clip without its end (which is its start again): a loop with no stutter
-      t = (i / s.count) * s.source.duration;
-    } else if (s.kind === "still") {
-      t = s.at;
-    } else if (s.kind === "wobble") {
-      // an egg that hardly moves in the model: it rocks a little from side to side
-      root.rotation.z = 0.07 * Math.sin((2 * Math.PI * i) / s.count);
-    } else if (s.kind === "lying") {
-      t = Math.max(0, s.source.duration - 0.01);
-      k = 1 + 0.03 * [0, 0.5, 1, 0.5][i % 4];
-    } else if (s.kind === "grow") {
-      const u = i / (s.count - 1) - 1;
-      const c1 = 1.70158;
-      k = 0.12 + 0.88 * (1 + (c1 + 1) * u * u * u + c1 * u * u);
-    }
-    if (s.kind !== "wobble") root.rotation.z = 0;
+    const { t, k, tilt } = sampleAt(s, i, s.source.duration);
+    root.rotation.z = tilt;
     mixer.setTime(t);
     // the model stands on its origin, so scaling about it keeps the feet on the ground
     root.scale.setScalar(k);
@@ -261,9 +267,18 @@ export async function convert(files, gltfName, encoder, options = {}) {
   // touches) and the box of everything an animation draws (what the screen redraws).
   const boxes = { idle: null, all: null };
   const mouth = { x: null, y: null };
+  // The top of the head in the slots where the game wants it (the standing head, the lying one, the
+  // bowed one): from the bone of the head of the model, seen by the same camera as the picture, then
+  // straight up to the top of the figure (`headTopNear`); a model without such a bone: the picture alone.
+  const headBone = stage.meta ? findHeadBone(root) : null;
+  const HEAD_LINE = { idle: "head", sleep: "headSleep", stun: "headSick" };
+  const heads = { head: null, headSleep: null, headSick: null };
+  let feetX = null;
+  const boneAt = new THREE.Vector3();
   for (const s of slots) {
     frame(framing(s));
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
+    const headPoints = [];
     for (let i = 0; i < s.count; i++) {
       onProgress(t("p_frames", { slot: s.slot, index: i + 1, count: s.count }), ++done, total);
       await breathe();
@@ -287,83 +302,55 @@ export async function convert(files, gltfName, encoder, options = {}) {
           }
         }
       }
+      if (headBone && HEAD_LINE[s.slot]) {
+        const p = toPicture(headBone.getWorldPosition(boneAt), camera, SIZE);
+        headPoints.push(p && headTopNear(all, i, SIZE, p.x, p.y));
+      }
     }
     const bytes = encoder.encode(all, SIZE, SIZE, s.count, s.fps);
     // the boxes and the mouth are for the creatures of the home screen (the 240 pictures); not for the egg or an enemy
-    const box = stage.meta ? alphaBox(all, s.count) : null;
+    const box = stage.meta ? alphaBox(all, s.count, SIZE) : null;
     if (box && s.slot === "idle") {
       boxes.idle = box;
-      Object.assign(mouth, mouthFromPicture(all, box));
+      Object.assign(mouth, mouthFromPicture(all, box, SIZE));
+      feetX = feetFromPictures(all, s.count, SIZE);
     }
     if (box && s.slot !== "hatch") boxes.all = boxes.all ? unionBox(boxes.all, box) : box;
+    if (box && HEAD_LINE[s.slot]) {
+      // the bone gives it; where it does not (no bone, or it hides), the picture of the first frame
+      const fallback = s.slot === "sleep" ? lyingHeadFromPicture(all, 0, SIZE, feetX ?? SIZE / 2) : headFromTopRows(all, 0, SIZE);
+      heads[HEAD_LINE[s.slot]] = meanPoint(headPoints, s.count) ?? fallback;
+    }
     out.previews.set(s.slot, { rgba: all.slice(0, SIZE * SIZE * 4), width: SIZE, height: SIZE });
     const path = slotPath(model, s.slot);
     out.files.set(path, bytes);
-    out.report.push({ slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path });
+    out.report.push({
+      slot: s.slot, clip: s.source.name, frames: s.count, fps: s.fps, bytes: bytes.length, path,
+      seconds: s.fps > 0 ? s.count / s.fps : 0, speed: speedOf(s, s.source.duration), reversed: !!s.reverse, compacted: !!s.compacted,
+    });
   }
+  // The pose of the evolution lasts 2.4 s (EVOLVE_MS in crates/ui): what is longer is cut off by the game.
+  out.warnings = out.report.filter((r) => r.slot === "evolve" && r.seconds > EVOLVE_SECONDS).map((r) => t("warn_evolve_long", { seconds: r.seconds.toFixed(1) }));
   if (stage.meta && boxes.idle && boxes.all) {
-    out.meta = creatureMeta(mouth, boxes);
+    const body = boxRect(boxes.idle, 4, SIZE);
+    const measure = {
+      mouth, body, anim: boxRect(boxes.all, 6, SIZE),
+      // the ground between the feet: the middle of the feet when standing (the section of the standing pictures is
+      // centered on the figure, so about the middle of the picture), the feet row of the section (also for the lying one)
+      feet: { x: feetX ?? SIZE / 2, y: FEET_ROW },
+      head: heads.head, headSleep: heads.headSleep, headSick: heads.headSick,
+      shield: shieldFromBody(body, SIZE),
+      slots: out.report.map((r) => r.slot),
+    };
+    out.meta = creatureMeta(measure);
     out.mouth = mouth;
+    out.measure = measure;
     out.files.set(metaPath(model), new TextEncoder().encode(out.meta));
   }
   renderer.dispose();
   // a page makes a context for every model: let go of it now, the browser allows only a few at once
   renderer.forceContextLoss();
   return out;
-}
-
-/** The smallest box (x0, y0, x1, y1, end exclusive) around the visible pixels of all the frames, or null. */
-function alphaBox(rgba, frames) {
-  const frameBytes = SIZE * SIZE * 4;
-  let box = null;
-  for (let f = 0; f < frames; f++) {
-    for (let y = 0; y < SIZE; y++) {
-      for (let x = 0; x < SIZE; x++) {
-        if (rgba[f * frameBytes + (y * SIZE + x) * 4 + 3] <= 24) continue;
-        if (!box) box = { x0: x, y0: y, x1: x + 1, y1: y + 1 };
-        else {
-          if (x < box.x0) box.x0 = x;
-          if (y < box.y0) box.y0 = y;
-          if (x + 1 > box.x1) box.x1 = x + 1;
-          if (y + 1 > box.y1) box.y1 = y + 1;
-        }
-      }
-    }
-  }
-  return box;
-}
-
-const unionBox = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
-
-/**
- * Where the mouth is, from the picture of the first idle frame: these creatures face right, the
- * head is the upper middle part of the figure, its front (the snout) is the right-most visible
- * pixel in those rows, and the mouth sits a little inside of it, about half way down the figure.
- * A guess from the picture, not a measurement: the importer page shows it as a red dot so a
- * wrong one is seen at once.
- */
-function mouthFromPicture(rgba, box) {
-  const h = box.y1 - box.y0;
-  let front = -1;
-  for (let y = box.y0 + Math.round(0.3 * h); y < box.y0 + Math.round(0.62 * h); y++) {
-    for (let x = SIZE - 1; x > front; x--) {
-      if (rgba[(y * SIZE + x) * 4 + 3] > 24) { front = x; break; }
-    }
-  }
-  return front < 0 ? { x: null, y: null } : { x: Math.max(0, front - 8), y: box.y0 + Math.round(0.5 * h) };
-}
-
-/** The text of the meta file: `mouth X Y`, `body X Y W H`, `anim X Y W H` in picture pixels. */
-function creatureMeta(mouth, boxes) {
-  const rect = (b, margin) => {
-    const x0 = Math.max(0, b.x0 - margin);
-    const y0 = Math.max(0, b.y0 - margin);
-    return `${x0} ${y0} ${Math.min(SIZE, b.x1 + margin) - x0} ${Math.min(SIZE, b.y1 + margin) - y0}`;
-  };
-  const lines = ["MGM1"];
-  if (mouth.x !== null) lines.push(`mouth ${mouth.x} ${mouth.y}`);
-  lines.push(`body ${rect(boxes.idle, 4)}`, `anim ${rect(boxes.all, 6)}`);
-  return lines.join("\n") + "\n";
 }
 
 /** A frame with straight alpha for a canvas (WebGL gives colors multiplied with alpha). */

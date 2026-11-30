@@ -165,14 +165,15 @@ Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` (die Animationen) 
 2. **Ordner wählen…** und den **ganzen** Export-Ordner wählen (`wow.export`), oder den Ordner auf die Seite ziehen. Nicht einen einzelnen Unterordner.
 3. Die Seite zeigt eine Tabelle **Gefunden**: jedes erkannte Modell mit einem Haken, dazu Dateizahl, geschätzte Größe und Dauer. Was die Seite nicht braucht, steht eingeklappt unter **Ignoriert** mit dem Grund.
 4. Mit **Alle ausgewählten importieren** startet die Umwandlung. Die Seite bleibt bedienbar, jedes Element zeigt seinen Stand. Das dauert je nach Rechner Sekunden bis wenige Minuten (zum Vergleich: alle 15 Elemente eines echten Exports in etwa 4 Sekunden auf einem Rechner ohne Grafikkarte). Danach siehst du Vorschaubilder.
-5. Die Optionen über der Tabelle (**Zubehör**, **Kampf-Animationen**) kannst du aus lassen; das Spiel braucht sie noch nicht.
+5. Die Optionen über der Tabelle kannst du meist aus lassen: **Zubehör** (Hut, Stock), **Kampf-Animationen** (Angriff, Treffer, Verteidigen, Zaubern und K.o. für den Kampf-Bildschirm; etwa 0,5 MB mehr je Farbe) und **Zeitverdichtung** (weniger Bilder je Animation, derselbe Clip in kürzerer Zeit: kleinere Dateien und schnelleres Kopieren, aber ruckeliger). Unter **Einzelne Animationen rückwärts abspielen** kannst du Animationen ankreuzen, deren Bilder in umgekehrter Reihenfolge laufen sollen (meist nicht nötig).
+6. Der Importer schreibt immer auch die Animationen **krank** (`stun`, das Bild, wenn es dem Murloc schlecht geht) und, nur beim Erwachsenen, **Entwicklung** (`evolve`, ein kurzer Tanz, den das Spiel mit Blitzen und Sternen schmückt). Dazu misst er auf den fertigen Bildern, wo Kopf, Füße und Schild sind, und legt die Zahlen in die kleine Datei `meta.mgm` neben den Bildern; das Spiel zeichnet Herzen, Zzz, Blasen und das Schild dort. In der **Vorschau** siehst du die Punkte: ein gelbes Kreuz ist der Scheitel (stehend, liegend, krank), ein grünes der Boden zwischen den Füßen, der rote Punkt der Mund, der blaue Kasten der Körper, der graue alles, was eine Animation zeichnet, der orange das Schild. Liegt ein Punkt offensichtlich falsch, geht nichts kaputt: das Spiel zeichnet seine Effekte dann nur an der falschen Stelle. Die Tabelle **Alle Dateien** nennt je Animation die Dauer und, wenn sie schneller oder rückwärts läuft, das Tempo.
 
 ## Auf das Gerät kopieren (Schritt 4)
 
 1. Gerät per USB an den Computer, das Spiel muss laufen.
 2. Die **Standarddateien** (Schritt 2 auf der Startseite, „Dateien per USB kopieren“) müssen **vorher** schon auf der Karte liegen; sonst fehlen Töne, Symbole und Hintergründe, und kämen sie erst nach deinen Dateien, überschrieben sie deine eigenen Bilder wieder.
 3. Auf der Seite „Importieren“ den Knopf **Per USB auf die Karte kopieren**. Die Dateien ersetzen die gleichnamigen Standardfiguren.
-4. Warten: Das Ei, sechs Babys, sechs Erwachsene, die Flagge und die Schrift zusammen sind rund 8,5 MB und brauchen etwa 200 Sekunden. Das Gerät prüft jede Datei und startet am Ende neu.
+4. Warten: Das Ei, sechs Babys, sechs Erwachsene, die Flagge und die Schrift zusammen sind rund 10,4 MB und brauchen etwa 250 Sekunden. Das Gerät prüft jede Datei und startet am Ende neu.
 
 Alternativ gibt es **Als ZIP speichern** und **In einen Ordner schreiben**; die brauchst du nur, wenn du die Karte selbst beschreiben kannst.
 
@@ -183,7 +184,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 | Fehlt | Folge |
 |---|---|
 | ein Modell, eine Farbe, ein Gegner | Dieses Bild bleibt die selbst gezeichnete Platzhalter-Figur. Das Spiel schlüpft nur Baby-Farben, die auf der Karte liegen; ein Erwachsener ohne seine Farbe bekommt die erste vorhandene. |
-| eine einzelne Animation im Modell (zum Beispiel „Stun“) | Nur dieses Bild bleibt Platzhalter; der Bericht nennt es („Nicht im Modell, bleibt Platzhalter“). |
+| eine einzelne Animation im Modell (zum Beispiel „Stun“) | Nur dieses Bild bleibt Platzhalter; der Bericht nennt es („Nicht im Modell, bleibt Platzhalter“). Fehlt die Animation „krank“ (`stun`), zeigt das Spiel die traurige (`sad`); fehlt „Entwicklung“ (`evolve`), tanzt der Murloc wie beim Spielen (`play`). |
 | das Ei | Das Spiel zeigt das Platzhalter-Ei. |
 | die Duellflagge | Der Kampf-Knopf zeigt das gezeichnete Schwert-Symbol. |
 | eine Textur | Das Modell wird grau gezeichnet; die Seite warnt („Textur fehlt“). |

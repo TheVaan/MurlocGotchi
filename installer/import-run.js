@@ -29,7 +29,7 @@ export const HANDLERS = {
         // the data of the model is damaged or cut short, most of the time
         throw new Error(t("err_convert", { message: e?.message ?? e }));
       }
-      return { files: one.files, report: one.report, previews: one.previews, missing: one.missing, mouth: one.mouth, model: item.params.model };
+      return { files: one.files, report: one.report, previews: one.previews, missing: one.missing, mouth: one.mouth, measure: one.measure, warnings: one.warnings, model: item.params.model };
     },
   },
   // the TrueType font: the four font files (fontimport.js `convertFont`)
@@ -75,7 +75,7 @@ export async function runItems(items, { options, wasmUrl = "importer.wasm", hook
       });
       for (const [p, b] of out.files) result.files.set(p, b);
       result.report.push(...out.report);
-      if (out.model) result.models.push({ name: item.entry.name, info: out.model, previews: out.previews, missing: out.missing, mouth: out.mouth });
+      if (out.model) result.models.push({ name: item.entry.name, info: out.model, previews: out.previews, missing: out.missing, mouth: out.mouth, measure: out.measure, warnings: out.warnings ?? [] });
       if (out.font) result.font = out.font;
       const ms = performance.now() - t0;
       const bytes = [...out.files.values()].reduce((s, b) => s + b.length, 0);

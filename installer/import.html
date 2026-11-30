@@ -77,6 +77,11 @@
     <h2 data-i18n="found_h"></h2>
     <p id="summary"></p>
     <div id="optionlist" class="row"></div>
+    <details id="reversebox">
+      <summary data-i18n="opt_reverse_h"></summary>
+      <p class="muted"><small data-i18n="opt_reverse_p"></small></p>
+      <div id="reverselist" class="row"></div>
+    </details>
     <div class="scroll">
       <table id="items"></table>
     </div>
@@ -97,6 +102,7 @@
     <h2 data-i18n="result_h"></h2>
     <div class="scroll"><table id="itemresult"></table></div>
     <p id="missing" class="muted"></p>
+    <div id="warnings"></div>
     <details open>
       <summary data-i18n="preview"></summary>
       <div id="previews" class="previews"></div>
@@ -116,10 +122,10 @@
 </main>
 
 <script type="module">
-  import { toStraight } from "./importer.js";
+  import { EVOLVE_SECONDS, toStraight } from "./importer.js";
   import { runItems } from "./import-run.js";
   import { PRIOR_MS_PER_FRAME, entriesFromFiles, estimateItem, planImport, totals } from "./import-rules.js";
-  import { OPTIONS, defaultOptions } from "./import-slots.js";
+  import { OPTIONS, defaultOptions, reversibleSlots } from "./import-slots.js";
   import { droppedFiles, makeZip, readEntryTree, writeFilesToDirectory } from "./import-files.js";
   import { copyFiles } from "./usb-copy.js";
   import { initI18n, t } from "./i18n.js";
@@ -131,6 +137,13 @@
   const kb = (n) => (n / 1024).toFixed(1) + " KB";
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : kb(n));
   const seconds = (s) => (s >= 90 ? t("minutes", { n: Math.round(s / 60) }) : t("seconds", { n: s }));
+  /** The note of a row of the file list: how long the animation runs, how much faster than the model (the time compression), backwards. */
+  const slotNote = (r) => [
+    ...(r.seconds > 0 ? [t("note_seconds", { n: r.seconds.toFixed(1) })] : []),
+    ...(Math.abs(r.speed - 1) > 0.05 ? [t("note_speed", { factor: r.speed.toFixed(2) })] : []),
+    ...(r.compacted ? [t("note_compacted")] : []),
+    ...(r.reversed ? [t("note_reversed")] : []),
+  ].join(", ");
   const breathe = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   initI18n();
@@ -204,6 +217,12 @@
       const box = el("input", { type: "checkbox", id: o.id, checked: options[o.id] });
       box.addEventListener("change", () => { options[o.id] = box.checked; refreshNumbers(); });
       return el("label", {}, box, " ", o.label);
+    }));
+    // the slots to play backwards, one tick each (the names are the files: spr/b0sleep.mgi is the slot "sleep")
+    $("reverselist").replaceChildren(...reversibleSlots().map((slot) => {
+      const box = el("input", { type: "checkbox", id: `reverse_${slot}`, checked: !!options.reverse[slot] });
+      box.addEventListener("change", () => { options.reverse[slot] = box.checked; refreshNumbers(); });
+      return el("label", {}, box, " ", slot);
     }));
   }
 
@@ -350,13 +369,26 @@
         el("td", { className: "num", textContent: `${(r.ms / 1000).toFixed(1)} s` }),
         el("td", { className: r.ok ? "good" : "bad", textContent: r.ok ? t("st_ok") : t("st_error", { message: r.error }) }))),
     );
-    $("previews").replaceChildren(...result.models.flatMap(({ info, previews, mouth }) => [...previews].map(([slot, p]) => {
+    $("previews").replaceChildren(...result.models.flatMap(({ info, previews, mouth, measure }) => [...previews].map(([slot, p]) => {
       const fig = document.createElement("figure");
       const c = Object.assign(document.createElement("canvas"), { width: p.width, height: p.height });
       const g2 = c.getContext("2d");
       g2.putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
-      // the red dot is where the game thinks the mouth is (the food flies there)
+      // what the importer measured, drawn into the picture so a wrong number is seen before the copy:
+      // the red dot is where the game thinks the mouth is (the food flies there); a yellow cross the top of the
+      // head (standing, lying, sick), a green one the ground between the feet; the boxes: body (blue), everything
+      // an animation draws (grey), the shield of the fight (orange)
+      g2.lineWidth = 2;
+      const cross = (pt, color) => { if (!pt) return; g2.strokeStyle = color; g2.beginPath(); g2.moveTo(pt.x - 7, pt.y); g2.lineTo(pt.x + 7, pt.y); g2.moveTo(pt.x, pt.y - 7); g2.lineTo(pt.x, pt.y + 7); g2.stroke(); };
+      const frame = (r, color) => { if (!r) return; g2.strokeStyle = color; g2.strokeRect(r.x, r.y, r.w, r.h); };
       if (slot === "idle" && mouth && mouth.x !== null) { g2.fillStyle = "#e00"; g2.beginPath(); g2.arc(mouth.x, mouth.y, 5, 0, 2 * Math.PI); g2.fill(); }
+      if (measure) {
+        frame(measure.anim, "#888");
+        if (slot === "idle") { frame(measure.body, "#26f"); cross(measure.feet, "#0b0"); cross(measure.head, "#fc0"); }
+        if (slot === "sleep") cross(measure.headSleep, "#fc0");
+        if (slot === "stun") cross(measure.headSick, "#fc0");
+        if (slot === "defend") frame(measure.shield, "#f80");
+      }
       const name = info.stage === "e" || info.stage === "icon" ? slot : info.stage === "enemy" ? `e${info.index} ${slot}` : `${info.stage}${info.skin} ${slot}`;
       fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: name }));
       return fig;
@@ -373,11 +405,13 @@
     // end font
     $("report").innerHTML = "";
     $("report").append(
-      el("tr", {}, el("th", { textContent: t("th_file") }), el("th", { textContent: t("th_clip") }), el("th", { textContent: t("th_frames") }), el("th", { className: "num", textContent: t("th_size") })),
+      el("tr", {}, el("th", { textContent: t("th_file") }), el("th", { textContent: t("th_clip") }), el("th", { textContent: t("th_frames") }), el("th", { textContent: t("th_note") }), el("th", { className: "num", textContent: t("th_size") })),
       ...result.report.map((r) => r.detail // a row without animation (the font)
-        ? el("tr", {}, el("td", { textContent: r.path }), el("td", { colSpan: 2, textContent: r.detail }), el("td", { className: "num", textContent: kb(r.bytes) }))
-        : el("tr", {}, el("td", { textContent: r.path }), el("td", { textContent: r.clip }), el("td", { textContent: `${r.frames} (${r.fps}/s)` }), el("td", { className: "num", textContent: kb(r.bytes) }))),
+        ? el("tr", {}, el("td", { textContent: r.path }), el("td", { colSpan: 3, textContent: r.detail }), el("td", { className: "num", textContent: kb(r.bytes) }))
+        : el("tr", {}, el("td", { textContent: r.path }), el("td", { textContent: r.clip }), el("td", { textContent: `${r.frames} (${r.fps}/s)` }), el("td", { className: r.slot === "evolve" && r.seconds > EVOLVE_SECONDS ? "warn" : "muted", textContent: slotNote(r) }), el("td", { className: "num", textContent: kb(r.bytes) }))),
     );
+    // what the models say besides (the evolution that is cut off by the game)
+    $("warnings").replaceChildren(...result.models.flatMap((m) => m.warnings ?? []).map((w) => el("div", { className: "warn", textContent: w })));
     const total = [...result.files.values()].reduce((n, b) => n + b.length, 0);
     const guess = result.items.filter((r) => r.ok).reduce((n, r) => n + r.estimate.bytes, 0);
     const missing = [...new Set(result.models.flatMap((m) => m.missing))];

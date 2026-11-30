@@ -63,15 +63,19 @@ export const ENEMY_KINDS = [
 
 /**
  * The options of the importer (checkboxes on the page). `battle` and `accessories` are known to
- * the slot tables below (`option: "battle"`) and to the model loader (`accessories`).
+ * the slot tables below (`option: "battle"`) and to the model loader (`accessories`); `compact`
+ * switches every slot with a `compact` row to it (time compression, see `tuned`). One more option
+ * is not a checkbox of this list: `reverse` is a set of slot names (`{ sleep: true }`), the page lists
+ * the slots of `reversibleSlots()` and plays the ticked ones backwards.
  */
 export const OPTIONS = [
   { id: "accessories", get label() { return t("opt_accessories"); }, default: false },
   { id: "battle", get label() { return t("opt_battle"); }, default: false },
+  { id: "compact", get label() { return t("opt_compact"); }, default: false },
 ];
 
-/** The defaults of all options as `{ id: boolean }`. */
-export const defaultOptions = () => Object.fromEntries(OPTIONS.map((o) => [o.id, o.default]));
+/** The defaults of all options as `{ id: boolean }`, and `reverse` (the slot names to play backwards) as nothing. */
+export const defaultOptions = () => ({ ...Object.fromEntries(OPTIONS.map((o) => [o.id, o.default])), reverse: {} });
 
 /**
  * The stages of a model and their slots. `clip` is the name wow.export gives (`Stand (ID 0 variation 0)`
@@ -82,6 +86,9 @@ export const defaultOptions = () => Object.fromEntries(OPTIONS.map((o) => [o.id,
  * moment, `wobble`, `lying`, `grow`), `count` their number (else duration * fps), `option` the
  * option that has to be on, `apart` a slot that is not part of the picture section the standing
  * animations share, `own` a slot that is placed by its own extent (a clip that ends lying down).
+ * `compact: { count, fps }` is what the slot becomes with the option "compact" (time compression: the
+ * whole clip is spread evenly over fewer pictures, a plain slot then loops, see `sampleAt`) and `reverse`
+ * plays the pictures in the opposite order (the page switches it per slot name: `options.reverse`).
  * `bytesPerFrame`: what a picture takes in the file, measured, for the estimate on the page.
  */
 export const STAGES = {
@@ -94,12 +101,16 @@ export const STAGES = {
     meta: true,
     bytesPerFrame: 18150,
     slots: [
-      { slot: "idle", clip: "Stand", variation: 0, fps: 6 },
-      { slot: "eat", clip: "Stand", variation: 3, fps: 6 },
-      { slot: "play", clip: "EmoteDance", variation: 0, fps: 10 },
-      { slot: "sad", clip: "Cower", variation: 0, fps: 4 },
+      { slot: "idle", clip: "Stand", variation: 0, fps: 6, compact: { count: 5, fps: 4 } },
+      { slot: "eat", clip: "Stand", variation: 3, fps: 6, compact: { count: 5, fps: 4 } },
+      { slot: "play", clip: "EmoteDance", variation: 0, fps: 10, compact: { count: 6, fps: 6 } },
+      { slot: "sad", clip: "Cower", variation: 0, fps: 4, compact: { count: 3, fps: 3 } },
       { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
-      { slot: "hatch", clip: "Stand", variation: 0, fps: 8, kind: "grow", count: 12 },
+      // sick: the pose of the main screen (not only of the fight), so always made. The Stun clip as a
+      // loop (the last picture leads back to the first); `apart`: its bowed pose must not make the
+      // standing pictures smaller
+      { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "loop", count: 4, apart: true, alt: [{ clip: "Cower", variation: 0 }] },
+      { slot: "hatch", clip: "Stand", variation: 0, fps: 8, kind: "grow", count: 12, compact: { count: 8, fps: 6 } },
       // the fight (only with the option "battle"; the game does not use them yet): `sweep` takes the
       // pictures evenly over the whole clip, so a long clip (Death: 3.9 s) is shown in a few pictures
       { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, option: "battle" },
@@ -107,7 +118,6 @@ export const STAGES = {
       { slot: "defend", clip: "Cower", variation: 0, fps: 0, kind: "still", at: 0.2, count: 1, option: "battle" },
       { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, option: "battle" },
       { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, option: "battle", own: true },
-      { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, option: "battle" },
     ],
   },
   // grown murloc: no dance in the model (a leap instead), and its Cower is a hasty run, so Stun
@@ -116,19 +126,27 @@ export const STAGES = {
     label: "Adult murloc",
     sheet: "creature",
     meta: true,
-    bytesPerFrame: 14600,
+    bytesPerFrame: 16100,
     slots: [
-      { slot: "idle", clip: "Stand", variation: 0, fps: 4 },
-      { slot: "eat", clip: "Stand", variation: 1, fps: 4 },
-      { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8 },
-      { slot: "sad", clip: "Stun", variation: 0, fps: 3 },
+      { slot: "idle", clip: "Stand", variation: 0, fps: 4, compact: { count: 4, fps: 3 } },
+      { slot: "eat", clip: "Stand", variation: 1, fps: 4, compact: { count: 6, fps: 4 } },
+      { slot: "play", clip: "SpecialUnarmed", variation: 0, fps: 8, compact: { count: 6, fps: 6 } },
+      { slot: "sad", clip: "Stun", variation: 0, fps: 3, compact: { count: 4, fps: 3 } },
       { slot: "sleep", clip: "Death", variation: 0, fps: 2, kind: "lying", count: 4 },
+      // sick: the same clip as `sad` (the model has no other one that is bowed), the game adds the green tint and the bubbles
+      { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "loop", count: 4, apart: true, alt: [{ clip: "EmoteStunNoSheathe", variation: 0 }] },
+      // the evolution (only the grown up has it: a baby plays in its new form): its dance, once over the
+      // whole clip (2 s, within the 2.4 s of the pose), the last picture is the calm stand again. The game
+      // draws the flashes and the stars itself. A model without that clip: the game takes `play`.
+      {
+        slot: "evolve", clip: "EmoteDance", variation: 0, fps: 5, kind: "sweep", count: 10, apart: true, compact: { count: 6, fps: 3 },
+        alt: [{ clip: "CustomSpell01", variation: 0 }, { clip: "SpecialUnarmed", variation: 0 }],
+      },
       { slot: "attack", clip: "AttackUnarmed", variation: 1, fps: 10, kind: "sweep", count: 8, option: "battle" },
       { slot: "hurt", clip: "CombatWound", variation: 0, fps: 10, kind: "sweep", count: 5, option: "battle" },
       { slot: "defend", clip: "CombatWound", variation: 0, fps: 0, kind: "still", at: 0.15, count: 1, option: "battle" },
       { slot: "cast", clip: "SpellCast", variation: 0, fps: 8, kind: "sweep", count: 6, option: "battle" },
       { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 10, option: "battle", own: true },
-      { slot: "stun", clip: "Stun", variation: 0, fps: 4, kind: "sweep", count: 4, option: "battle" },
     ],
   },
   // The egg: a creature model of its own. `egg` is the wobbling egg of the start, `egg1` and `egg2`
@@ -183,8 +201,23 @@ export const STAGES = {
 /** `SLOTS_BY_STAGE` as it was before the tables above: the slot rows of a stage. */
 export const SLOTS_BY_STAGE = Object.fromEntries(Object.entries(STAGES).map(([k, v]) => [k, v.slots]));
 
-/** The slots of a stage that the options switch on (`options`: `{ battle: true }`). */
-export const slotsFor = (stage, options = {}) => STAGES[stage].slots.filter((s) => !s.option || options[s.option]);
+/**
+ * A slot row with the options applied: `compact` swaps in the row's own count and fps and spreads the
+ * whole clip over them (a plain slot, which plays from the start, becomes a `loop`), `options.reverse[slot]`
+ * flips the order of the pictures (once more if the row itself is reversed).
+ */
+export function tuned(slot, options = {}) {
+  let row = slot;
+  if (options.compact && slot.compact) row = { ...row, ...slot.compact, kind: row.kind ?? "loop", compacted: true };
+  if (options.reverse?.[slot.slot] && row.kind !== "still") row = { ...row, reverse: !row.reverse };
+  return row;
+}
+
+/** The slots of a stage that the options switch on (`options`: `{ battle: true }`), with the options applied (see `tuned`). */
+export const slotsFor = (stage, options = {}) => STAGES[stage].slots.filter((s) => !s.option || options[s.option]).map((s) => tuned(s, options));
+
+/** The slot names a person can play backwards: those of the two creatures that are more than one picture. */
+export const reversibleSlots = () => [...new Set(["b", "a"].flatMap((st) => STAGES[st].slots.filter((s) => s.kind !== "still" && s.kind !== "lying").map((s) => s.slot)))];
 
 /** The clips a slot may play: its own first, then the alternatives. */
 export const clipCandidates = (slot) => [{ clip: slot.clip, variation: slot.variation }, ...(slot.alt ?? [])];
@@ -203,6 +236,50 @@ export function pickClip(animations, slot) {
 
 /** How many pictures a slot makes from a clip of `duration` seconds. */
 export const slotFrames = (slot, duration) => slot.count ?? Math.max(2, Math.round(duration * slot.fps));
+
+/**
+ * How picture `i` of a slot is posed (`slot.count` is set): the time in the clip of `duration` seconds
+ * (`t`), the scale of the whole model (`k`) and its tilt (`tilt`). No DOM and no three.js, so a
+ * test can check the very numbers the renderer uses. `reverse` flips the order first: the picture
+ * that comes first is the one that would have come last.
+ * - plain: the clip from its start, one picture every `1 / fps` s
+ * - `sweep`: evenly over the whole clip, the last picture is its end (`T * i / (count - 1)`); `loop`: evenly
+ *   over the clip without its end (`T * i / count`), the end is the start again, so the loop has no stutter.
+ *   Both are the time compression: the clip is shown in `count / fps` s (see `speedOf`)
+ * - `still`: one moment (`at`); `lying`: the end of the clip with a slow breathing; `grow`: a model growing
+ *   from small with a little overshoot (the hatching); `wobble`: an egg rocking from side to side
+ */
+export function sampleAt(slot, i, duration) {
+  const n = slot.count;
+  const j = slot.reverse && slot.kind !== "still" ? n - 1 - i : i;
+  let t = j / slot.fps;
+  let k = 1;
+  let tilt = 0;
+  if (slot.kind === "sweep") {
+    t = n > 1 ? (j / (n - 1)) * Math.max(0, duration - 0.01) : 0;
+  } else if (slot.kind === "loop") {
+    t = (j / n) * duration;
+  } else if (slot.kind === "still") {
+    t = slot.at;
+  } else if (slot.kind === "wobble") {
+    tilt = 0.07 * Math.sin((2 * Math.PI * j) / n);
+  } else if (slot.kind === "lying") {
+    t = Math.max(0, duration - 0.01);
+    k = 1 + 0.03 * [0, 0.5, 1, 0.5][j % 4];
+  } else if (slot.kind === "grow") {
+    const u = j / (n - 1) - 1;
+    const c1 = 1.70158;
+    k = 0.12 + 0.88 * (1 + (c1 + 1) * u * u * u + c1 * u * u);
+  }
+  return { t, k, tilt };
+}
+
+/**
+ * How much faster than the clip a slot plays (the time compression): the seconds of the clip over the
+ * seconds its pictures take (`count / fps`), for the slots that spread the clip over their pictures
+ * (`sweep`, `loop`); 1 for the others. Above 1 it is faster than the model, below 1 slower.
+ */
+export const speedOf = (slot, duration) => ((slot.kind === "sweep" || slot.kind === "loop") && slot.fps > 0 && slot.count > 0 ? duration / (slot.count / slot.fps) : 1);
 
 /**
  * The path of the file of a slot on the card. The descriptor `model` is what the rules make
