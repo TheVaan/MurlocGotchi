@@ -165,14 +165,15 @@ Every `.gltf` comes with a `.bin`, several `_anim….bin` (the animations) and a
 2. **Choose folder…** and pick the **whole** export folder (`wow.export`), or drag the folder onto the page. Not a single subfolder.
 3. The page shows a table **Found**: every recognized model with a tick, plus the number of files, estimated size and duration. What the page does not need is folded away under **Ignored** with the reason.
 4. **Import all selected** starts the conversion. The page stays usable, every element shows its status. Depending on the computer this takes seconds to a few minutes (for comparison: all 15 elements of a real export in about 4 seconds on a computer without a graphics card). Afterwards you see preview pictures.
-5. You can leave the options above the table (**Accessories**, **Battle animations**) off; the game does not need them yet.
+5. You can mostly leave the options above the table off: **Accessories** (hat, staff), **Battle animations** (attack, hurt, defend, cast and defeat for the fight screen; about 0.5 MB more per color) and **Time compression** (fewer pictures per animation, the same clip in a shorter time: smaller files and faster copying, but choppier). Under **Play single animations backwards** you can tick animations whose pictures should run in the opposite order (mostly not needed).
+6. The importer always writes the animations **sick** (`stun`, the picture when the murloc is unwell) and, for the adult only, **evolve** (`evolve`, a short dance that the game decorates with flashes and stars). It also measures on the finished pictures where the head, the feet and the shield are and writes the numbers to the small file `meta.mgm` beside the pictures; the game draws hearts, Zzz, bubbles and the shield there. In the **Preview** you see the points: a yellow cross is the top of the head (standing, lying, sick), a green one the ground between the feet, the red dot the mouth, the blue box the body, the grey one everything an animation draws, the orange one the shield. If a point is clearly wrong nothing breaks: the game only draws its effects at the wrong place. The **All files** table names the duration of every animation and, when it runs faster or backwards, the speed.
 
 ## Copy to the device (step 4)
 
 1. Device on the computer over USB, the game must be running.
 2. The **standard files** (step 2 on the start page, “Copy files via USB”) must be on the card **before**; otherwise sounds, icons and backgrounds are missing, and if they came only after your files, they would overwrite your own pictures again.
 3. On the “Import” page click the button **Copy to the card via USB**. The files replace the standard figures of the same name.
-4. Wait: the egg, six babies, six adults, the flag and the font together are about 8.5 MB and take about 200 seconds. The device checks every file and restarts at the end.
+4. Wait: the egg, six babies, six adults, the flag and the font together are about 10.4 MB and take about 250 seconds. The device checks every file and restarts at the end.
 
 Alternatively there are **Save as ZIP** and **Write to a folder**; you only need them if you can write the card yourself.
 
@@ -183,7 +184,7 @@ Nothing breaks. For everything that is missing the game takes the placeholder:
 | Missing | Consequence |
 |---|---|
 | a model, a color, an enemy | That picture stays the hand-drawn placeholder figure. The game only hatches baby colors that are on the card; an adult without its color gets the first color that exists. |
-| a single animation in the model (for example “Stun”) | Only that picture stays a placeholder; the report names it (“Not in the model, stays the placeholder”). |
+| a single animation in the model (for example “Stun”) | Only that picture stays a placeholder; the report names it (“Not in the model, stays the placeholder”). Without the animation “sick” (`stun`) the game shows the sad one (`sad`); without “evolve” (`evolve`) the murloc dances as when it plays (`play`). |
 | the egg | The game shows the placeholder egg. |
 | the dueling flag | The fight button shows the hand-drawn crossed-swords icon. |
 | a texture | The model is drawn gray; the page warns (“Texture missing”). |
