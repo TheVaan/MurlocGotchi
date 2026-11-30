@@ -5,6 +5,7 @@ use crate::bag::BagGame;
 use crate::creature_meta::CreatureMeta;
 use crate::effects::Cheers;
 use crate::fight::{FightView, Phase as FightPhase};
+use crate::i18n::Key;
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
 use crate::meditation::MeditationGame;
@@ -25,6 +26,9 @@ const PLAY_MS: u64 = 1200;
 pub const EVOLVE_MS: u64 = 2400;
 const HEART_MS: u64 = 1500;
 const BUBBLES_MS: u64 = 900;
+/// How long the hint about a refused action stays (the area keeps being redrawn a little longer,
+/// so that its removal is drawn too).
+pub const HINT_MS: u64 = 1800;
 /// How often the animated area is redrawn, usually (a training game says how often it wants it).
 const ANIM_MS: u64 = 100;
 
@@ -212,6 +216,8 @@ pub struct App {
     pub clock: ClockEdit,
     scene: Scene,
     transient: Option<(Transient, u64)>,
+    /// The short text over the main screen that explains a refused action, and when it began.
+    hint: Option<(Key, u64)>,
     heart_until: u64,
     bubbles_until: u64,
     /// The training game that runs (or shows its results) while a game scene is on.
@@ -277,7 +283,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, hint: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     /// Continue a saved game.
@@ -288,7 +294,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
+        Self { game: Some(game), settings, clock, scene, transient: None, hint: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     pub fn scene(&self) -> Scene {
@@ -461,6 +467,17 @@ impl App {
 
     pub fn bubbles_active(&self, now_ms: u64) -> bool {
         now_ms < self.bubbles_until
+    }
+
+    /// The text that explains why the last action was refused, while it shows.
+    pub fn hint(&self, now_ms: u64) -> Option<Key> {
+        self.hint.filter(|&(_, start)| now_ms >= start && now_ms < start + HINT_MS).map(|(key, _)| key)
+    }
+
+    /// Whether the area of the hint still needs drawing: while it shows and for two animation
+    /// steps after, so the host draws the picture without it once.
+    fn hint_area_dirty(&self, now_ms: u64) -> bool {
+        self.hint.is_some_and(|(_, start)| now_ms >= start && now_ms < start + HINT_MS + 2 * ANIM_MS)
     }
 
     /// The screen goes off (PWR short press) or on; the night rule of the game depends on it.
@@ -640,7 +657,7 @@ impl App {
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
         let body = self.creature_meta.body_on_screen(CREATURE_BODY);
-        let App { game, scene, heart_until, bubbles_until, fight, cheers, transient, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, fight, cheers, transient, hint, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
         // the sword: a fight, if the murloc is up to one
@@ -683,7 +700,7 @@ impl App {
                         *scene = Scene::Games;
                         ev.push(Event::Sound("menu"));
                     }
-                    Err(_) => ev.push(Event::Sound("error")),
+                    Err(e) => refuse(hint, e, now_ms, ev),
                 },
                 2 => {
                     let r = game.clean();
@@ -765,8 +782,11 @@ impl App {
 
     /// Start a mini game, if the murloc is up to it (it may have gone to bed since the list opened).
     fn start_game<R: Rng + ?Sized>(&mut self, game: MiniGame, now_ms: u64, rng: &mut R, ev: &mut Vec<Event>) {
-        if !self.game.as_ref().is_some_and(|g| g.can_play().is_ok()) {
-            ev.push(Event::Sound("error"));
+        let refused = self.game.as_ref().map_or(Err(ActionError::IsEgg), Game::can_play);
+        if let Err(e) = refused {
+            refuse(&mut self.hint, e, now_ms, ev);
+            // back on the main screen, where the hint shows
+            self.scene = Scene::Main;
             return;
         }
         let (session, scene) = match game {
@@ -1081,7 +1101,6 @@ impl App {
             let (x1, y1) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
             Rect::new(x0, y0, x1 - x0, y1 - y0)
         };
-        let _ = now_ms;
         // a nearly empty battery blinks at the top, where the needs blink too
         let blink = |r: Rect| if self.battery.is_some_and(|b| b.blinks()) { bounds(r, BATTERY_AREA) } else { r };
         match self.scene {
@@ -1100,6 +1119,9 @@ impl App {
                 }
                 if g.evolution_offered() || g.specialization_offer().is_some() {
                     r = bounds(r, EVOLVE_BUTTON.inflate(10));
+                }
+                if self.hint_area_dirty(now_ms) {
+                    r = bounds(r, HINT);
                 }
                 Some(blink(r))
             }
@@ -1172,6 +1194,17 @@ impl App {
             mix(g.tz_offset_min as u64);
         }
         h
+    }
+}
+
+/// An action was refused: the error sound, and for too little energy or sleep a hint that says why
+/// (an egg has no such buttons, the other reasons are not a matter of the player's choice).
+fn refuse(hint: &mut Option<(Key, u64)>, err: ActionError, now_ms: u64, ev: &mut Vec<Event>) {
+    ev.push(Event::Sound("error"));
+    match err {
+        ActionError::TooTired => *hint = Some((Key::HintTooTired, now_ms)),
+        ActionError::Asleep => *hint = Some((Key::HintAsleep, now_ms)),
+        _ => {}
     }
 }
 

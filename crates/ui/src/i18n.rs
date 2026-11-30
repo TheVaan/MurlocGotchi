@@ -85,6 +85,9 @@ pub enum Key {
     FightLost,
     FightCritical,
     FightLevelUp,
+    /// Why a game or a fight was refused: too little energy, or asleep.
+    HintTooTired,
+    HintAsleep,
 }
 
 pub fn tr(lang: Language, key: Key) -> &'static str {
@@ -160,6 +163,8 @@ pub fn tr(lang: Language, key: Key) -> &'static str {
         Key::FightLost => if de { "Niederlage" } else { "Defeat" },
         Key::FightCritical => if de { "Treffer!" } else { "Critical!" },
         Key::FightLevelUp => if de { "Stufe hoch!" } else { "Level up!" },
+        Key::HintTooTired => if de { "Zu müde!" } else { "Too tired!" },
+        Key::HintAsleep => if de { "Er schläft!" } else { "Asleep!" },
     }
 }
 

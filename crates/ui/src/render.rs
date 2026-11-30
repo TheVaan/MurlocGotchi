@@ -476,6 +476,13 @@ impl Renderer {
             }
             self.icon(fb, assets, name, r);
         }
+
+        // why the last action was refused, on top of everything
+        if let Some(key) = app.hint(now_ms) {
+            fb.fill_rect(HINT.x, HINT.y, HINT.w, HINT.h, rgb565(30, 34, 50));
+            fb.rect_outline(HINT.x, HINT.y, HINT.w, HINT.h, 2, rgb565(240, 200, 60));
+            draw_label(fb, HINT.center_x(), HINT.y + 5, tr(lang, key), 2, WHITE);
+        }
     }
 
     /// The fishing game: the background, the fish (the picture of the first food), the water over
