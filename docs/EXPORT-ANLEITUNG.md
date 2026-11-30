@@ -14,7 +14,7 @@ Nichts davon ist Pflicht. Was du nicht exportierst, bleibt der Platzhalter.
 
 ## Was du brauchst
 
-- **Eine WoW-Installation auf diesem Computer.** Es genügt ein Client, der die Murloc-Modelle enthält; getestet ist es mit dem Retail-Client. Bei Classic-Clients können einzelne Modelle oder Farben fehlen. wow.export liest die Dateien direkt aus dem Spielordner, das Spiel muss dafür nicht laufen.
+- **Eine WoW-Installation auf diesem Computer, am besten der Retail-Client.** Das Spiel baut auf den Retail-Modellen auf: `babymurloc` in sechs Farben und `murloc2` (der Erwachsene) in zehn Skins, von denen das Spiel sechs nutzt. Ältere Clients (Classic und andere) haben andere Murloc-Modelle mit anderen Namen und Farben und werden nicht unterstützt. wow.export liest die Dateien direkt aus dem Spielordner, das Spiel muss dafür nicht laufen.
 - **wow.export** (kostenlos, siehe unten) und **Chrome oder Edge** für den Importer.
 - **Etwas Platz und Zeit:** Der Export aller Modelle ist rund 30 MB groß. Der erste Start von wow.export lädt eine Dateiliste aus dem Netz und braucht deshalb Internet; danach geht es auch ohne.
 
@@ -54,14 +54,12 @@ Alles in der Tabelle suchst du im Reiter **Models** (die Schrift im Reiter **Fon
 | Baby-Murloc, rosa | wie oben | wie oben | `murlocbabypink` | optional | `babymurloc_murlocbabypink.gltf` |
 | Baby-Murloc, lila | wie oben | wie oben | `murlocbabypurple` | optional | `babymurloc_murlocbabypurple.gltf` |
 | Baby-Murloc, weiß | wie oben | wie oben | `murlocbabywhite` | optional | `babymurloc_murlocbabywhite.gltf` |
-| Baby-Murloc, grau | wie oben | wie oben | ein Eintrag mit `gray` oder `grey`, falls die Liste ihn hat | optional | Name mit `gray` oder `grey` |
-| Baby-Murloc, schwarz | `murlocbabyblueblack` | `creature/murlocbabyblueblack/murlocbabyblueblack.m2` | der erste Eintrag | optional | `murlocbabyblueblack….gltf` (oft mit Zahl) |
-| Erwachsener, grün | `murloc` | `creature/murloc/murloc.m2` | `sahauginskin` (ohne Farbe im Namen) | optional | `murloc_sahauginskin.gltf` |
-| Erwachsener, blau | wie oben | wie oben | `sahauginskinblue` | optional | `murloc_sahauginskinblue.gltf` |
-| Erwachsener, orange | wie oben | wie oben | `sahauginskinorange` | optional | `murloc_sahauginskinorange.gltf` |
-| Erwachsener, weiß | wie oben | wie oben | `sahauginskinwhite` | optional | `murloc_sahauginskinwhite.gltf` |
-| Erwachsener, grau | wie oben | wie oben | `sahauginskingray` | optional | `murloc_sahauginskingray.gltf` |
-| Erwachsener, schwarz | `murlocblueblack` | `creature/murlocblueblack/murlocblueblack.m2` | der erste Eintrag | optional | `murlocblueblack_<Zahl>.gltf` |
+| Erwachsener, blau (vom blauen Baby) | `murloc2` | `creature/murloc2/murloc2.m2` | `murloc2_blue` | optional | `murloc2_blue.gltf` |
+| Erwachsener, grün (vom grünen Baby) | wie oben | wie oben | `murloc2_green` | optional | `murloc2_green.gltf` |
+| Erwachsener, orange (vom orangen Baby) | wie oben | wie oben | `murloc2_orange` | optional | `murloc2_orange.gltf` |
+| Erwachsener, **purple** (vom **rosa** Baby) | wie oben | wie oben | `murloc2_purple` | optional | `murloc2_purple.gltf` |
+| Erwachsener, **darkpurple** (vom **lila** Baby) | wie oben | wie oben | `murloc2_darkpurple` | optional | `murloc2_darkpurple.gltf` |
+| Erwachsener, weiß (vom weißen Baby) | wie oben | wie oben | `murloc2_white` | optional | `murloc2_white.gltf` |
 | Gegner Wildschwein | `boar` | `creature/boar/boar.m2` | irgendein Eintrag | optional | `boar….gltf` |
 | Gegner Wolf | `wolf` | `creature/wolf/wolf.m2` | irgendein Eintrag | optional | `wolf….gltf` |
 | Gegner Kobold | `kobold` | `creature/kobold/kobold.m2` | irgendein Eintrag | optional | `kobold….gltf` |
@@ -72,17 +70,17 @@ Alles in der Tabelle suchst du im Reiter **Models** (die Schrift im Reiter **Fon
 
 Hinweise zur Tabelle:
 
-- **Wohin die Dateien kommen:** wow.export legt sie in einen Ordner, der dem Modellpfad folgt: das Ei nach `creature/egg/`, die Murlocs nach `creature/murloc/`, `creature/murlocblueblack/` und so weiter, die Schrift nach `fonts/`, die Flagge nach `world/generic/passivedoodads/duelingflag/`. Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` und die `.png`-Texturen.
+- **Wohin die Dateien kommen:** wow.export legt sie in einen Ordner, der dem Modellpfad folgt: das Ei nach `creature/egg/`, die Baby-Murlocs nach `creature/murloc/`, die Erwachsenen nach `creature/murloc2/`, die Schrift nach `fonts/`, die Flagge nach `world/generic/passivedoodads/duelingflag/`. Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` und die `.png`-Texturen.
 - **Der Skin ist die Farbe.** Jedes Modell hat in der Liste „Skins“ (rechte Seitenleiste) mehrere Einträge, zum Beispiel `murlocbabyblue (1234)`: erst der Name, dahinter in Klammern eine Nummer. Pro Export gilt immer **ein** Skin, also machst du für jede Farbe einen eigenen Export.
-- **Geprüft** ist der Export der Zeilen Ei, sechs Baby-Farben (blau, grün, orange, rosa, lila, weiß), fünf Erwachsene (grün, blau, orange, weiß, grau) und der schwarze Erwachsene. Das schwarze Baby, ein graues Baby und die Gegner sind aus den Namen im Spiel abgeleitet, aber noch nicht mit einem echten Export ausprobiert. Die Gegner sind bisher nur mit umbenannten Murlocs getestet; bei echten Tieren können einzelne Animationen fehlen (dann bleibt dieses Bild der Platzhalter).
-- **Rosa und lila Erwachsene** kennt WoW in den Daten, die wir gesehen haben, nicht. Das Spiel zeichnet dann für einen rosa oder lila Murloc als Erwachsenen die graue Farbe.
-- **Die kleinen Zusatzbilder** im Export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`, `sahauginreflect.png`) gehören zu den Modellen und sind harmlos. Die Flagge bringt zwei Partikel-Texturen mit (`partrock.png`, `dust2b.png`); der Importer braucht sie nicht und listet sie unter „Ignoriert“.
+- **Geprüft** ist der Export der Zeilen Ei, sechs Baby-Farben (blau, grün, orange, rosa, lila, weiß), sechs Erwachsene (blau, grün, orange, purple, darkpurple, weiß) und die Duellflagge, jeweils aus einem Retail-Client. Die Gegner sind bisher nur mit umbenannten Murlocs getestet; bei echten Tieren können einzelne Animationen fehlen (dann bleibt dieses Bild der Platzhalter).
+- **Sechs Farben, dieselbe Nummer für Baby und Erwachsenen.** Der Erwachsene einer Farbe wächst aus dem Baby dieser Farbe. Nur zwei Namen weichen in Retail ab: Der Erwachsene des **rosa** Babys heißt dort `purple`, der des **lila** Babys `darkpurple`; der Importer weiß das. Die anderen Skins von `murloc2` (`fel`, `murk`, `red`, `yellow`) werden **nicht gebraucht**: Exportierst du sie trotzdem, listet der Importer sie unter „Ignoriert“ mit „Skin wird vom Spiel nicht verwendet“.
+- **Die kleinen Zusatzbilder** im Export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`) gehören zu den Modellen und sind harmlos. Die Flagge bringt zwei Partikel-Texturen mit (`partrock.png`, `dust2b.png`); der Importer braucht sie nicht und listet sie unter „Ignoriert“.
 
 ### Welche Namen der Importer versteht
 
 Die Seite ordnet die Modelle nach dem Dateinamen der `.gltf` (Groß- und Kleinschreibung egal):
 
-- **Murloc:** „murloc“ steckt im Namen. Steckt „baby“ darin, ist es ein Baby, sonst ein Erwachsener. Die **Farbe** ist der Rest des Namens, wenn man „murloc“, „baby“, „sahaugin“, „skin“ und Zahlen weglässt: `blue`, `green`, `orange`, `pink`, `purple`, `white`, `gray`, `black`. Außerdem gelten `grey` (= gray) und `blueblack` (= black, die Farbe wird als schwarz geschätzt, die Seite vermerkt das). Bleibt nichts übrig (`murloc_sahauginskin`), ist der Erwachsene grün.
+- **Murloc:** „murloc“ steckt im Namen. Steckt „baby“ darin, ist es ein Baby, sonst ein Erwachsener. Die **Farbe** ist der Rest des Namens, wenn man „murloc“, „baby“, „sahaugin“, „skin“ und Zahlen weglässt. Beim Baby: `blue`, `green`, `orange`, `pink`, `purple`, `white` (Skins 0 bis 5). Beim Erwachsenen: `blue`, `green`, `orange`, `purple`, `darkpurple`, `white` (Skins 0 bis 5, also ist `purple` der Erwachsene des rosa Babys, Skin 3, und `darkpurple` der des lila Babys, Skin 4). Jede andere Farbe (`fel`, `murk`, `red`, `yellow`, `gray`, `black` …) nutzt das Spiel nicht und wird mit dem Grund ignoriert. Bleibt nichts übrig (`murloc_sahauginskin`), ist der Erwachsene grün.
 - **Ei:** der Name ist `eggcreature` mit Ziffern (`eggcreature01`).
 - **Gegner:** „boar“, „wolf“, „kobold“, „crab“ oder „spider“ steckt im Namen oder im Namen des Ordners.
 - **Kampf-Symbol:** der Name der `.gltf` beginnt mit `duelingflag` oder der Ordner heißt `duelingflag`. Daraus wird `icons/afight.mgi`, das Bild des Kampf-Knopfs.
@@ -90,7 +88,7 @@ Die Seite ordnet die Modelle nach dem Dateinamen der `.gltf` (Groß- und Kleinsc
 
 ### Was mindestens sinnvoll ist
 
-Ei, ein Baby und ein Erwachsener in **derselben** Farbe (zum Beispiel blau) und die Schrift. Das Spiel schlüpft nur Baby-Farben, für die Bilder auf der Karte liegen; fehlt einem Erwachsenen die Farbe des Tiers, nimmt es eine Ersatzfarbe (blau, grün, orange, lila und weiß bleiben, rosa wird lila) und, wenn auch die fehlt, die erste vorhandene.
+Ei, ein Baby und ein Erwachsener in **derselben** Farbe (zum Beispiel blau) und die Schrift. Das Spiel schlüpft nur Baby-Farben, für die Bilder auf der Karte liegen; fehlt einem Erwachsenen die Farbe des Tiers, nimmt es die erste vorhandene Farbe.
 
 ## Schritt für Schritt: einmal die Export-Einstellungen im Reiter „Models“
 
@@ -112,7 +110,7 @@ Das Beispiel ist das blaue Baby; für alle anderen Zeilen der Tabelle genauso.
 2. In der Liste auf `creature/murloc/babymurloc.m2` klicken. Rechts erscheint das Modell in der Vorschau, in der Seitenleiste füllt sich die Liste **Skins**.
 3. In **Skins** den Eintrag `murlocbabyblue (…)` anklicken. Die Vorschau zeigt jetzt den blauen Murloc. Prüfe, dass die Farbe stimmt und das Modell nicht schwarz oder grau ist.
 4. Auf den Knopf **Export glTF** klicken. Unten läuft eine Meldung mit dem Fortschritt; warte, bis sie fertig ist.
-5. Für die nächste Farbe im selben Modell einfach in **Skins** einen anderen Eintrag wählen und wieder exportieren. Für den Erwachsenen im Filter `murloc` eintippen und `creature/murloc/murloc.m2` wählen (nicht `murloc2`, `murlocice` und die anderen).
+5. Für die nächste Farbe im selben Modell einfach in **Skins** einen anderen Eintrag wählen und wieder exportieren. Für den Erwachsenen im Filter `murloc2` eintippen und `creature/murloc2/murloc2.m2` wählen (nicht `murloc2maria`, `murloc2shark` und die anderen). Von seinen zehn Skins brauchst du sechs: `blue`, `green`, `orange`, `purple`, `darkpurple` und `white`.
 
 **Wichtig:** Wähle den Skin, bevor du exportierst, und klicke dazwischen nicht ein anderes Modell an. Der gewählte Skin gilt nur für das Modell, das gerade in der Vorschau ist.
 
@@ -145,10 +143,11 @@ wow.export/
       eggcreature01.gltf        (+ .bin und .png)
     murloc/
       babymurloc_murlocbabyblue.gltf       (+ .bin, viele _anim….bin)
-      murloc_sahauginskinblue.gltf
-      murlocbabyblue.png, sahauginskinblue.png …   (die Texturen)
-    murlocblueblack/
-      murlocblueblack_<Zahl>.gltf
+      murlocbabyblue.png, murlocbabygreen.png …    (die Texturen)
+    murloc2/
+      murloc2_blue.gltf                    (+ .bin, viele _anim….bin)
+      murloc2_darkpurple.gltf, …
+      murloc2_blue.png, armorreflect4.png …   (die Texturen)
   fonts/
     frizqt__.ttf
   world/
@@ -165,7 +164,7 @@ Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` (die Animationen) 
 1. Öffne die Seite **Importieren** im Installer (Schritt 3).
 2. **Ordner wählen…** und den **ganzen** Export-Ordner wählen (`wow.export`), oder den Ordner auf die Seite ziehen. Nicht einen einzelnen Unterordner.
 3. Die Seite zeigt eine Tabelle **Gefunden**: jedes erkannte Modell mit einem Haken, dazu Dateizahl, geschätzte Größe und Dauer. Was die Seite nicht braucht, steht eingeklappt unter **Ignoriert** mit dem Grund.
-4. Mit **Alle ausgewählten importieren** startet die Umwandlung. Die Seite bleibt bedienbar, jedes Element zeigt seinen Stand. Das dauert je nach Rechner Sekunden bis wenige Minuten (zum Vergleich: alle 14 Elemente eines echten Exports in etwa 4 Sekunden auf einem Rechner ohne Grafikkarte). Danach siehst du Vorschaubilder.
+4. Mit **Alle ausgewählten importieren** startet die Umwandlung. Die Seite bleibt bedienbar, jedes Element zeigt seinen Stand. Das dauert je nach Rechner Sekunden bis wenige Minuten (zum Vergleich: alle 15 Elemente eines echten Exports in etwa 4 Sekunden auf einem Rechner ohne Grafikkarte). Danach siehst du Vorschaubilder.
 5. Die Optionen über der Tabelle (**Zubehör**, **Kampf-Animationen**) kannst du aus lassen; das Spiel braucht sie noch nicht.
 
 ## Auf das Gerät kopieren (Schritt 4)
@@ -173,7 +172,7 @@ Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` (die Animationen) 
 1. Gerät per USB an den Computer, das Spiel muss laufen.
 2. Die **Standarddateien** (Schritt 2 auf der Startseite, „Dateien per USB kopieren“) müssen **vorher** schon auf der Karte liegen; sonst fehlen Töne, Symbole und Hintergründe, und kämen sie erst nach deinen Dateien, überschrieben sie deine eigenen Bilder wieder.
 3. Auf der Seite „Importieren“ den Knopf **Per USB auf die Karte kopieren**. Die Dateien ersetzen die gleichnamigen Standardfiguren.
-4. Warten: Alle elf Modelle zusammen sind rund 7 MB und brauchen etwa 160 Sekunden. Das Gerät prüft jede Datei und startet am Ende neu.
+4. Warten: Das Ei, sechs Babys, sechs Erwachsene, die Flagge und die Schrift zusammen sind rund 8,5 MB und brauchen etwa 200 Sekunden. Das Gerät prüft jede Datei und startet am Ende neu.
 
 Alternativ gibt es **Als ZIP speichern** und **In einen Ordner schreiben**; die brauchst du nur, wenn du die Karte selbst beschreiben kannst.
 
@@ -183,7 +182,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 
 | Fehlt | Folge |
 |---|---|
-| ein Modell, eine Farbe, ein Gegner | Dieses Bild bleibt die selbst gezeichnete Platzhalter-Figur. Das Spiel schlüpft nur Baby-Farben, die auf der Karte liegen; ein Erwachsener ohne passende Farbe bekommt die Ersatzfarbe. |
+| ein Modell, eine Farbe, ein Gegner | Dieses Bild bleibt die selbst gezeichnete Platzhalter-Figur. Das Spiel schlüpft nur Baby-Farben, die auf der Karte liegen; ein Erwachsener ohne seine Farbe bekommt die erste vorhandene. |
 | eine einzelne Animation im Modell (zum Beispiel „Stun“) | Nur dieses Bild bleibt Platzhalter; der Bericht nennt es („Nicht im Modell, bleibt Platzhalter“). |
 | das Ei | Das Spiel zeigt das Platzhalter-Ei. |
 | die Duellflagge | Der Kampf-Knopf zeigt das gezeichnete Schwert-Symbol. |
@@ -196,7 +195,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 - **Der Murloc ist grau oder schwarz.** Beim Export war **Textures** aus, oder die `.png` liegt nicht beim Modell. Prüfe, ob zu jeder `.gltf` eine passende `.png` im Ordner liegt, und exportiere das Modell noch einmal mit **Textures** an. Der Importer warnt mit „Textur fehlt (wird grau gezeichnet)“.
 - **Die Animation fehlt / „kein passender Clip im Modell“.** Beim Export war **Export animations** aus, oder du hast **OBJ** statt **glTF** gewählt. Hole das nach (Abschnitt „Export-Einstellungen“) und exportiere erneut. `.obj`-, `.glb`- und `.blp`-Dateien übergeht der Importer mit einem Hinweis.
 - **Die Liste „Skins“ ist leer.** „Load Model Skins“ ist in den Einstellungen aus (dann wow.export neu starten), oder die Vorschau hat das Modell noch nicht geladen: kurz warten, **Auto Preview** prüfen.
-- **Die Farbe wird falsch erkannt / „Murloc mit unbekannter Farbe“.** Der Importer kennt nur die acht Farben und die Schreibweisen aus „Welche Namen der Importer versteht“. Benenne die `.gltf` um (nur diese Datei; sie verweist selbst auf ihre `.bin` und `.png`), zum Beispiel in `murloc_sahauginskingray.gltf`.
+- **Ein Skin steht unter „Skin wird vom Spiel nicht verwendet“.** Der Importer kennt nur die sechs Farben und die Namen aus „Welche Namen der Importer versteht“; `fel`, `murk`, `red` und `yellow` sollen weggelassen werden. Ist es eine Farbe, die du brauchst, prüfe den Namen: Der Erwachsene des rosa Babys ist `murloc2_purple`, der des lila Babys `murloc2_darkpurple`. Benenne die `.gltf` falls nötig um (nur diese Datei; sie verweist selbst auf ihre `.bin` und `.png`).
 - **Zwei Modelle belegen denselben Platz.** Von zwei Eiern, zwei Schriften oder zwei Modellen derselben Stufe und Farbe ist nur das erste angehakt. Wer das andere ankreuzt, nimmt das erste heraus.
 - **Die Seite findet nichts.** Du hast vermutlich einen Unterordner gewählt oder in OBJ exportiert. Wähle den ganzen Export-Ordner.
 - **Die Vorschau in wow.export ist schwarz oder leer.** Meist ein Grafikproblem von wow.export: das Programm neu starten und das Modell erneut wählen; die Support-Seite von wow.export hilft weiter.
@@ -213,7 +212,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 
 - [ ] wow.export zeigt unter **Manage Settings** das gewünschte **Export Directory**.
 - [ ] Im Reiter **Models**: **Textures** an, **Export animations** an, Knopf auf **Export glTF**.
-- [ ] Ei, Baby- und Erwachsenen-Farben exportiert (jede Farbe ein eigener Export, Skin vorher gewählt).
+- [ ] Ei, die sechs Baby-Farben und die sechs Erwachsenen-Skins (`blue`, `green`, `orange`, `purple`, `darkpurple`, `white`) exportiert (jede Farbe ein eigener Export, Skin vorher gewählt); `fel`, `murk`, `red` und `yellow` werden nicht gebraucht.
 - [ ] Optional: Gegner, die Duellflagge `duelingflag` und die Schrift `frizqt__.ttf` (Reiter **Fonts**).
 - [ ] Im Export-Ordner liegen zu jeder `.gltf` auch `.bin` und `.png`.
 - [ ] Auf der Seite „Importieren“ den **ganzen** Export-Ordner gewählt; die Tabelle „Gefunden“ zeigt Haken bei allen Wunsch-Elementen.

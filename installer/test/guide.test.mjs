@@ -26,7 +26,7 @@ test("the page holds both languages: English is visible, German is hidden until 
 for (const [lang, file] of Object.entries(DOCS)) {
   test(`the ${lang} guide has the checklist table with every item the importer knows`, () => {
     const md = fs.readFileSync(file, "utf8");
-    for (const word of ["eggcreature01", "murlocbabyblue", "murlocbabypurple", "sahauginskingray", "murlocblueblack", "boar", "wolf", "kobold", "crab", "spider", "frizqt__.ttf", "Export animations", "Export glTF", "Manage Settings"]) {
+    for (const word of ["eggcreature01", "murlocbabyblue", "murlocbabypurple", "murloc2_purple", "murloc2_darkpurple", "fel", "murk", "boar", "wolf", "kobold", "crab", "spider", "frizqt__.ttf", "Export animations", "Export glTF", "Manage Settings"]) {
       assert.ok(md.includes(word), `the ${lang} guide does not mention ${word}`);
     }
     // the page links the official project and does not host the tool
