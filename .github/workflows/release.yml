@@ -1,7 +1,7 @@
 # Releases: release-please reads the Conventional Commits on main and keeps ONE release pull request open
 # ("chore(main): release 0.2.0") with the next version, the changelog and the bumped version files. Merging
-# that pull request tags vX.Y.Z, makes the GitHub release, and the jobs below then publish the installer
-# on GitHub Pages and attach the firmware image and a ZIP of the site to the release. docs/RELEASE.md.
+# that pull request tags vX.Y.Z and makes a DRAFT GitHub release; the jobs below publish the installer on
+# GitHub Pages, attach the firmware image and a ZIP of the site to the draft and then publish the release. docs/RELEASE.md.
 #
 # Why everything is a job of THIS workflow: a tag or release made with the default GITHUB_TOKEN does not start
 # other workflows (no `on: push: tags`, no `on: release`), so Pages and the assets are chained here.
@@ -36,6 +36,7 @@ jobs:
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       tag_name: ${{ steps.rp.outputs.tag_name }}
+      release_id: ${{ steps.rp.outputs.id }}
       prs_created: ${{ steps.rp.outputs.prs_created }}
       pr: ${{ steps.rp.outputs.pr }}
     steps:
@@ -89,10 +90,24 @@ jobs:
         with:
           name: release-files
           path: release-files
-      - name: Attach the files to the release
+      # The release is a DRAFT until here (release-please-config.json: "draft") because the repository has
+      # immutable releases switched on: a published release can never get another file. So the files go on the
+      # draft first and the last step publishes it. The upload goes by release id (a draft has no page by tag).
+      - name: Attach the files to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
         run: |
           ls -l release-files
-          gh release upload "$TAG" release-files/* --clobber --repo "$GITHUB_REPOSITORY"
+          for f in release-files/*; do
+            gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$(basename "$f")" \
+              -H "Content-Type: application/octet-stream" --input "$f" --silent
+          done
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --silent
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets|length)"'

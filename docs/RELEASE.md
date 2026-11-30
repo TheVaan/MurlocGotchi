@@ -31,12 +31,18 @@ Wie aus Commits eine Version wird, wie ein Release abläuft und was dafür einma
 3. **Prüfen:** Stimmt der Changelog (Titel lesen, Breaking Changes vorhanden)? Stimmt der Versionssprung? Ist der Job `verify-release-pr` im Lauf „Release“ grün (Actions → Release)? Der Release-Pull-Request bekommt **kein CI** (siehe unten), dieser Job prüft das Wichtige: alle Versionsdateien gleich und `cargo metadata --locked` für beide Workspaces.
 4. **Zusammenführen** (der Auftraggeber, wann er ein Release will; vorher kann der Pull-Request beliebig lange offen bleiben und wächst mit).
 5. Der Workflow „Release“ läuft erneut und macht der Reihe nach:
-   - Job `release-please`: das Tag `vX.Y.Z` und das GitHub-Release mit dem Changelog-Text.
+   - Job `release-please`: das Tag `vX.Y.Z` und ein **Entwurf** des GitHub-Releases mit dem Changelog-Text (`draft` und `force-tag-creation` in `release-please-config.json`).
    - Job `pages`: baut den Stand **des Tags** (`pages.yml`, mit `MG_VERSION` = Tag ohne `v`; der Build bricht ab, wenn `Cargo.toml` etwas anderes sagt) und veröffentlicht die Seite. Der erste Lauf mit leerem Cache braucht lange (Größenordnung 15 bis 25 Minuten, nicht gemessen).
-   - Job `assets`: hängt das Abbild und das ZIP an das Release (kurz nach dem Anlegen des Releases hat es sie also noch nicht).
+   - Job `assets`: hängt das Abbild und das ZIP an den Entwurf und **veröffentlicht** das Release danach. Es ist also nie ohne seine Dateien öffentlich.
 6. **Prüfen:** Auf der Seite steht unter dem Titel die neue Version (ohne `-dev`), unter Releases liegen die beiden Dateien.
 
 **Warum alles in einem Workflow:** Tags, Releases und Pull Requests, die mit dem eingebauten `GITHUB_TOKEN` entstehen, starten **keine anderen Workflows** (Schutz von GitHub gegen Endlosschleifen). Ein Workflow „bei Tag“ würde deshalb nie laufen; `release.yml` ruft `pages.yml` und den Upload selbst auf, abhängig von den Ausgaben von `release-please` (`release_created`, `tag_name`).
+
+### Warum das Release erst ein Entwurf ist (unveränderliche Releases)
+
+Im Repository sind „Immutable releases“ eingeschaltet (Settings → General). Ein veröffentlichtes Release kann danach **keine Dateien mehr bekommen**, und sein Tag lässt sich nicht verschieben oder wieder verwenden, auch nicht nach dem Löschen des Releases. Deshalb legt `release-please` das Release als Entwurf an, der Job `assets` lädt die Dateien hoch und veröffentlicht erst dann. Scheitert der Bau, bleibt der Entwurf liegen (nicht öffentlich): Job „Re-run failed jobs“ im Lauf „Release“. Ein Fehler beim Entwurf nach dem Veröffentlichen ist nicht korrigierbar, nur mit einem neuen Release.
+
+Das Tag `v0.1.0` ist durch den ersten Versuch (Release ohne Dateien, danach gelöscht) verbraucht; `.release-please-manifest.json` steht auf `0.1.0`, das nächste Release ist daher `0.1.1` oder `0.2.0`.
 
 ### Ein Hotfix
 
