@@ -238,7 +238,7 @@ fn a_text_is_fitted_to_a_width_by_going_down_in_scale() {
     let w4 = measure(&fb, "Gezeitenjäger", 4);
     assert_eq!(fit_scale(&fb, "Gezeitenjäger", 4, w4), 4);
     let s = fit_scale(&fb, "Gezeitenjäger", 4, w4 - 1);
-    assert!(s < 4 && measure(&fb, "Gezeitenjäger", s) <= w4 - 1);
+    assert!(s < 4 && measure(&fb, "Gezeitenjäger", s) < w4);
     assert_eq!(fit_scale(&fb, "Gezeitenjäger", 4, 1), 1, "never below 1");
 }
 

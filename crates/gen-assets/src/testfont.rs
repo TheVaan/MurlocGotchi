@@ -27,7 +27,9 @@ pub fn font_file(size: u8) -> Vec<u8> {
     let fs = f32::from(size) / 10.0; // pixels per cell of the 5 x 7 drawing
     let base = (9.0 * fs).ceil() as usize; // the baseline row
     let drop = (2.0 * fs * SMALL).ceil() as usize + 1; // room below the baseline for g, j, p, q, y
-    let mut owned: Vec<(char, u8, i8, i8, u8, u8, Vec<u8>)> = Vec::new();
+    // (character, advance, bearing x, bearing y, width, height, alpha) of each glyph
+    type Made = (char, u8, i8, i8, u8, u8, Vec<u8>);
+    let mut owned: Vec<Made> = Vec::new();
     for c in chars() {
         let (rows, scale) = shape(c);
         let rows = rows.expect("listed characters have a shape");
