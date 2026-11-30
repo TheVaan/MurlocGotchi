@@ -1,3 +1,4 @@
 # Shell and Python helper scripts run in WSL: they must keep LF line endings
 tools/dev-wsl/* text eol=lf
 tools/installer/*.sh text eol=lf
+tools/release/* text eol=lf

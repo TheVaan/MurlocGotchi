@@ -1,5 +1,6 @@
 # The light checks on every pull request: the host crates (tests, clippy) and the tests of the
-# plain JavaScript of the installer. The firmware (Xtensa toolchain) is built by pages.yml only.
+# plain JavaScript of the installer. The firmware (Xtensa toolchain) is built by pages.yml only, which release.yml
+# calls for a release.
 name: CI
 
 on:
@@ -32,6 +33,10 @@ jobs:
           restore-keys: |
             ci-${{ runner.os }}-
       # The workspace leaves out firmware/ (Xtensa toolchain); everything else builds on the host.
+      # Nobody edits the version by hand (release-please does, in the release pull request): a hand-made
+      # change of one of these files shows here.
+      - name: The version is the same in Cargo.toml, firmware/Cargo.toml and both lock files
+        run: python3 tools/release/check-versions.py
       - name: Tests
         run: cargo test --workspace
       - name: Clippy
