@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! bg/a<area><d|n>.mgi          backgrounds, e.g. a0d.mgi = area 0 by day (466 x 466)
-//! spr/<b|a><skin><anim>.mgi    creature animations, e.g. b0idle.mgi, a1sleep.mgi (240 x 240)
+//! spr/<b|a><skin><anim>.mgi    creature animations, e.g. b0idle.mgi, a1sleep.mgi, b0stun.mgi, a0evolve.mgi (240 x 240)
 //! spr/b<skin>hatch.mgi         the baby hatching
 //! spr/egg.mgi egg1.mgi egg2.mgi  the egg (wobbling, cracked once, cracked twice)
 //! spr/poop.mgi                 64 x 64
@@ -107,6 +107,10 @@ pub fn generate_all() -> Vec<Asset> {
         for adult in [false, true] {
             let stage = if adult { 'a' } else { 'b' };
             for (name, fps, frames) in murloc::animations(murloc::Look { adult, skin }) {
+                // a baby never plays the evolve animation: it plays in the new form, after evolving
+                if name == "evolve" && !adult {
+                    continue;
+                }
                 out.push(image_asset(
                     format!("spr/{stage}{skin}{name}.mgi"),
                     format!("{} murloc, skin {skin}, {name}", if adult { "adult" } else { "baby" }),
