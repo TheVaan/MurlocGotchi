@@ -30,11 +30,19 @@ export const COLOR_ALIASES = {
 /**
  * The sizes of a picture: `size` is the width and height in pixels, `feetRow` the row the feet
  * stand on, `pad` free space around the creature, `mirror` flips the pictures left to right (the
- * models face right; the enemy of the fight faces left, towards the player).
+ * models face right; the enemy of the fight faces left, towards the player). `view` is the
+ * direction the camera looks from: the vector (sin yaw, height, cos yaw) toward the model, `yaw` in
+ * radians around the vertical axis, `height` how far above (a few tenths: a slightly raised view).
+ * `centered` puts the model in the middle of the picture, as large as it fits (an icon), instead of
+ * standing it on the feet row; `fitWidth` (with `centered`) fits the width only and shows the top of
+ * a tall model (the rest runs out at the bottom).
  */
 export const SHEETS = {
-  creature: { size: 240, feetRow: 220, pad: 8, mirror: false },
-  enemy: { size: 160, feetRow: 140, pad: 6, mirror: true },
+  creature: { size: 240, feetRow: 220, pad: 8, mirror: false, view: { yaw: 0.5, height: 0.25 } },
+  enemy: { size: 160, feetRow: 140, pad: 6, mirror: true, view: { yaw: 0.5, height: 0.25 } },
+  // an icon of the buttons (`icons/<name>.mgi`, 48 x 48 like the placeholders of crates/gen-assets); the
+  // action buttons are round, so the pad keeps the picture inside the circle
+  icon: { size: 48, feetRow: 43, pad: 5, mirror: false, centered: true, fitWidth: true, view: { yaw: 1.3, height: 0.2 } },
 };
 
 /**
@@ -154,6 +162,19 @@ export const STAGES = {
       { slot: "defeat", clip: "Death", variation: 0, fps: 5, kind: "sweep", count: 4, apart: true, own: true },
     ],
   },
+  // The picture of a button (`icons/<slot>.mgi`, 48 x 48), made from a model that is not a creature:
+  // the dueling flag of the world is the fight button (`afight`). One still picture of the model
+  // standing; its Stand clip is a pose of 0.17 s with one key per track (the flag does not wave in it),
+  // so there is nothing to animate, and a still keeps the file small (about 2 KB).
+  icon: {
+    label: "Icon",
+    sheet: "icon",
+    meta: false,
+    bytesPerFrame: 1900,
+    slots: [
+      { slot: "afight", clip: "Stand", variation: 0, fps: 0, kind: "still", at: 0, count: 1 },
+    ],
+  },
 };
 
 /** `SLOTS_BY_STAGE` as it was before the tables above: the slot rows of a stage. */
@@ -186,6 +207,7 @@ export const slotFrames = (slot, duration) => slot.count ?? Math.max(2, Math.rou
  */
 export function slotPath(model, slot) {
   if (model.stage === "e") return `spr/${slot}.mgi`;
+  if (model.stage === "icon") return `icons/${slot}.mgi`;
   if (model.stage === "enemy") return `spr/e${model.index}${slot}.mgi`;
   return `spr/${model.stage}${model.skin}${slot}.mgi`;
 }

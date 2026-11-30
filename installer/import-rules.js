@@ -151,6 +151,21 @@ export const RULES = [
     },
   },
   {
+    // the world doodad "dueling flag": the picture of the fight button (icons/afight.mgi)
+    id: "fightflag",
+    kind: "icon",
+    get title() { return t("rule_flag"); },
+    ext: [".gltf"],
+    handler: "model",
+    needsGltf: true,
+    // the pictures of a material no mesh uses (its particle textures) are not part of the item
+    skipUnusedTextures: true,
+    match(e) {
+      if (!compact(e.stem).startsWith("duelingflag") && compact(e.dir.split("/").pop()) !== "duelingflag") return null;
+      return { label: t("label_flag"), group: "fightflag", params: { model: modelDescription("icon", { color: null, skin: null }) } };
+    },
+  },
+  {
     id: "enemy",
     kind: "creature",
     get title() { return t("rule_enemy"); },
@@ -213,7 +228,15 @@ export function summarizeGltf(json) {
     duration: Math.max(0, ...(a.samplers ?? []).map((s) => accessors[s.input]?.max?.[0] ?? 0)),
   }));
   const uris = (list) => (list ?? []).map((x) => x.uri).filter((u) => typeof u === "string" && !u.startsWith("data:"));
-  return { animations, buffers: uris(json.buffers), images: uris(json.images) };
+  // `unusedImages`: pictures of a material that no mesh uses (the particle textures of a doodad, `partrock`,
+  // `dust2b`). They are never drawn; a rule with `skipUnusedTextures` leaves them in the list of the ignored files.
+  const textureUri = (i) => json.images?.[json.textures?.[i]?.source]?.uri;
+  const picturesOf = (m) => Object.values(m ?? {}).flatMap((v) => (v && typeof v === "object" ? [textureUri(v.index), ...picturesOf(v)] : []));
+  const drawn = new Set((json.meshes ?? []).flatMap((m) => m.primitives.map((p) => p.material)));
+  const inUse = new Set();
+  const notUsed = new Set();
+  (json.materials ?? []).forEach((m, i) => { for (const u of picturesOf(m)) if (u) (drawn.has(i) ? inUse : notUsed).add(u); });
+  return { animations, buffers: uris(json.buffers), images: uris(json.images), unusedImages: [...notUsed].filter((u) => !inUse.has(u)) };
 }
 
 /** The entry a `uri` of a glTF in `dir` points to (URL-decoded, relative), or undefined. */
@@ -245,6 +268,7 @@ function checkModel(item, summary, index) {
   }
   item.missingTextures = [];
   for (const uri of summary.images) {
+    if (item.skipUnusedTextures && summary.unusedImages.includes(uri)) continue;
     const e = resolveRef(index, item.entry.dir, uri);
     if (e) item.files.push(e); else item.missingTextures.push(decodeURIComponent(uri));
   }
@@ -362,7 +386,7 @@ export async function planImport(entries, opts = {}) {
     items.push({
       id: e.path, rule: found.rule.id, kind: found.rule.kind, title: found.rule.title, handler: found.rule.handler,
       label: found.m.label, entry: e, files: [e], group: found.m.group, rank: found.m.rank ?? 0, params: found.m.params,
-      note: found.m.note, warnings: [], checked: true, needsGltf: !!found.rule.needsGltf,
+      note: found.m.note, warnings: [], checked: true, needsGltf: !!found.rule.needsGltf, skipUnusedTextures: !!found.rule.skipUnusedTextures,
     });
     used.add(e);
   }
@@ -416,7 +440,7 @@ export async function planImport(entries, opts = {}) {
     item.checked = false;
     item.note = t("note_same_place", { name: owner.entry.name });
   }
-  const order = { creature: 0, font: 1 };
+  const order = { creature: 0, icon: 1, font: 2 };
   kept.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || (a.entry.path < b.entry.path ? -1 : 1));
 
   const folders = new Set(sorted.map((e) => e.dir));

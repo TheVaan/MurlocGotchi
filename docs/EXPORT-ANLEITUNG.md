@@ -68,14 +68,15 @@ Alles in der Tabelle suchst du im Reiter **Models** (die Schrift im Reiter **Fon
 | Gegner Krabbe | `crab` | `creature/crab/crab.m2` | irgendein Eintrag | optional | `crab….gltf` |
 | Gegner Spinne | `spider` | `creature/spider/spider.m2` | irgendein Eintrag | optional | `spider….gltf` |
 | Schrift (Reiter **Fonts**) | `frizqt` | `fonts/frizqt__.ttf` | entfällt | optional (sonst eingebaute Schrift) | `frizqt__.ttf` |
+| Kampf-Symbol (Duellflagge, Weltobjekt) | `duelingflag` | `world/generic/passivedoodads/duelingflag/duelingflag.m2` | entfällt (falls die Liste Einträge zeigt, der erste) | optional (sonst das gezeichnete Schwert-Symbol) | `duelingflag.gltf` |
 
 Hinweise zur Tabelle:
 
-- **Wohin die Dateien kommen:** wow.export legt sie in einen Ordner, der dem Modellpfad folgt: das Ei nach `creature/egg/`, die Murlocs nach `creature/murloc/`, `creature/murlocblueblack/` und so weiter, die Schrift nach `fonts/`. Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` und die `.png`-Texturen.
+- **Wohin die Dateien kommen:** wow.export legt sie in einen Ordner, der dem Modellpfad folgt: das Ei nach `creature/egg/`, die Murlocs nach `creature/murloc/`, `creature/murlocblueblack/` und so weiter, die Schrift nach `fonts/`, die Flagge nach `world/generic/passivedoodads/duelingflag/`. Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` und die `.png`-Texturen.
 - **Der Skin ist die Farbe.** Jedes Modell hat in der Liste „Skins“ (rechte Seitenleiste) mehrere Einträge, zum Beispiel `murlocbabyblue (1234)`: erst der Name, dahinter in Klammern eine Nummer. Pro Export gilt immer **ein** Skin, also machst du für jede Farbe einen eigenen Export.
 - **Geprüft** ist der Export der Zeilen Ei, sechs Baby-Farben (blau, grün, orange, rosa, lila, weiß), fünf Erwachsene (grün, blau, orange, weiß, grau) und der schwarze Erwachsene. Das schwarze Baby, ein graues Baby und die Gegner sind aus den Namen im Spiel abgeleitet, aber noch nicht mit einem echten Export ausprobiert. Die Gegner sind bisher nur mit umbenannten Murlocs getestet; bei echten Tieren können einzelne Animationen fehlen (dann bleibt dieses Bild der Platzhalter).
 - **Rosa und lila Erwachsene** kennt WoW in den Daten, die wir gesehen haben, nicht. Das Spiel zeichnet dann für einen rosa oder lila Murloc als Erwachsenen die graue Farbe.
-- **Die kleinen Zusatzbilder** im Export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`, `sahauginreflect.png`) gehören zu den Modellen und sind harmlos.
+- **Die kleinen Zusatzbilder** im Export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`, `sahauginreflect.png`) gehören zu den Modellen und sind harmlos. Die Flagge bringt zwei Partikel-Texturen mit (`partrock.png`, `dust2b.png`); der Importer braucht sie nicht und listet sie unter „Ignoriert“.
 
 ### Welche Namen der Importer versteht
 
@@ -84,6 +85,7 @@ Die Seite ordnet die Modelle nach dem Dateinamen der `.gltf` (Groß- und Kleinsc
 - **Murloc:** „murloc“ steckt im Namen. Steckt „baby“ darin, ist es ein Baby, sonst ein Erwachsener. Die **Farbe** ist der Rest des Namens, wenn man „murloc“, „baby“, „sahaugin“, „skin“ und Zahlen weglässt: `blue`, `green`, `orange`, `pink`, `purple`, `white`, `gray`, `black`. Außerdem gelten `grey` (= gray) und `blueblack` (= black, die Farbe wird als schwarz geschätzt, die Seite vermerkt das). Bleibt nichts übrig (`murloc_sahauginskin`), ist der Erwachsene grün.
 - **Ei:** der Name ist `eggcreature` mit Ziffern (`eggcreature01`).
 - **Gegner:** „boar“, „wolf“, „kobold“, „crab“ oder „spider“ steckt im Namen oder im Namen des Ordners.
+- **Kampf-Symbol:** der Name der `.gltf` beginnt mit `duelingflag` oder der Ordner heißt `duelingflag`. Daraus wird `icons/afight.mgi`, das Bild des Kampf-Knopfs.
 - **Schrift:** jede `.ttf`-Datei; `frizqt__.ttf` hat Vorrang.
 
 ### Was mindestens sinnvoll ist
@@ -122,6 +124,10 @@ Genauso mit dem Filter `eggcreature`, dem Modell `creature/egg/eggcreature.m2` u
 
 Genauso mit den Filtern `boar`, `wolf`, `kobold`, `crab` und `spider` und den Modellen aus der Tabelle. Es genügt irgendein Skin je Tier.
 
+### Die Duellflagge (optional)
+
+Das Bild des Kampf-Knopfs: Filter `duelingflag`, Modell `world/generic/passivedoodads/duelingflag/duelingflag.m2` (ein Weltobjekt, keine Kreatur), mit **Export animations** und **Export glTF** wie bei den Murlocs. Der Importer macht daraus ein einziges Standbild (die Flagge mit den gekreuzten Schwertern, von der Seite); der Klip „Stand“ muss im Export sein.
+
 ## Schritt für Schritt: die Schrift
 
 1. Oben auf den Reiter **Fonts** klicken.
@@ -145,6 +151,11 @@ wow.export/
       murlocblueblack_<Zahl>.gltf
   fonts/
     frizqt__.ttf
+  world/
+    generic/
+      passivedoodads/
+        duelingflag/
+          duelingflag.gltf      (+ .bin und .png)
 ```
 
 Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` (die Animationen) und mindestens eine `.png` (die Textur). Der Importer sucht sie selbst; sie dürfen im selben oder in einem Nachbarordner liegen. Die Ordnernamen sind egal, nur die Dateinamen zählen.
@@ -175,6 +186,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 | ein Modell, eine Farbe, ein Gegner | Dieses Bild bleibt die selbst gezeichnete Platzhalter-Figur. Das Spiel schlüpft nur Baby-Farben, die auf der Karte liegen; ein Erwachsener ohne passende Farbe bekommt die Ersatzfarbe. |
 | eine einzelne Animation im Modell (zum Beispiel „Stun“) | Nur dieses Bild bleibt Platzhalter; der Bericht nennt es („Nicht im Modell, bleibt Platzhalter“). |
 | das Ei | Das Spiel zeigt das Platzhalter-Ei. |
+| die Duellflagge | Der Kampf-Knopf zeigt das gezeichnete Schwert-Symbol. |
 | eine Textur | Das Modell wird grau gezeichnet; die Seite warnt („Textur fehlt“). |
 | die Schrift | Die eingebaute Schrift (nur Großbuchstaben). |
 | die SD-Karte ganz | Das Spiel läuft mit einfachen Formen. |
@@ -202,7 +214,7 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 - [ ] wow.export zeigt unter **Manage Settings** das gewünschte **Export Directory**.
 - [ ] Im Reiter **Models**: **Textures** an, **Export animations** an, Knopf auf **Export glTF**.
 - [ ] Ei, Baby- und Erwachsenen-Farben exportiert (jede Farbe ein eigener Export, Skin vorher gewählt).
-- [ ] Optional: Gegner und die Schrift `frizqt__.ttf` (Reiter **Fonts**).
+- [ ] Optional: Gegner, die Duellflagge `duelingflag` und die Schrift `frizqt__.ttf` (Reiter **Fonts**).
 - [ ] Im Export-Ordner liegen zu jeder `.gltf` auch `.bin` und `.png`.
 - [ ] Auf der Seite „Importieren“ den **ganzen** Export-Ordner gewählt; die Tabelle „Gefunden“ zeigt Haken bei allen Wunsch-Elementen.
 - [ ] Zuerst die Standarddateien (Schritt 2), danach die eigenen Dateien (Schritt 4) per USB kopiert.

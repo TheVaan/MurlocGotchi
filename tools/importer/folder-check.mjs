@@ -48,6 +48,7 @@ const STAGE_FILES = {
   e: () => ["spr/egg.mgi", "spr/egg1.mgi", "spr/egg2.mgi"],
   enemy: (n) => ["idle", "attack", "hurt", "defeat"].map((s) => `spr/e${n}${s}.mgi`),
   font: () => [16, 24, 32, 48].map((s) => `font/f${s}.mgf`),
+  flag: () => ["icons/afight.mgi"],
 };
 // path of the glTF (or font) -> what the rules have to make of it (the blue/black murloc has no Stun clip: its `sad` stays the placeholder)
 const REAL = {
@@ -64,6 +65,8 @@ const REAL = {
   "creature/murloc/murloc_sahauginskinorange.gltf": { rule: "murloc", files: STAGE_FILES.a(2) },
   "creature/murloc/murloc_sahauginskinwhite.gltf": { rule: "murloc", files: STAGE_FILES.a(5) },
   "creature/murlocblueblack/murlocblueblack_3987167.gltf": { rule: "murloc", files: STAGE_FILES.a(7, ["sad"]) },
+  "creature/murloc2/murloc2_green.gltf": { rule: "murloc", files: STAGE_FILES.a(1) },
+  "world/generic/passivedoodads/duelingflag/duelingflag.gltf": { rule: "fightflag", files: STAGE_FILES.flag() },
   "fonts/frizqt__.ttf": { rule: "font", files: STAGE_FILES.font() },
 };
 const SYNTHETIC = {
@@ -75,6 +78,7 @@ const SYNTHETIC = {
   "creature/Wolf/WOLF.gltf": { rule: "enemy", files: STAGE_FILES.enemy(1) },
   "creature/notex/murloc_sahauginskingray.gltf": { rule: "murloc", files: STAGE_FILES.a(6), warning: /Texture missing/ },
   "creature/trunc/babymurloc_murlocbabygreen.gltf": { rule: "murloc", failsWhenRun: true },
+  "world/generic/passivedoodads/duelingflag/duelingflag.gltf": { rule: "fightflag", files: STAGE_FILES.flag() },
   "fonts/frizqt__.ttf": { rule: "font", files: STAGE_FILES.font() },
   "fonts/other.ttf": { rule: "font", unchecked: true },
 };
@@ -89,8 +93,11 @@ const IGNORED_SYNTHETIC = [
   [/interface\/icons\/\*\.png/, /Texture/],
   [/\*\.txt/, /without a rule/],
   [/creature\/egg\/\*\.png/, /Texture/],
+  // the particle textures of the dueling flag: in its glTF, but on no mesh
+  [/duelingflag\/\*\.png/, /Texture/],
 ];
-const EXPECT = synthetic ? SYNTHETIC : REAL;
+// the real folder may hold only some of the models: what is not in it is not expected
+const EXPECT = synthetic ? SYNTHETIC : Object.fromEntries(Object.entries(REAL).filter(([p]) => fs.existsSync(path.join(folder, p))));
 
 // ---- a local server for the page ----
 
@@ -158,7 +165,10 @@ try {
     const stag = plan.ignored.find((r) => /stag\.gltf/.test(r.path));
     check(stag?.count === 4, `the files of the ignored stag go with it (${stag?.count} of 4)`);
   } else {
-    check(plan.ignored.length === 0, `nothing ignored in the real folder (${JSON.stringify(plan.ignored)})`);
+    // only the particle textures of the dueling flag (partrock, dust2b) are left over, when the flag is in the folder
+    const flagged = fs.existsSync(path.join(folder, "world/generic/passivedoodads/duelingflag/duelingflag.gltf"));
+    const rest = plan.ignored.filter((r) => !(flagged && /duelingflag\/\*\.png$/.test(r.path) && r.count === 2));
+    check(rest.length === 0, `nothing ignored in the real folder but the 2 particle textures of the flag (${JSON.stringify(plan.ignored)})`);
   }
   await page.screenshot({ path: path.join(outDir, "folder-plan.png"), fullPage: true });
   // the collapsed list of the ignored: open it for the picture

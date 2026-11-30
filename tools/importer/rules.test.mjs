@@ -116,7 +116,7 @@ test("the file names of every slot are FAT 8.3 names the card accepts", () => {
     for (const s of def.slots) {
       for (const skin of [0, 7]) {
         const p = slotPath({ stage, skin, index: 4 }, s.slot);
-        assert.match(p, /^spr\/[a-z0-9]{1,8}\.mgi$/, p);
+        assert.match(p, stage === "icon" ? /^icons\/[a-z0-9]{1,8}\.mgi$/ : /^spr\/[a-z0-9]{1,8}\.mgi$/, p);
       }
     }
     const meta = metaPath({ stage, skin: 7 });
@@ -332,6 +332,84 @@ test("the estimate counts the pictures the slots will make, the options add slot
   assert.equal(all.items, 5);
   for (const i of p.items) i.checked = false;
   assert.deepEqual(totals(p.items), { items: 0, files: 0, bytes: 0, frames: 0, convertSeconds: 0, copySeconds: 0 });
+});
+
+// ---- the dueling flag (the picture of the fight button) ----
+
+/** The files of a made-up dueling flag: two materials on meshes (the pole and the banner), two particle materials on none. */
+function flagFolder(dir = "world/generic/passivedoodads/duelingflag", stem = "duelingflag") {
+  const names = ["bm_troll_supports01", "flag12", "partrock", "dust2b"];
+  const text = JSON.stringify({
+    asset: { version: "2.0" },
+    accessors: [{ max: [0.167] }],
+    animations: [["Spawn (ID 145 variation 0)"], ["Stand (ID 0 variation 0)"], ["Despawn (ID 157 variation 0)"]].map(([name]) => ({ name, samplers: [{ input: 0, output: 0 }] })),
+    buffers: [{ uri: `${stem}.bin` }, { uri: `${stem}_anim0-0.bin` }],
+    images: names.map((n) => ({ uri: `${n}.png` })),
+    textures: names.map((_, i) => ({ source: i })),
+    materials: names.map((name, i) => ({ name, pbrMetallicRoughness: { baseColorTexture: { index: i } } })),
+    meshes: [{ primitives: [{ material: 1 }] }, { primitives: [{ material: 0 }] }],
+  });
+  const files = { [`${dir}/${stem}.gltf`]: text, [`${dir}/${stem}.bin`]: "", [`${dir}/${stem}_anim0-0.bin`]: "" };
+  for (const n of names) files[`${dir}/${n}.png`] = "x";
+  return files;
+}
+
+test("the dueling flag is the fight icon: one item, icons/afight.mgi, one still picture", async () => {
+  const p = await plan({ ...flagFolder(), ...REAL_SHAPE });
+  const flag = p.items.find((i) => i.rule === "fightflag");
+  assert.equal(flag.label, "Fight icon: dueling flag (icons/afight.mgi)");
+  assert.equal(flag.checked, true);
+  assert.deepEqual(flag.params.model, { stage: "icon", color: null, skin: null });
+  const e = estimateItem(flag, defaultOptions());
+  assert.deepEqual(e.slots.map((s) => [s.slot, s.clip, s.frames, s.path]), [["afight", "Stand (ID 0 variation 0)", 1, "icons/afight.mgi"]]);
+  assert.equal(e.files, 1);
+  // the picture does not need the particle textures: they stay in the list of the ignored files
+  assert.deepEqual(flag.files.map((f) => f.name).sort(), ["bm_troll_supports01.png", "duelingflag.bin", "duelingflag.gltf", "duelingflag_anim0-0.bin", "flag12.png"]);
+  const rest = p.ignored.find((r) => r.path === "world/generic/passivedoodads/duelingflag/*.png");
+  assert.equal(rest.count, 2);
+  assert.match(rest.reason, /Texture/);
+  assert.equal(p.ignored.length, 1);
+  // after the creatures, before the font
+  assert.deepEqual(p.items.map((i) => i.rule), ["egg", "murloc", "murloc", "murloc", "fightflag", "font"]);
+});
+
+test("the flag is found by the name of its folder too, any case; other flags and doodads are not it", async () => {
+  const p = await plan({ ...flagFolder("World/Generic/PassiveDoodads/DuelingFlag", "flagmodel") });
+  assert.deepEqual(p.items.map((i) => i.rule), ["fightflag"]);
+  const q = await plan({ ...flagFolder("world/generic/passivedoodads/banner", "banner") });
+  assert.equal(q.items.length, 0);
+  assert.match(q.ignored.find((r) => r.path.endsWith("banner.gltf")).reason, /No rule/);
+});
+
+test("a flag without a Stand clip is ignored with the reason, a missing texture of the flag is a warning", async () => {
+  const files = flagFolder();
+  const key = "world/generic/passivedoodads/duelingflag/duelingflag.gltf";
+  const noStand = JSON.parse(files[key]);
+  noStand.animations = noStand.animations.filter((a) => !a.name.startsWith("Stand"));
+  const p = await plan({ ...files, [key]: JSON.stringify(noStand) });
+  assert.equal(p.items.length, 0);
+  assert.match(p.ignored.find((r) => r.path.endsWith("duelingflag.gltf")).reason, /Fight icon.*no fitting clip.*Stand/);
+  const lacking = { ...files };
+  delete lacking["world/generic/passivedoodads/duelingflag/flag12.png"];
+  const w = await plan(lacking);
+  assert.match(w.items[0].warnings[0], /Texture missing.*flag12\.png/);
+});
+
+test("the flag is named in German too, and an unused texture is only left out by a rule that says so", async () => {
+  useLang("de");
+  try {
+    const p = await plan(flagFolder());
+    assert.equal(p.items[0].label, "Kampf-Symbol: Duellflagge (icons/afight.mgi)");
+    assert.match(p.items[0].title, /Duellflagge/);
+  } finally {
+    useLang("en");
+  }
+  const s = summarizeGltf(JSON.parse(flagFolder()["world/generic/passivedoodads/duelingflag/duelingflag.gltf"]));
+  assert.deepEqual(s.unusedImages.sort(), ["dust2b.png", "partrock.png"]);
+  // the egg keeps the textures it names, used or not (as before)
+  const egg = await plan(flagFolder("creature/egg", "eggcreature01"));
+  assert.deepEqual(egg.items.map((i) => i.rule), ["egg"]);
+  assert.deepEqual(egg.ignored, []);
 });
 
 test("a new kind of export is added with a rule alone (icons as the example of the comment in import-rules.js)", async () => {

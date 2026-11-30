@@ -68,14 +68,15 @@ Everything in the table you search for in the **Models** tab (the font in the **
 | Enemy crab | `crab` | `creature/crab/crab.m2` | any entry | optional | `crab….gltf` |
 | Enemy spider | `spider` | `creature/spider/spider.m2` | any entry | optional | `spider….gltf` |
 | Font (**Fonts** tab) | `frizqt` | `fonts/frizqt__.ttf` | not applicable | optional (otherwise the built-in font) | `frizqt__.ttf` |
+| Fight icon (dueling flag, a world object) | `duelingflag` | `world/generic/passivedoodads/duelingflag/duelingflag.m2` | not applicable (if the list shows entries, the first one) | optional (otherwise the hand-drawn crossed-swords icon) | `duelingflag.gltf` |
 
 Notes on the table:
 
-- **Where the files go:** wow.export puts them in a folder that follows the model path: the egg to `creature/egg/`, the murlocs to `creature/murloc/`, `creature/murlocblueblack/` and so on, the font to `fonts/`. Every `.gltf` comes with a `.bin`, several `_anim….bin` and the `.png` textures.
+- **Where the files go:** wow.export puts them in a folder that follows the model path: the egg to `creature/egg/`, the murlocs to `creature/murloc/`, `creature/murlocblueblack/` and so on, the font to `fonts/`, the flag to `world/generic/passivedoodads/duelingflag/`. Every `.gltf` comes with a `.bin`, several `_anim….bin` and the `.png` textures.
 - **The skin is the color.** In the “Skins” list (right sidebar) every model has several entries, for example `murlocbabyblue (1234)`: first the name, then a number in brackets. Each export uses exactly **one** skin, so you make a separate export for every color.
 - **Tested** is the export of the rows egg, six baby colors (blue, green, orange, pink, purple, white), five adults (green, blue, orange, white, gray) and the black adult. The black baby, a gray baby and the enemies are derived from the names in the game but not yet tried with a real export. The enemies have only been tested with renamed murlocs so far; with real animals single animations may be missing (that picture then stays the placeholder).
 - **Pink and purple adults** are not known to WoW in the data we have seen. For a pink or purple murloc as an adult the game then draws the gray color.
-- **The small extra pictures** in the export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`, `sahauginreflect.png`) belong to the models and are harmless.
+- **The small extra pictures** in the export (`shockwave1.png`, `waterblobs1.png`, `tophat.png`, `armorreflect4.png`, `sahauginreflect.png`) belong to the models and are harmless. The flag brings two particle textures (`partrock.png`, `dust2b.png`); the importer does not need them and lists them under “Ignored”.
 
 ### Which names the importer understands
 
@@ -84,6 +85,7 @@ The page sorts the models by the file name of the `.gltf` (upper and lower case 
 - **Murloc:** “murloc” is in the name. If “baby” is in it, it is a baby, otherwise an adult. The **color** is the rest of the name when you leave out “murloc”, “baby”, “sahaugin”, “skin” and numbers: `blue`, `green`, `orange`, `pink`, `purple`, `white`, `gray`, `black`. Also valid are `grey` (= gray) and `blueblack` (= black, the color is guessed as black, the page notes that). If nothing is left (`murloc_sahauginskin`), the adult is green.
 - **Egg:** the name is `eggcreature` with digits (`eggcreature01`).
 - **Enemy:** “boar”, “wolf”, “kobold”, “crab” or “spider” is in the name or in the name of the folder.
+- **Fight icon:** the name of the `.gltf` starts with `duelingflag` or the folder is called `duelingflag`. It becomes `icons/afight.mgi`, the picture of the fight button.
 - **Font:** every `.ttf` file; `frizqt__.ttf` takes priority.
 
 ### What is the least that makes sense
@@ -122,6 +124,10 @@ The same way with the filter `eggcreature`, the model `creature/egg/eggcreature.
 
 The same way with the filters `boar`, `wolf`, `kobold`, `crab` and `spider` and the models from the table. Any skin per animal is enough.
 
+### The dueling flag (optional)
+
+The picture of the fight button: filter `duelingflag`, model `world/generic/passivedoodads/duelingflag/duelingflag.m2` (a world object, not a creature), with **Export animations** and **Export glTF** as for the murlocs. The importer makes a single still picture of it (the flag with the crossed swords, seen from the side); the “Stand” clip has to be in the export.
+
 ## Step by step: the font
 
 1. Click the **Fonts** tab at the top.
@@ -145,6 +151,11 @@ wow.export/
       murlocblueblack_<number>.gltf
   fonts/
     frizqt__.ttf
+  world/
+    generic/
+      passivedoodads/
+        duelingflag/
+          duelingflag.gltf      (+ .bin and .png)
 ```
 
 Every `.gltf` comes with a `.bin`, several `_anim….bin` (the animations) and at least one `.png` (the texture). The importer finds them itself; they may lie in the same folder or in a neighboring one. The folder names do not matter, only the file names count.
@@ -175,6 +186,7 @@ Nothing breaks. For everything that is missing the game takes the placeholder:
 | a model, a color, an enemy | That picture stays the hand-drawn placeholder figure. The game only hatches baby colors that are on the card; an adult without a matching color gets the substitute color. |
 | a single animation in the model (for example “Stun”) | Only that picture stays a placeholder; the report names it (“Not in the model, stays the placeholder”). |
 | the egg | The game shows the placeholder egg. |
+| the dueling flag | The fight button shows the hand-drawn crossed-swords icon. |
 | a texture | The model is drawn gray; the page warns (“Texture missing”). |
 | the font | The built-in font (capital letters only). |
 | the SD card altogether | The game runs with plain shapes. |
@@ -202,7 +214,7 @@ Nothing breaks. For everything that is missing the game takes the placeholder:
 - [ ] wow.export shows the wanted **Export Directory** under **Manage Settings**.
 - [ ] In the **Models** tab: **Textures** on, **Export animations** on, button set to **Export glTF**.
 - [ ] Egg, baby and adult colors exported (each color its own export, skin chosen beforehand).
-- [ ] Optional: enemies and the font `frizqt__.ttf` (**Fonts** tab).
+- [ ] Optional: enemies, the dueling flag `duelingflag` and the font `frizqt__.ttf` (**Fonts** tab).
 - [ ] The export folder holds a `.bin` and a `.png` for every `.gltf`.
 - [ ] On the “Import” page you picked the **whole** export folder; the “Found” table shows ticks for all the elements you want.
 - [ ] First the standard files (step 2), then your own files (step 4) copied over USB.
