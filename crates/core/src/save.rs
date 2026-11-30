@@ -323,7 +323,6 @@ fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
         && needs.hygiene <= 100
         && weight <= 100
         && poops <= MAX_POOPS
-        && skin < SKIN_COUNT
         && favorite_food < FOOD_KINDS
         && egg_taps < EGG_TAPS_TO_HATCH
         && bond <= 100
@@ -352,7 +351,7 @@ fn read_payload(payload: &[u8], version: u16) -> Option<SaveData> {
             poops,
             sleeping,
             sleep_origin,
-            skin,
+            skin: skin.min(SKIN_COUNT - 1), // a save of the old eight colors must not leave the six
             skin_pool: SKIN_POOL_ALL,
             skin_chosen: false,
             favorite_food,

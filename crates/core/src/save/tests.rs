@@ -171,7 +171,6 @@ fn an_intact_record_with_impossible_values_is_refused() {
         (25, 4),  // poops
         (26, 2),  // sleeping is a bool
         (27, 7),  // sleep origin
-        (28, 8),  // skin (there are 8)
         (29, 3),  // favourite food
         (31, 3),  // egg taps
         (38, 101), // bond
@@ -287,6 +286,14 @@ fn a_save_of_an_older_version_is_read_and_keeps_what_it_had() {
     let payload_len = (short.len() - HEADER_LEN - CRC_LEN) as u16;
     short[HEADER_LEN - 2..HEADER_LEN].copy_from_slice(&payload_len.to_le_bytes());
     assert_eq!(decode(&reseal(short)), Err(DecodeError::Invalid));
+}
+
+#[test]
+fn a_skin_beyond_the_six_colors_is_clamped_to_the_last_one() {
+    let mut rec = encoded(&sample(), 9);
+    rec[PAYLOAD_AT + 28] = 7;
+    let (data, _) = decode(&reseal(rec)).unwrap();
+    assert_eq!(data.game.skin, SKIN_COUNT - 1);
 }
 
 #[test]

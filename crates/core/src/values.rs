@@ -108,12 +108,14 @@ pub const TZ_MIN_MINUTES: i16 = -12 * 60;
 pub const TZ_MAX_MINUTES: i16 = 14 * 60;
 pub const TZ_STEP_MINUTES: i16 = 15;
 
-/// Skin colors a game can have. The importer gives each color a fixed number (blue 0, green 1,
-/// orange 2, pink 3, purple 4, white 5, gray 6, black 7); which ones are on the SD card decides
-/// which can hatch (see [`crate::Game::skin_pool`]).
-pub const SKIN_COUNT: u8 = 8;
+/// Skin colors a game can have: the six of the retail game. The importer gives each color a fixed
+/// number, the same for the baby and the grown-up: blue 0, green 1, orange 2, pink 3, purple 4,
+/// white 5 (the grown-up of a pink baby is the game's "purple", the one of a purple baby its
+/// "dark purple"). Which ones are on the SD card decides which can hatch (see
+/// [`crate::Game::skin_pool`]). Pool bits and saved skins beyond the count are ignored or clamped.
+pub const SKIN_COUNT: u8 = 6;
 /// Every skin set: the pool of a device that has not looked at the card.
-pub const SKIN_POOL_ALL: u8 = u8::MAX;
+pub const SKIN_POOL_ALL: u8 = (1 << SKIN_COUNT) - 1;
 pub const FOOD_KINDS: u8 = 3;
 
 // Actions (TP `feedBerry`, `feedCandy`, `play`, `playResult`, `clean`, `caress`).

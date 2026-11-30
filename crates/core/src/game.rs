@@ -383,12 +383,12 @@ impl Game {
     /// One of the skins in the pool, evenly; skin 0 when the pool is empty.
     fn roll_skin<R: Rng + ?Sized>(&self, rng: &mut R) -> u8 {
         let allowed = |i: u8| i < SKIN_COUNT && self.skin_pool & (1 << i) != 0;
-        let count = (0..8).filter(|&i| allowed(i)).count() as u32;
+        let count = (0..SKIN_COUNT).filter(|&i| allowed(i)).count() as u32;
         if count == 0 {
             return 0;
         }
         let nth = rng.below(count) as usize;
-        (0..8).filter(|&i| allowed(i)).nth(nth).unwrap_or(0)
+        (0..SKIN_COUNT).filter(|&i| allowed(i)).nth(nth).unwrap_or(0)
     }
 
     /// Hatch: the egg becomes a baby; skin and favourite food are rolled, needs stay as they are.

@@ -1466,7 +1466,7 @@ fn only_installed_skins_hatch_and_a_card_without_pictures_allows_all() {
         r.pass(2);
         r.game().skin
     };
-    assert_eq!(hatch(0b0100_0000), 6, "only skin 6 is installed");
+    assert_eq!(hatch(0b0010_0000), 5, "only skin 5 is installed");
     assert_eq!(hatch(0b0000_0100), 2);
     // no pictures on the card (pool 0): every skin may hatch, here the scripted generator's pick
     let any = hatch(0);
@@ -1483,16 +1483,19 @@ fn a_grown_up_without_its_own_color_gets_the_color_chosen_for_it() {
         }
         m
     };
-    // the grown-up murloc exists in blue (0), green (1), orange (2), purple (4) and white (5)
-    let grown = with('a', &[0, 1, 2, 4, 5]);
-    for (own, shown) in [(0u8, 0u8), (1, 1), (2, 2), (3, 4), (4, 4), (5, 5)] {
-        assert_eq!(effective_skin(&grown, 'a', own), shown, "skin {own}");
+    // the grown-up murloc exists in all six colors: each baby color grows up into the same number
+    // (3 is the game's "purple", 4 its "dark purple")
+    let grown = with('a', &[0, 1, 2, 3, 4, 5]);
+    for own in 0..SKIN_COUNT {
+        assert_eq!(effective_skin(&grown, 'a', own), own, "skin {own}");
     }
-    // the chosen color is not there either: the first one that is
-    assert_eq!(effective_skin(&with('a', &[1, 2, 5]), 'a', 3), 1);
-    // gray and black keep their own color when the card has it
-    assert_eq!(effective_skin(&with('a', &[0, 6, 7]), 'a', 6), 6);
-    assert_eq!(effective_skin(&with('a', &[0, 6, 7]), 'a', 7), 7);
+    assert_eq!(crate::render::GROWN_UP_FALLBACK, [0, 1, 2, 3, 4, 5]);
+    // a grown-up color that is missing on the card: the first one that is there
+    let partial = with('a', &[1, 2, 5]);
+    assert_eq!(effective_skin(&partial, 'a', 3), 1);
+    assert_eq!(effective_skin(&partial, 'a', 4), 1);
+    assert_eq!(effective_skin(&partial, 'a', 0), 1);
+    assert_eq!(effective_skin(&partial, 'a', 5), 5, "its own color is kept");
     // babies take no fixed color: the first that exists
     assert_eq!(effective_skin(&with('b', &[2, 4]), 'b', 3), 2);
 }
