@@ -310,7 +310,7 @@ export function estimateItem(item, options = defaultOptions()) {
   }
   const frames = slots.reduce((n, s) => n + s.frames, 0);
   const meta = metaPath(model) && slots.some((s) => s.slot === "idle") ? 1 : 0;
-  return { files: slots.length + meta, bytes: Math.round(frames * stage.bytesPerFrame) + meta * 60, frames, slots, missing };
+  return { files: slots.length + meta, bytes: Math.round(frames * stage.bytesPerFrame) + meta * 200, frames, slots, missing };
 }
 
 /** The sums of the ticked items: files, bytes, frames and the seconds the conversion and the copy will take (guesses). */
