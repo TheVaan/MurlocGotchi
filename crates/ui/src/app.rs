@@ -220,6 +220,9 @@ pub struct App {
     hint: Option<(Key, u64)>,
     heart_until: u64,
     bubbles_until: u64,
+    /// Until when the flight of the food (it comes in from the right of the mouth, beyond the redraw
+    /// box of a measured creature) still has to be redrawn: the meal and two animation steps after.
+    food_until: u64,
     /// The training game that runs (or shows its results) while a game scene is on.
     session: Option<Session>,
     /// The result of the game has been given to the murloc (needs, bond, experience, training) already.
@@ -283,7 +286,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, hint: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, hint: None, heart_until: 0, bubbles_until: 0, food_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     /// Continue a saved game.
@@ -294,7 +297,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, hint: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
+        Self { game: Some(game), settings, clock, scene, transient: None, hint: None, heart_until: 0, bubbles_until: 0, food_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     pub fn scene(&self) -> Scene {
@@ -953,7 +956,7 @@ impl App {
             }
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
-        let App { game, scene, transient, heart_until, .. } = self;
+        let App { game, scene, transient, heart_until, food_until, .. } = self;
         *scene = Scene::Main;
         let Some(game) = game.as_mut() else { return };
         for i in 0..4usize {
@@ -964,6 +967,7 @@ impl App {
             let loved = matches!(res, Ok(o) if o.heart);
             if finish(heart_until, res, if loved { "favorite" } else { sound }, now_ms, ev).is_some() {
                 *transient = Some((Transient::Eat(i as u8), now_ms));
+                *food_until = now_ms + EAT_MS + 2 * ANIM_MS;
             }
             return;
         }
@@ -1122,6 +1126,10 @@ impl App {
                 }
                 if self.hint_area_dirty(now_ms) {
                     r = bounds(r, HINT);
+                }
+                if now_ms < self.food_until {
+                    // the food flies in from beyond the box of the creature, and its last picture has to go
+                    r = bounds(r, food_flight_area(self.creature_meta.mouth_on_screen(), g.stage != Stage::Baby));
                 }
                 Some(blink(r))
             }

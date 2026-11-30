@@ -1708,6 +1708,46 @@ fn a_meta_file_sets_the_mouth_the_stroke_area_and_the_redraw_area_of_the_creatur
     assert_eq!(*r.app.creature_meta(), CreatureMeta::default());
 }
 
+/// The food flies in from the right of the mouth, and with a measured mouth that start lies outside
+/// the redraw box of the creature. Drawing only the box must still give the picture of a full
+/// drawing at every step, also after the meal: no piece of the food stays behind.
+#[test]
+fn the_food_leaves_nothing_behind_when_only_the_redraw_box_is_drawn() {
+    let measured = assets_with_meta("MGM1\nmouth 176 134\nbody 64 46 127 176\nanim 2 2 236 224\nfeet 129 220\nhead 160 71\n");
+    for food in 0..4usize {
+        let mut r = Rig::start_hatched(0);
+        r.app.refresh_creature_meta(&measured);
+        r.game_mut().needs = Needs { food: 30, joy: 90, energy: 90, hygiene: 90 };
+        let mut panel = Framebuffer::new(true);
+        let mut renderer = Renderer::new();
+        r.app.mark_drawn();
+        renderer.render(&r.app, &mut panel, &measured, r.now_unix, r.now_ms);
+        let mut last_sig = Some(r.app.visual_signature(r.now_unix));
+        r.tap(action_icon(0));
+        r.tap(food_icon(food));
+        assert!(r.app.eating(r.now_ms).is_some(), "the meal started");
+        for step in 0..40u64 {
+            r.now_ms += 100;
+            r.app.tick(r.now_ms, &mut r.rng);
+            let sig = r.app.visual_signature(r.now_unix);
+            if last_sig != Some(sig) {
+                panel.set_clip(None);
+                renderer.render(&r.app, &mut panel, &measured, r.now_unix, r.now_ms);
+                last_sig = Some(sig);
+                r.app.mark_drawn();
+            } else if let Some(a) = r.app.animated_area(r.now_ms) {
+                panel.set_clip(Some((a.x, a.y, a.w, a.h)));
+                renderer.render(&r.app, &mut panel, &measured, r.now_unix, r.now_ms);
+                panel.set_clip(None);
+                r.app.mark_drawn();
+            }
+            let mut reference = Framebuffer::new(true);
+            Renderer::new().render(&r.app, &mut reference, &measured, r.now_unix, r.now_ms);
+            assert!(panel.pixels() == reference.pixels(), "food {food}, step {step} ({} ms): the panel differs from a full drawing", r.now_ms);
+        }
+    }
+}
+
 #[test]
 fn the_meta_file_is_part_of_what_is_loaded_for_a_creature() {
     let a = assets();
