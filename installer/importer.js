@@ -115,7 +115,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
   if (!model) throw new Error(t("err_model_unsupported", { name: gltfName }));
   const stage = STAGES[model.stage];
   // the size of a picture, the feet row, the margin and the facing (a model of the fight faces left)
-  const { size: SIZE, feetRow: FEET_ROW, pad: PAD, mirror } = SHEETS[stage.sheet];
+  const { size: SIZE, feetRow: FEET_ROW, pad: PAD, mirror, centered, fitWidth, view: VIEW } = SHEETS[stage.sheet];
   const SLOTS = slotsFor(model.stage, options);
   onProgress(t("p_reading_model"), 0, 1);
   const gltf = await loadGltf(files, gltfName, missingTextures);
@@ -155,7 +155,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
 
   // One fixed picture section for the whole creature (not per animation): the union of the
   // space it takes in any frame of any animation, seen from the 3/4 view the game uses.
-  const dir = new THREE.Vector3(Math.sin(0.5), 0.25, Math.cos(0.5)).normalize();
+  const dir = new THREE.Vector3(Math.sin(VIEW.yaw), VIEW.height, Math.cos(VIEW.yaw)).normalize();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
   // A slot is a clip played from the start, or: `lying` (the last picture of the clip, with a
   // slow breathing), `grow` (the clip while the creature grows from small, with a little
@@ -230,7 +230,10 @@ export async function convert(files, gltfName, encoder, options = {}) {
       }
     }
   }
-  const fit = (q) => Math.min((SIZE - 2 * PAD) / (q.maxX - q.minX), (FEET_ROW - PAD) / (q.maxY - q.minY));
+  // an icon fills the picture with the whole model; a creature stands on the feet row
+  const fit = (q) => (centered
+    ? (SIZE - 2 * PAD) / (fitWidth ? q.maxX - q.minX : Math.max(q.maxX - q.minX, q.maxY - q.minY))
+    : Math.min((SIZE - 2 * PAD) / (q.maxX - q.minX), (FEET_ROW - PAD) / (q.maxY - q.minY)));
   const scale = fit(extent);
   // The section of a slot: the standing animations share one (same scale, same middle, feet on
   // the same row); a lying creature keeps the scale but is centered on itself and rests on that
@@ -239,12 +242,13 @@ export async function convert(files, gltfName, encoder, options = {}) {
     // `own`: a clip that ends lying down (Death) is placed by its own extent too
     const alone = s.kind === "lying" || s.own;
     const q = alone ? perSlot[s.slot] : extent;
-    return { scale: alone ? Math.min(scale, fit(q)) : scale, cx: (q.minX + q.maxX) / 2, minY: q.minY };
+    return { scale: alone ? Math.min(scale, fit(q)) : scale, cx: (q.minX + q.maxX) / 2, cy: (q.minY + q.maxY) / 2, minY: q.minY, maxY: q.maxY };
   };
   const frame = (f) => {
     camera.left = f.cx - SIZE / 2 / f.scale;
     camera.right = f.cx + SIZE / 2 / f.scale;
-    camera.bottom = f.minY - (SIZE - FEET_ROW) / f.scale;
+    // fitWidth: a tall model (a banner on a long pole) fills the width and shows its top: the pole runs out at the bottom
+    camera.bottom = fitWidth ? f.maxY + PAD / f.scale - SIZE / f.scale : centered ? f.cy - SIZE / 2 / f.scale : f.minY - (SIZE - FEET_ROW) / f.scale;
     camera.top = camera.bottom + SIZE / f.scale;
     camera.updateProjectionMatrix();
   };

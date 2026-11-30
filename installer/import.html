@@ -357,7 +357,7 @@
       g2.putImageData(new ImageData(toStraight(p.rgba), p.width, p.height), 0, 0);
       // the red dot is where the game thinks the mouth is (the food flies there)
       if (slot === "idle" && mouth && mouth.x !== null) { g2.fillStyle = "#e00"; g2.beginPath(); g2.arc(mouth.x, mouth.y, 5, 0, 2 * Math.PI); g2.fill(); }
-      const name = info.stage === "e" ? slot : info.stage === "enemy" ? `e${info.index} ${slot}` : `${info.stage}${info.skin} ${slot}`;
+      const name = info.stage === "e" || info.stage === "icon" ? slot : info.stage === "enemy" ? `e${info.index} ${slot}` : `${info.stage}${info.skin} ${slot}`;
       fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: name }));
       return fig;
     })));
