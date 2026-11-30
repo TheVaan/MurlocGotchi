@@ -168,6 +168,7 @@ test("release-please: the settings of the versioning rules", () => {
   const manifest = JSON.parse(read(".release-please-manifest.json"));
   assert.deepEqual(Object.keys(manifest), ["."]);
   assert.match(cfg["bootstrap-sha"], /^[0-9a-f]{40}$/);
+  assert.equal(cfg["initial-version"], "0.1.0", "without it the first release would be 1.0.0");
   const shown = cfg["changelog-sections"].filter((s) => !s.hidden).map((s) => s.type);
   for (const t of ["feat", "fix"]) assert.ok(shown.includes(t), `${t} must be in the changelog`);
 });
