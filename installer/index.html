@@ -20,16 +20,6 @@
     background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 1.05rem;
   }
   .tag { font-size: .78rem; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .55rem; margin-left: auto; white-space: nowrap; }
-  .substeps { list-style: none; padding: 0; margin: .6rem 0 0; counter-reset: sub; }
-  .substeps > li { counter-increment: sub; padding: .8rem 0 .2rem 2.4rem; position: relative; border-top: 1px solid var(--line); margin-top: .8rem; }
-  .substeps > li:first-child { border-top: 0; margin-top: 0; padding-top: .2rem; }
-  .substeps > li::before {
-    content: counter(sub, lower-alpha); position: absolute; left: 0; top: .85rem; width: 1.6rem; height: 1.6rem; border-radius: 50%;
-    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: .85rem;
-  }
-  .substeps > li:first-child::before { top: .25rem; }
-  .substeps h3 { margin: 0 0 .2rem; }
-  .substeps p { margin: .2rem 0; }
   .footer { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; }
   .footer a { color: inherit; }
 </style>
@@ -42,8 +32,9 @@
     <nav aria-label="Steps" data-i18n-attr="aria-label:nav_label">
       <ol class="stepnav">
         <li><a href="#flash" aria-current="page"><span class="n">1</span><span data-i18n="nav1"></span></a></li>
-        <li><a href="import.html"><span class="n">2</span><span data-i18n="nav2"></span></a></li>
-        <li><a href="#copy"><span class="n">3</span><span data-i18n="nav3"></span></a></li>
+        <li><a href="#standard"><span class="n">2</span><span data-i18n="nav2"></span></a></li>
+        <li><a href="import.html"><span class="n">3</span><span data-i18n="nav3"></span></a></li>
+        <li><a href="#copy"><span class="n">4</span><span data-i18n="nav4"></span></a></li>
         <li class="guide"><a href="export-guide.html"><span data-i18n="nav_guide"></span></a></li>
       </ol>
     </nav>
@@ -82,42 +73,40 @@
     </li>
 
     <li>
+      <section class="step" id="standard" aria-labelledby="h-standard">
+        <h2 id="h-standard"><span class="badge" aria-hidden="true">2</span><span data-i18n="s2_title"></span></h2>
+        <p data-i18n="usb_intro"></p>
+        <div class="row">
+          <button id="usb-copy" type="button" class="primary" data-i18n="usb_button"></button>
+          <p id="usb-cannot" hidden data-i18n-html="unsupported"></p>
+        </div>
+        <progress id="usb-bar" max="100" value="0" hidden aria-label="Progress" data-i18n-attr="aria-label:progress_label"></progress>
+        <p id="usb-status" role="status"></p>
+        <p class="muted"><small data-i18n="usb_note"></small></p>
+      </section>
+    </li>
+
+    <li>
       <section class="step" id="import" aria-labelledby="h-import">
-        <h2 id="h-import"><span class="badge" aria-hidden="true">2</span><span data-i18n="s2_title"></span><span class="tag" data-i18n="optional"></span></h2>
-        <p data-i18n="s2_intro"></p>
+        <h2 id="h-import"><span class="badge" aria-hidden="true">3</span><span data-i18n="s3_title"></span><span class="tag" data-i18n="optional"></span></h2>
+        <p data-i18n="s3_intro"></p>
         <ul>
-          <li data-i18n-html="s2_a"></li>
-          <li data-i18n-html="s2_b"></li>
+          <li data-i18n-html="s3_a"></li>
+          <li data-i18n-html="s3_b"></li>
         </ul>
         <div class="row">
           <a class="btn" href="import.html" data-i18n="import_button"></a>
           <a class="btn secondary" href="export-guide.html" data-i18n="guide_button"></a>
         </div>
-        <p class="muted"><small data-i18n="s2_note"></small></p>
+        <p class="muted"><small data-i18n="s3_note"></small></p>
       </section>
     </li>
 
     <li>
       <section class="step" id="copy" aria-labelledby="h-copy">
-        <h2 id="h-copy"><span class="badge" aria-hidden="true">3</span><span data-i18n="s3_title"></span></h2>
-        <p data-i18n="s3_intro"></p>
-        <ol class="substeps">
-          <li>
-            <h3 data-i18n="usb_title"></h3>
-            <p data-i18n="usb_intro"></p>
-            <div class="row">
-              <button id="usb-copy" type="button" class="primary" data-i18n="usb_button"></button>
-              <p id="usb-cannot" hidden data-i18n-html="unsupported"></p>
-            </div>
-            <progress id="usb-bar" max="100" value="0" hidden aria-label="Progress" data-i18n-attr="aria-label:progress_label"></progress>
-            <p id="usb-status" role="status"></p>
-            <p class="muted"><small data-i18n="usb_note"></small></p>
-          </li>
-          <li>
-            <h3 data-i18n="own_title"></h3>
-            <p data-i18n-html="own_text"></p>
-          </li>
-        </ol>
+        <h2 id="h-copy"><span class="badge" aria-hidden="true">4</span><span data-i18n="s4_title"></span><span class="tag" data-i18n="optional"></span></h2>
+        <p data-i18n-html="s4_text"></p>
+        <div class="note" data-i18n-html="s4_order"></div>
       </section>
     </li>
   </ol>
@@ -142,20 +131,15 @@
       skip: "Skip to the content",
       nav_label: "Steps",
       nav1: "Flash",
-      nav2: "Import",
-      nav3: "Copy",
+      nav2: "Standard files",
+      nav3: "Import",
       nav_guide: "Export guide (German)",
-      intro: "Three steps bring MurlocGotchi to your device: put the program on the board, optionally make your own pictures, and copy the files to the SD card.",
+      intro: "Four steps bring MurlocGotchi to your device: put the program on the board, copy the standard files to the SD card, optionally make your own pictures from your own copy of the game, and copy those to the card as well.",
       optional: "optional",
-      s2_a: "<strong>First</strong> export the files with wow.export; the <strong>export guide</strong> (in German) shows exactly what to pick.",
-      s2_b: "<strong>Then</strong> open the <strong>importer</strong> and choose the whole export folder: it converts what the game can use.",
       import_button: "Open the importer",
       guide_button: "Read the export guide",
-      s2_note: "The importer page and the guide are in German. Your files stay on your computer.",
-      s3_title: "Copy everything to the device",
-      s3_intro: "Both parts go over the USB cable to the SD card in the board; the card never has to come out. Do them in this order:",
-      own_title: "Your own pictures (only if you imported)",
-      own_text: "Back on the <a href=\"import.html\">importer page</a> use its button <em>Copy to the card via USB</em>. Do this <strong>after</strong> the standard files: it replaces the matching standard figures.",
+      s3_title: "Import your own creatures and font",
+      s3_intro: "Without your own pictures the game runs with plain placeholder figures. If you own World of Warcraft, you can export the murlocs, the egg and the font from your own copy and convert them here. Everything happens in your browser, nothing is uploaded.",
       progress_label: "Progress",
       legal: "Not affiliated with or endorsed by Blizzard Entertainment. No game files are part of this project.",
       title: "Install MurlocGotchi",
@@ -170,10 +154,8 @@
       dialog_english: "The installer dialog that opens is in English.",
       after_flash: "<strong>When the installation is done:</strong> the device starts and shows the language choice. <strong>Close the installer dialog first, then wait a moment: the device restarts once more when the dialog closes.</strong> Only use it after that, otherwise your first taps are lost.",
       save_note: "<strong>Your saved game is kept.</strong> An update only replaces the program. Tick “Erase device” in the dialog only if you want to start from scratch: the saved game is gone then, too.",
-      s2_title: "Import your own creatures and font",
       console_link: "Developer console (local instance only)",
-      usb_title: "The standard files (sounds, icons, backgrounds, placeholder figures)",
-      usb_intro: "The SD card stays in the board. A new card without a file system is formatted when the game asks for it on the display. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
+      usb_intro: "Sounds, icons, backgrounds and the placeholder figures. The SD card stays in the board. A new card without a file system is formatted when the game asks for it on the display. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
       usb_button: "Copy files via USB",
       usb_note: "Every file is checked on the card after it was written. This can take a few minutes: keep this page open and the cable plugged in.",
       usb_waiting: "Waiting for the game on the board\u2026",
@@ -186,31 +168,33 @@
       usb_fail_open: "The board could not be opened: {message}",
       usb_fail_fetch: "A file could not be loaded from this page: {message}",
       usb_fail_other: "Something went wrong: {message}",
-      s2_intro: "Without your own pictures the game runs with plain placeholder figures. If you own World of Warcraft, you can export the murlocs, the egg and the font from your own copy and convert them here. Everything happens in your browser, nothing is uploaded.",
       help_title: "Trouble?",
       help_a: "The board is not in the list: try another cable or another USB port; no other program (terminal, development environment) may hold the serial port open.",
       help_b: "The installation stops: unplug the cable, plug it in again, press RESET and try once more.",
-      unknown: "unknown"
+      unknown: "unknown",
+      s3_a: "<strong>First</strong> export the files with wow.export; the <strong>export guide</strong> (in German) shows exactly what to pick.",
+      s3_b: "<strong>Then</strong> open the <strong>importer</strong> and choose the whole export folder: it converts what the game can use.",
+      s3_note: "The importer page and the guide are in German. Your files stay on your computer.",
+      nav4: "Copy",
+      s2_title: "Copy the standard files to the card",
+      s4_title: "Copy your own files to the card",
+      s4_text: "When the import is done, the <a href=\"import.html\">importer page</a> offers the button <em>Copy to the card via USB</em>. Use it just like in step 2: the game runs on the board and the SD card stays in the board.",
+      s4_order: "<strong>Do this after step 2.</strong> Your files replace the matching standard figures; if you copied the standard files afterwards, they would overwrite your own pictures again."
     },
     de: {
       page_title: "MurlocGotchi installieren",
       skip: "Zum Inhalt springen",
       nav_label: "Schritte",
       nav1: "Flashen",
-      nav2: "Importieren",
-      nav3: "Kopieren",
+      nav2: "Standarddateien",
+      nav3: "Importieren",
       nav_guide: "Export-Anleitung",
-      intro: "In drei Schritten kommt MurlocGotchi auf dein Gerät: das Programm auf das Board spielen, optional eigene Bilder machen und die Dateien auf die SD-Karte kopieren.",
+      intro: "In vier Schritten kommt MurlocGotchi auf dein Gerät: das Programm auf das Board spielen, die Standarddateien auf die SD-Karte kopieren, optional aus der eigenen Spielkopie eigene Bilder machen und diese ebenfalls auf die Karte kopieren.",
       optional: "optional",
-      s2_a: "<strong>Zuerst</strong> mit wow.export die Dateien exportieren; die <strong>Export-Anleitung</strong> zeigt genau, was dafür zu wählen ist.",
-      s2_b: "<strong>Dann</strong> den <strong>Importer</strong> öffnen und den ganzen Export-Ordner wählen: er wandelt um, was das Spiel brauchen kann.",
       import_button: "Importer öffnen",
       guide_button: "Export-Anleitung lesen",
-      s2_note: "Die Dateien bleiben auf deinem Computer.",
-      s3_title: "Alles auf das Gerät kopieren",
-      s3_intro: "Beides geht per USB-Kabel auf die SD-Karte im Board; die Karte muss nie heraus. Bitte in dieser Reihenfolge:",
-      own_title: "Eigene Bilder (nur wenn du importiert hast)",
-      own_text: "Zurück auf der <a href=\"import.html\">Importer-Seite</a> den Knopf <em>Per USB auf die Karte kopieren</em> benutzen. Das <strong>nach</strong> den Standarddateien tun: es ersetzt die passenden Standardfiguren.",
+      s3_title: "Eigene Kreaturen und Schrift importieren",
+      s3_intro: "Ohne eigene Bilder läuft das Spiel mit einfachen Platzhalter-Figuren. Wer World of Warcraft besitzt, kann die Murlocs, das Ei und die Schrift aus der eigenen Kopie exportieren und hier umwandeln. Alles läuft im Browser, nichts wird hochgeladen.",
       progress_label: "Fortschritt",
       legal: "Nicht mit Blizzard Entertainment verbunden und nicht von ihnen unterstützt. Dateien aus dem Spiel sind nicht Teil dieses Projekts.",
       title: "MurlocGotchi installieren",
@@ -225,10 +209,8 @@
       dialog_english: "Der Installationsdialog, der sich öffnet, ist auf Englisch.",
       after_flash: "<strong>Wenn die Installation fertig ist:</strong> Das Gerät startet und zeigt die Sprachwahl. <strong>Erst den Installationsdialog schließen und einen Moment warten: Das Gerät startet beim Schließen noch einmal neu.</strong> Erst danach bedienen, sonst gehen die ersten Eingaben verloren.",
       save_note: "<strong>Dein Spielstand bleibt erhalten.</strong> Ein Update überschreibt nur das Programm. Das Kästchen „Erase device“ im Dialog nur ankreuzen, wenn du bei null anfangen willst: dann ist auch der Spielstand weg.",
-      s2_title: "Eigene Kreaturen und Schrift importieren",
       console_link: "Entwickler-Konsole (nur auf einer lokalen Instanz)",
-      usb_title: "Die Standarddateien (Töne, Symbole, Hintergründe, Platzhalter-Figuren)",
-      usb_intro: "Die SD-Karte bleibt im Board. Eine neue Karte ohne Dateisystem wird formatiert, wenn das Spiel auf dem Display danach fragt. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
+      usb_intro: "Töne, Symbole, Hintergründe und die Platzhalter-Figuren. Die SD-Karte bleibt im Board. Eine neue Karte ohne Dateisystem wird formatiert, wenn das Spiel auf dem Display danach fragt. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
       usb_button: "Dateien per USB kopieren",
       usb_note: "Jede Datei wird nach dem Schreiben auf der Karte geprüft. Das kann einige Minuten dauern: Diese Seite offen lassen und das Kabel stecken lassen.",
       usb_waiting: "Warte auf das Spiel auf dem Board\u2026",
@@ -241,11 +223,18 @@
       usb_fail_open: "Das Board konnte nicht geöffnet werden: {message}",
       usb_fail_fetch: "Eine Datei konnte von dieser Seite nicht geladen werden: {message}",
       usb_fail_other: "Etwas ist schiefgegangen: {message}",
-      s2_intro: "Ohne eigene Bilder läuft das Spiel mit einfachen Platzhalter-Figuren. Wer World of Warcraft besitzt, kann die Murlocs, das Ei und die Schrift aus der eigenen Kopie exportieren und hier umwandeln. Alles läuft im Browser, nichts wird hochgeladen.",
       help_title: "Probleme?",
       help_a: "Das Board erscheint nicht in der Liste: anderes Kabel oder anderen USB-Anschluss probieren; kein anderes Programm (Terminal, Entwicklungsumgebung) darf die serielle Schnittstelle offen halten.",
       help_b: "Die Installation bricht ab: Kabel abziehen, wieder anstecken, RESET drücken und es noch einmal versuchen.",
-      unknown: "unbekannt"
+      unknown: "unbekannt",
+      s3_a: "<strong>Zuerst</strong> mit wow.export die Dateien exportieren; die <strong>Export-Anleitung</strong> zeigt genau, was dafür zu wählen ist.",
+      s3_b: "<strong>Dann</strong> den <strong>Importer</strong> öffnen und den ganzen Export-Ordner wählen: er wandelt um, was das Spiel brauchen kann.",
+      s3_note: "Die Dateien bleiben auf deinem Computer.",
+      nav4: "Kopieren",
+      s2_title: "Standarddateien auf die Karte kopieren",
+      s4_title: "Eigene Dateien auf die Karte kopieren",
+      s4_text: "Wenn der Import fertig ist, bietet die <a href=\"import.html\">Importer-Seite</a> den Knopf <em>Per USB auf die Karte kopieren</em>. Benutze ihn wie in Schritt 2: Das Spiel läuft auf dem Board, die SD-Karte bleibt im Board.",
+      s4_order: "<strong>Das nach Schritt 2 tun.</strong> Deine Dateien ersetzen die passenden Standardfiguren; würdest du die Standarddateien danach kopieren, überschrieben sie deine Bilder wieder."
     }
   };
 

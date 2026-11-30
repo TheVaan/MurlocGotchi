@@ -138,8 +138,9 @@ export function renderPage(md) {
     <nav aria-label="Schritte">
       <ol class="stepnav">
         <li><a href="index.html#flash"><span class="n">1</span>Flashen</a></li>
-        <li><a href="import.html"><span class="n">2</span>Importieren</a></li>
-        <li><a href="index.html#copy"><span class="n">3</span>Kopieren</a></li>
+        <li><a href="index.html#standard"><span class="n">2</span>Standarddateien</a></li>
+        <li><a href="import.html"><span class="n">3</span>Importieren</a></li>
+        <li><a href="index.html#copy"><span class="n">4</span>Kopieren</a></li>
         <li class="guide"><a href="export-guide.html" aria-current="page">Export-Anleitung</a></li>
       </ol>
     </nav>

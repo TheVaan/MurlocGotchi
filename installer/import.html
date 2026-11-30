@@ -45,17 +45,18 @@
     <nav aria-label="Schritte">
       <ol class="stepnav">
         <li><a href="index.html#flash"><span class="n">1</span>Flashen</a></li>
-        <li><a href="import.html" aria-current="page"><span class="n">2</span>Importieren</a></li>
-        <li><a href="index.html#copy"><span class="n">3</span>Kopieren</a></li>
+        <li><a href="index.html#standard"><span class="n">2</span>Standarddateien</a></li>
+        <li><a href="import.html" aria-current="page"><span class="n">3</span>Importieren</a></li>
+        <li><a href="index.html#copy"><span class="n">4</span>Kopieren</a></li>
         <li class="guide"><a href="export-guide.html">Export-Anleitung</a></li>
       </ol>
     </nav>
   </div>
-  <h1>Importer</h1>
+  <h1>Importer (Schritt 3)</h1>
   <p class="muted">Wandelt einen mit <strong>wow.export</strong> exportierten Ordner (glTF mit Animationen und Texturen, Schriften) in die Dateien des Spiels um. Alles läuft in diesem Browser, nichts wird hochgeladen (auch wenn Chrome beim Ordnerwählen „hochladen“ sagt: die Dateien werden nur hier gelesen). <strong>Noch nichts exportiert?</strong> Die <a href="export-guide.html">Export-Anleitung</a> zeigt Schritt für Schritt, was in wow.export zu wählen ist.</p>
 
   <section>
-    <h2>1. Export-Ordner wählen</h2>
+    <h2>Export-Ordner wählen</h2>
     <p>Den <strong>ganzen</strong> Export-Ordner von wow.export wählen (er darf Unterordner haben, zum Beispiel <code>creature/murloc</code> und <code>fonts</code>) oder den Ordner hierher ziehen. Die Seite erkennt, was das Spiel brauchen kann; alles andere wird übersprungen und weiter unten mit dem Grund aufgelistet.</p>
     <div class="row">
       <label class="button">Ordner wählen… <input id="folder" class="vh" type="file" webkitdirectory multiple></label>
@@ -69,7 +70,7 @@
   </section>
 
   <section id="plan" hidden>
-    <h2>2. Was gefunden wurde</h2>
+    <h2>Was gefunden wurde</h2>
     <p id="summary"></p>
     <div id="optionlist" class="row"></div>
     <div class="scroll">
@@ -89,7 +90,7 @@
   </section>
 
   <section id="result" hidden>
-    <h2>3. Ergebnis</h2>
+    <h2>Ergebnis und Kopieren (Schritt 4)</h2>
     <div class="scroll"><table id="itemresult"></table></div>
     <p id="missing" class="muted"></p>
     <details open>
@@ -106,7 +107,7 @@
       <button id="savedir" type="button" hidden>In einen Ordner schreiben</button>
     </div>
     <p id="usbstatus" role="status" class="muted"></p>
-    <p class="muted"><small><strong>Reihenfolge:</strong> Kopiere erst die Standarddateien auf der <a href="index.html#copy">Startseite (Schritt 3)</a>, danach diese Dateien: sie ersetzen die passenden Standardfiguren, umgekehrt würden die Standardfiguren deine überschreiben. Das Spiel muss auf dem Board laufen und die Karte im Board stecken (wie beim Kopieren auf der Installer-Seite). Dateien ohne Animation im Modell bleiben die Platzhalter. Das ZIP und der Ordner enthalten die Dateien so, wie sie auf der Karte liegen (<code>spr/…</code>, <code>font/…</code>), für eine Karte, an die man direkt herankommt.</small></p>
+    <p class="muted"><small><strong>Nach Schritt 2:</strong> Kopiere diese Dateien erst, wenn die <a href="index.html#standard">Standarddateien (Schritt 2)</a> schon auf der Karte sind; sonst überschreiben sie deine Bilder wieder. Das Spiel muss auf dem Board laufen und die Karte im Board stecken. Dateien ohne Animation im Modell bleiben die Platzhalter. Das ZIP und der Ordner enthalten die Dateien so, wie sie auf der Karte liegen (<code>spr/…</code>, <code>font/…</code>), für eine Karte, an die man direkt herankommt.</small></p>
   </section>
 </main>
 

@@ -4,11 +4,11 @@ Diese Anleitung ist für Spielerinnen und Spieler, die ihr Gerät selbst gebaut 
 
 ## Kurz gesagt
 
-MurlocGotchi läuft auch ohne all das: Jedes Bild hat eine selbst gezeichnete Platzhalter-Figur. Wer World of Warcraft besitzt, kann sie durch die Murlocs, das Ei und die Schrift aus dem eigenen Spiel ersetzen. Das sind drei Handgriffe:
+MurlocGotchi läuft auch ohne all das: Jedes Bild hat eine selbst gezeichnete Platzhalter-Figur. Wer World of Warcraft besitzt, kann sie durch die Murlocs, das Ei und die Schrift aus dem eigenen Spiel ersetzen. Der Installer führt in vier Schritten durch die Einrichtung: 1 Flashen, 2 Standarddateien auf die Karte, 3 Importieren, 4 Kopieren. Diese Anleitung bereitet **Schritt 3** vor und beschreibt Schritt 4 am Ende. Die Handgriffe für deine eigenen Bilder:
 
-1. **Exportieren:** Mit dem Programm wow.export legst du Murlocs, Ei und Schrift in einen Ordner auf deinem Computer (diese Anleitung).
-2. **Importieren:** Auf der Seite „Importieren“ des Installers wählst du diesen ganzen Ordner. Die Seite wandelt die Modelle in kleine Bilderfolgen für das Display um.
-3. **Kopieren:** Die fertigen Dateien gehen per USB-Kabel auf die SD-Karte im Gerät.
+1. **Exportieren (diese Anleitung):** Mit dem Programm wow.export legst du Murlocs, Ei und Schrift in einen Ordner auf deinem Computer.
+2. **Importieren (Schritt 3):** Auf der Seite „Importieren“ des Installers wählst du diesen ganzen Ordner. Die Seite wandelt die Modelle in kleine Bilderfolgen für das Display um.
+3. **Kopieren (Schritt 4):** Die fertigen Dateien gehen per USB-Kabel auf die SD-Karte im Gerät, nachdem die Standarddateien (Schritt 2) schon dort liegen.
 
 Nichts davon ist Pflicht. Was du nicht exportierst, bleibt der Platzhalter.
 
@@ -151,17 +151,17 @@ Zu jeder `.gltf` gehören eine `.bin`, mehrere `_anim….bin` (die Animationen) 
 
 ## Importieren
 
-1. Öffne die Seite **Importieren** im Installer.
+1. Öffne die Seite **Importieren** im Installer (Schritt 3).
 2. **Ordner wählen…** und den **ganzen** Export-Ordner wählen (`wow.export`), oder den Ordner auf die Seite ziehen. Nicht einen einzelnen Unterordner.
 3. Die Seite zeigt eine Tabelle **Gefunden**: jedes erkannte Modell mit einem Haken, dazu Dateizahl, geschätzte Größe und Dauer. Was die Seite nicht braucht, steht eingeklappt unter **Ignoriert** mit dem Grund.
 4. Mit **Alle ausgewählten importieren** startet die Umwandlung. Die Seite bleibt bedienbar, jedes Element zeigt seinen Stand. Das dauert je nach Rechner Sekunden bis wenige Minuten (zum Vergleich: alle 14 Elemente eines echten Exports in etwa 4 Sekunden auf einem Rechner ohne Grafikkarte). Danach siehst du Vorschaubilder.
 5. Die Optionen über der Tabelle (**Zubehör**, **Kampf-Animationen**) kannst du aus lassen; das Spiel braucht sie noch nicht.
 
-## Auf das Gerät kopieren
+## Auf das Gerät kopieren (Schritt 4)
 
 1. Gerät per USB an den Computer, das Spiel muss laufen.
-2. **Zuerst** auf der Startseite die Standarddateien kopieren („Dateien per USB kopieren“, Schritt 3). Sonst fehlen Töne, Symbole und Hintergründe.
-3. **Danach** auf der Seite „Importieren“ den Knopf **Per USB auf die Karte kopieren**. Die Dateien ersetzen die gleichnamigen Standardfiguren. Reihenfolge einhalten: kopierst du die Standarddateien erst danach, überschreiben sie deine eigenen Bilder wieder.
+2. Die **Standarddateien** (Schritt 2 auf der Startseite, „Dateien per USB kopieren“) müssen **vorher** schon auf der Karte liegen; sonst fehlen Töne, Symbole und Hintergründe, und kämen sie erst nach deinen Dateien, überschrieben sie deine eigenen Bilder wieder.
+3. Auf der Seite „Importieren“ den Knopf **Per USB auf die Karte kopieren**. Die Dateien ersetzen die gleichnamigen Standardfiguren.
 4. Warten: Alle elf Modelle zusammen sind rund 7 MB und brauchen etwa 160 Sekunden. Das Gerät prüft jede Datei und startet am Ende neu.
 
 Alternativ gibt es **Als ZIP speichern** und **In einen Ordner schreiben**; die brauchst du nur, wenn du die Karte selbst beschreiben kannst.
@@ -205,4 +205,4 @@ Nichts geht kaputt. Das Spiel nimmt für alles, was fehlt, den Platzhalter:
 - [ ] Optional: Gegner und die Schrift `frizqt__.ttf` (Reiter **Fonts**).
 - [ ] Im Export-Ordner liegen zu jeder `.gltf` auch `.bin` und `.png`.
 - [ ] Auf der Seite „Importieren“ den **ganzen** Export-Ordner gewählt; die Tabelle „Gefunden“ zeigt Haken bei allen Wunsch-Elementen.
-- [ ] Erst die Standarddateien, dann die eigenen Dateien per USB kopiert.
+- [ ] Zuerst die Standarddateien (Schritt 2), danach die eigenen Dateien (Schritt 4) per USB kopiert.
