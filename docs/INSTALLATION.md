@@ -43,6 +43,26 @@ Das Abbild lässt sich auch ohne Browser prüfen (schreibt wie der Browser ab Ad
 
 Die Uhr: `MG_BUILD_UNIX` (Bauzeit) ist der Startwert für eine stehende RTC (`firmware/build.rs`). Beim Installer ist das die Zeit des Bauens, nicht des Flashens; ist die RTC leer, fragt das Spiel beim ersten Start nach der Uhrzeit.
 
+## Der Installer im Netz: GitHub Pages
+
+Der Installer läuft auch als Webseite, ohne dass jemand etwas bauen muss: **https://thevaan.github.io/MurlocGotchi/** (Web Serial braucht HTTPS, das hat GitHub Pages). Gebaut und veröffentlicht wird sie vom Workflow `.github/workflows/pages.yml`.
+
+**Einmal einschalten** (Einstellung im Repository, nicht im Code): Auf github.com im Repository **Settings → Pages → Build and deployment → Source: „GitHub Actions“**. Danach läuft der Workflow bei jedem Push nach `main` und lässt sich unter **Actions → Pages → Run workflow** von Hand starten. Beim ersten Lauf legt GitHub die Umgebung `github-pages` an; die Adresse steht am Ende des Laufs im Schritt „deploy“.
+
+**Was der Workflow tut** (Job `build`, dann Job `deploy`, der nur auf `main` läuft; ein Handstart auf einem anderen Branch baut nur und ist damit ein Test):
+1. Installiert die Xtensa-Rust-Toolchain mit `espup` (fest: espup 0.19.0, Rust 1.97.0.0, wie lokal) und `espflash` 4.7.0, dazu das Ziel `wasm32-unknown-unknown`.
+2. Holt `~/.cargo`-Downloads und die Build-Ausgabe aus dem Cache (Schlüssel: die beiden `Cargo.lock`, die Toolchain-Datei und die Version der Toolchain). Der erste Lauf baut alles neu und braucht deshalb deutlich länger (Größenordnung 15 bis 25 Minuten, **nicht gemessen**), spätere nur noch das, was sich geändert hat.
+3. Führt `tools/installer/build.sh` aus, **dasselbe Skript wie lokal**: Firmware (ein Abbild ab Adresse 0, Abbruch, wenn es 0x400000 erreicht, also den Spielstand `mgsave`), WebAssembly-Importer, Platzhalter-Dateien aus `crates/gen-assets`, die statischen Dateien. Die Alpha-Nummer der Version ist dort die Nummer des Laufs (`MG_ALPHA`), der Commit steht in `build-commit.txt`.
+4. Prüft mit `tools/installer/check-dist.sh`, dass **keine Spieldateien** in der Seite stecken (siehe unten), und lädt `installer/dist/` hoch und veröffentlicht es.
+
+**Rechtliches:** Veröffentlicht werden nur Code, die selbst erzeugten Platzhalter und der Importer, der im Browser des Besuchers auf dessen eigenen Dateien läuft (nichts wird hochgeladen). `check-dist.sh` lässt nur eigene Dateitypen zu (`.html .js .css .wasm .json .bin .txt` und die eigenen Formate `.mgi .mgf .mgs .mgm`), bricht bei typischen Spielformaten ab (`.blp .m2 .skin .anim .gltf .glb .ttf .otf .ogg .wav .png` …) und vergleicht jede Datei unter `assets/` Byte für Byte mit dem, was `gen-assets` geschrieben hat. Der Build bricht dann ab und es wird nichts veröffentlicht.
+
+**Dieselbe Seite lokal bauen:** `tools/installer/build.sh` wie oben (in WSL). Für einen eigenen Ausgabeordner, ohne den Zähler `~/.mg-alpha-build` anzufassen: `MG_DIST=$HOME/mg-dist MG_ALPHA=1 tools/installer/build.sh`. Alle Umgebungsvariablen stehen im Kopf von `build.sh` (`MG_DIST`, `MG_TARGET_DIR`, `MG_WASM_TARGET_DIR`, `MG_ALPHA`, `MG_COMMIT`). Die Seite selbst braucht keinen Server mit besonderen Einstellungen: Alle Adressen darin sind relativ, sie läuft unter `/MurlocGotchi/` genauso wie auf `localhost:8080`.
+
+**Aus dem Netz geladen** (feste Versionen, kein eigener Server): `esp-web-tools` 10.4.0 (`installer/index.html`) und `three.js` 0.170.0 (`installer/import.html`, Importmap), beide von `unpkg.com`. Fällt unpkg aus, gehen Installieren und Importer nicht; wer davon unabhängig sein will, legt beide Pakete in `installer/dist` und ändert die zwei Adressen.
+
+**Zwei Stolperfallen:** Die Konsole (`console.html`) schickt Befehle an das laufende Spiel und gehört zur Entwicklung; sie ist auf der veröffentlichten Seite mit erreichbar, solange der Link darauf nicht auf `localhost` beschränkt ist. Und `actions/upload-pages-artifact` lässt versteckte Dateien weg: `.nojekyll` kommt deshalb nicht auf die Seite, stört dort aber auch nicht (der Workflow nutzt kein Jekyll).
+
 ## Kopieren über USB: Protokoll und Werkzeuge
 
 Das Protokoll steht in `crates/transfer` (Parser, am PC getestet) und im Kopf von `crates/transfer/src/lib.rs`: eine Begrüßungszeile `MGXFER1 <Dateien> <Bytes>`, dann je Datei `PUT <pfad> <größe>`, die Rohdaten und das CRC-32 (4 Byte, little endian); das Board antwortet nach jeder Datei mit `OK …` oder `ERR <grund>`, am Ende `DONE`. Pfade sind nur kleingeschriebene 8.3-Namen in `bg`, `spr`, `icons`, `snd` oder `font`, so kann eine Übertragung nie woanders auf die Karte schreiben.
