@@ -30,9 +30,16 @@ pub const SOUNDS: [&str; 16] = ["tap", "menu", "feed", "favorite", "candy", "pla
 /// them before the first drawing, so a slow source does not stall the game later. Without a game
 /// (area choice) just the first background.
 pub fn preload_paths(game: Option<&Game>, assets: &dyn Assets) -> Vec<String> {
-    let (mut now, later) = preload_plan(game, assets);
+    let (mut now, later, _) = plan_parts(game, assets);
     now.extend(later);
     now
+}
+
+/// The files that [`preload_plan`] has in its "later" part and [`preload_paths`] leaves out: what
+/// is rarely needed (the stunned and the evolve animation, the grown-up form of a baby). A host
+/// that loads everything at its start reads these in its quiet moments after it.
+pub fn preload_rare(game: Option<&Game>, assets: &dyn Assets) -> Vec<String> {
+    plan_parts(game, assets).2
 }
 
 /// The same files in two parts: what the screen needs at once (loaded before drawing) and what
@@ -40,10 +47,17 @@ pub fn preload_paths(game: Option<&Game>, assets: &dyn Assets) -> Vec<String> {
 /// change of stage does not stall the game for as long as the big pictures of a real creature
 /// take). Without a game (area choice) just the first background.
 pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, Vec<String>) {
-    let (mut now, mut later): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let (now, mut later, rare) = plan_parts(game, assets);
+    later.extend(rare);
+    (now, later)
+}
+
+/// The plan in three parts: now, later, and the rare files (which come last of the later ones).
+fn plan_parts(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let (mut now, mut later, mut rare): (Vec<String>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
     let Some(g) = game else {
         now.push(String::from("bg/a0d.mgi"));
-        return (now, later);
+        return (now, later, rare);
     };
     let area = g.area.index();
     now.push(format!("bg/a{area}d.mgi"));
@@ -68,6 +82,18 @@ pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, V
     for anim in ["eat", "play", "sleep", "sad"] {
         later.push(format!("spr/{letter}{skin}{anim}.mgi"));
     }
+    // the stunned look, and for a grown-up the evolve animation (a baby does not play it: it
+    // plays in the new form, after evolving; so does a specialization)
+    rare.push(format!("spr/{letter}{skin}stun.mgi"));
+    if letter == 'a' {
+        rare.push(format!("spr/a{skin}evolve.mgi"));
+    }
+    // a baby is going to evolve one day: its grown-up form (the idle and the evolve animation, so
+    // the evolution does not wait for the card) is read in the quiet moments as well
+    if g.stage == Stage::Baby {
+        let grown = effective_skin(assets, 'a', g.skin);
+        rare.extend(["idle.mgi", "evolve.mgi", "meta.mgm"].map(|f| format!("spr/a{grown}{f}")));
+    }
     now.push(String::from("spr/poop.mgi"));
     // the font files of the card, those that exist (a card without them keeps the built-in font)
     now.extend(FONT_PATHS.iter().filter(|p| assets.exists(p)).map(|p| String::from(*p)));
@@ -78,7 +104,22 @@ pub fn preload_plan(game: Option<&Game>, assets: &dyn Assets) -> (Vec<String>, V
     for icon in ["nfood", "njoy", "nenergy", "nhygiene", "afeed", "aplay", "abath", "alight", "heart", "settings", "evolve", "afight", "food0", "food1", "food2", "candy"] {
         now.push(format!("icons/{icon}.mgi"));
     }
-    (now, later)
+    (now, later, rare)
+}
+
+/// The slots to try for a pose, first to last: the one made for it, then what comes closest. A
+/// creature that has only some of the slots still shows something that fits (a stunned one
+/// without `stun` looks sad, one that evolves without `evolve` dances like when it plays).
+pub fn pose_slots(pose: Pose) -> &'static [&'static str] {
+    match pose {
+        Pose::Idle => &["idle"],
+        Pose::Eat => &["eat", "idle"],
+        Pose::Play => &["play", "idle"],
+        Pose::Sleep => &["sleep", "idle"],
+        Pose::Sad => &["sad", "idle"],
+        Pose::Sick => &["stun", "sad", "idle"],
+        Pose::Evolve => &["evolve", "play", "idle"],
+    }
 }
 
 /// The skins that have a picture set for a baby on the card (bit n = skin n): what can hatch. A
@@ -195,7 +236,7 @@ impl Renderer {
             }
             Scene::Battle => {
                 if let (Some(g), Some(v)) = (&app.game, app.fight()) {
-                    self.battle(v, g, fb, assets, lang, now_unix, now_ms);
+                    self.battle(app.creature_meta(), v, g, fb, assets, lang, now_unix, now_ms);
                 }
             }
             Scene::NewerSave { confirm } => self.newer_save(fb, assets, lang, confirm, app.save_is_unreadable()),
@@ -305,21 +346,30 @@ impl Renderer {
 
     fn creature(&mut self, app: &App, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, now_ms: u64) {
         let (pose, start) = app.pose(now_ms);
-        let name = match pose {
-            Pose::Idle => "idle",
-            Pose::Eat => "eat",
-            Pose::Play => "play",
-            Pose::Sleep => "sleep",
-            Pose::Sad => "sad",
-        };
         let stage = if g.stage == Stage::Baby { 'b' } else { 'a' };
-        let path = format!("spr/{stage}{}{name}.mgi", effective_skin(assets, stage, g.skin));
-        let (frames, fps) = anim_info(assets, &path).unwrap_or((1, 6));
-        let frame = (now_ms.saturating_sub(start) * u64::from(fps) / 1000 % u64::from(frames.max(1))) as u16;
-        if !self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
+        let skin = effective_skin(assets, stage, g.skin);
+        let meta = app.creature_meta();
+        // the first slot of the pose that the creature has (a slot its meta file says it lacks is
+        // not even asked for); the evolution plays once and stays on its last picture
+        let mut shown = None;
+        for slot in pose_slots(pose) {
+            if meta.has_slot(slot) == Some(false) {
+                continue;
+            }
+            let path = format!("spr/{stage}{skin}{slot}.mgi");
+            let Some((frames, fps)) = anim_info(assets, &path) else { continue };
+            let (frames, n) = (u64::from(frames.max(1)), now_ms.saturating_sub(start) * u64::from(fps) / 1000);
+            let frame = if pose == Pose::Evolve { n.min(frames - 1) } else { n % frames } as u16;
+            if self.drawer.draw(fb, assets, &path, frame, CREATURE.x, CREATURE.y) {
+                shown = Some(frame);
+                break;
+            }
+        }
+        let frame = shown.unwrap_or_else(|| {
             let c = if g.skin == 0 { rgb565(70, 160, 215) } else { rgb565(120, 190, 85) };
             fill_circle(fb, CENTER_X, 280, 55, c);
-        }
+            0
+        });
         // the food on its way to the mouth: the first five frames of each round of the animation
         if let (Pose::Eat, Some(food)) = (pose, app.eating(now_ms)) {
             if frame < 5 {
@@ -344,7 +394,7 @@ impl Renderer {
         }
         self.creature(app, g, fb, assets, now_ms);
         if g.sleeping {
-            crate::effects::sleep_z(fb, now_ms);
+            crate::effects::sleep_z_from(fb, now_ms, crate::effects::sleep_z_anchor(app.creature_meta()));
         }
         crate::effects::over_creature(fb, app, g, now_ms);
         tick();
@@ -401,11 +451,14 @@ impl Renderer {
         // effects
         if let Some(left) = app.heart_active(now_ms) {
             let rise = ((1500 - left.min(1500)) / 30) as i32;
-            self.icon(fb, assets, "heart", Rect::new(CREATURE.x + 160, CREATURE.y + 40 - rise, ICON, ICON));
+            let r = crate::effects::heart_spot(app.creature_meta(), app.pose(now_ms).0, app.creature_anim_box(), rise);
+            self.icon(fb, assets, "heart", r);
         }
         if app.bubbles_active(now_ms) {
-            for (dx, dy) in [(40, 120), (150, 90), (95, 40)] {
-                self.icon(fb, assets, "abath", Rect::new(CREATURE.x + dx, CREATURE.y + dy - ((now_ms / 20) % 30) as i32, ICON, ICON));
+            let lift = ((now_ms / 20) % 30) as i32;
+            for (x, y) in crate::effects::bubble_spots(app.creature_meta()) {
+                let r = crate::effects::keep_inside(Rect::new(x, y - lift, ICON, ICON), app.creature_anim_box());
+                self.icon(fb, assets, "abath", r);
             }
         }
 

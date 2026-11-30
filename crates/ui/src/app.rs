@@ -21,6 +21,8 @@ use murlocgotchi_hw_drivers::pcf85063::DateTime;
 pub const HATCH_MS: u64 = 1500;
 const EAT_MS: u64 = 1500;
 const PLAY_MS: u64 = 1200;
+/// How long the evolve pose shows (the stars shine a little shorter, see `effects::STARS_MS`).
+pub const EVOLVE_MS: u64 = 2400;
 const HEART_MS: u64 = 1500;
 const BUBBLES_MS: u64 = 900;
 /// How often the animated area is redrawn, usually (a training game says how often it wants it).
@@ -115,6 +117,8 @@ enum Transient {
     /// Eating the food with this number (0 to 2 the meals, 3 the treat).
     Eat(u8),
     Play,
+    /// An evolution or a specialization has just happened.
+    Evolve,
 }
 
 /// Which animation of the creature to show.
@@ -125,6 +129,10 @@ pub enum Pose {
     Play,
     Sleep,
     Sad,
+    /// Unwell, see [`Game::is_sick`]: the stunned look (slot `stun`, else `sad`).
+    Sick,
+    /// Evolving or specializing, right after it happened (slot `evolve`, else `play`).
+    Evolve,
 }
 
 /// What the clock dialog shows: local time (as on the player's watch) and the time zone.
@@ -405,12 +413,15 @@ impl App {
             let (dur, pose) = match kind {
                 Transient::Eat(_) => (EAT_MS, Pose::Eat),
                 Transient::Play => (PLAY_MS, Pose::Play),
+                Transient::Evolve => (EVOLVE_MS, Pose::Evolve),
             };
             if now_ms < start + dur {
                 return (pose, start);
             }
         }
-        if g.needs.lowest() < SAD_BELOW {
+        if g.is_sick() {
+            (Pose::Sick, 0)
+        } else if g.needs.lowest() < SAD_BELOW {
             (Pose::Sad, 0)
         } else {
             (Pose::Idle, 0)
@@ -629,7 +640,7 @@ impl App {
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
         let body = self.creature_meta.body_on_screen(CREATURE_BODY);
-        let App { game, scene, heart_until, bubbles_until, fight, cheers, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, fight, cheers, transient, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
         // the sword: a fight, if the murloc is up to one
@@ -649,6 +660,7 @@ impl App {
         if game.evolution_offered() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
             if game.evolve() {
                 *heart_until = now_ms + HEART_MS;
+                *transient = Some((Transient::Evolve, now_ms));
                 cheers.start_stars(now_ms);
                 ev.push(Event::Sound("evolve"));
                 ev.push(Event::Save);
@@ -714,6 +726,7 @@ impl App {
             if specialize_row(i).contains(x, y) {
                 if game.specialize(choice) {
                     self.heart_until = now_ms + HEART_MS;
+                    self.transient = Some((Transient::Evolve, now_ms));
                     self.cheers.start_stars(now_ms);
                     ev.push(Event::Sound("evolve"));
                     ev.push(Event::Save);
@@ -1083,7 +1096,7 @@ impl App {
                 }
                 if g.sleeping {
                     // the Zzz rise above the sleeper
-                    r = bounds(r, crate::effects::SLEEP_Z_AREA);
+                    r = bounds(r, crate::effects::sleep_z_area(crate::effects::sleep_z_anchor(&self.creature_meta)));
                 }
                 if g.evolution_offered() || g.specialization_offer().is_some() {
                     r = bounds(r, EVOLVE_BUTTON.inflate(10));

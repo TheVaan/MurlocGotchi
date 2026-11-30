@@ -8,6 +8,7 @@
 //! fight as well.
 use super::{button, effective_skin, Renderer, WHITE};
 use crate::assets::{anim_info, Assets};
+use crate::creature_meta::CreatureMeta;
 use crate::effects;
 use crate::fb::{fill_circle, rgb565, Framebuffer};
 use crate::fight::{FightView, Phase};
@@ -79,7 +80,7 @@ fn shows(v: &FightView, now_ms: u64) -> (Show, Show) {
 impl Renderer {
     /// The whole fight screen.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn battle(&mut self, v: &FightView, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, now_unix: u64, now_ms: u64) {
+    pub(super) fn battle(&mut self, meta: &CreatureMeta, v: &FightView, g: &Game, fb: &mut Framebuffer, assets: &dyn Assets, lang: Language, now_unix: u64, now_ms: u64) {
         self.background(fb, assets, g, now_unix);
         fb.dim(3, 4);
         let battle = v.battle();
@@ -99,11 +100,19 @@ impl Renderer {
         if let Some((strike, into)) = blow {
             // the shield of a murloc that defends, the burst of a critical hit
             if strike.attacker == Side::Enemy && strike.defended {
-                effects::shield(fb, PLAYER_FRAME, into);
+                match meta.shield_in(PLAYER_FRAME) {
+                    Some((center, size)) => effects::shield_at(fb, center, size, into),
+                    None => effects::shield(fb, PLAYER_FRAME, into),
+                }
             }
             if strike.critical {
-                let struck = if strike.attacker == Side::Player { ENEMY_FRAME } else { PLAYER_FRAME };
-                effects::burst(fb, struck.center_x(), struck.y + struck.h * 7 / 10, into);
+                // the middle of the body of the murloc, as measured; the middle of the picture of an enemy
+                let (cx, cy) = match (strike.attacker, meta.body) {
+                    (Side::Enemy, Some(b)) => (PLAYER_FRAME.x + b.x + b.w / 2, PLAYER_FRAME.y + b.y + b.h / 2),
+                    (Side::Enemy, None) => (PLAYER_FRAME.center_x(), PLAYER_FRAME.y + PLAYER_FRAME.h * 7 / 10),
+                    (Side::Player, _) => (ENEMY_FRAME.center_x(), ENEMY_FRAME.y + ENEMY_FRAME.h * 7 / 10),
+                };
+                effects::burst(fb, cx, cy, into);
             }
         }
 

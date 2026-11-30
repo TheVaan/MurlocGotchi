@@ -8,13 +8,31 @@
 //! would stick out of it: the main screen passes the box it redraws while the creature moves
 //! (`App::animated_area`), so no effect can leave a trace outside of it.
 use crate::app::{App, Pose};
+use crate::creature_meta::CreatureMeta;
 use crate::fb::{fill_circle, rgb565, Framebuffer};
-use crate::layout::{food_flight, Rect, CREATURE};
+use crate::layout::{food_flight, Rect, CREATURE, ICON, SCREEN};
 use crate::text::draw_label;
 use murlocgotchi_core::{Game, Stage};
 
-/// Where the Zzz rise: above the head of the lying creature (the picture sits at [`CREATURE`]).
-pub const SLEEP_Z_AREA: Rect = Rect::new(CREATURE.x + 165, CREATURE.y - 25, 100, 175);
+/// Where the first Z starts for the placeholder creature (the picture sits at [`CREATURE`]).
+const SLEEP_Z_START: (i32, i32) = (CREATURE.x + 185, CREATURE.y + 110);
+
+/// Where the Zzz rise for the placeholder creature: above the head (the picture sits at [`CREATURE`]).
+pub const SLEEP_Z_AREA: Rect = Rect::new(SLEEP_Z_START.0 - 20, SLEEP_Z_START.1 - 135, 100, 175);
+
+/// Where the first Z starts: beside and a little below the top of the head of a creature whose
+/// meta file says where it lies (`head.sleep`, else `head`), or the placeholder's place.
+pub fn sleep_z_anchor(meta: &CreatureMeta) -> (i32, i32) {
+    meta.head_on_screen(Pose::Sleep).map_or(SLEEP_Z_START, |(x, y)| (x + 25, y + 5))
+}
+
+/// The box the Z rise in from `anchor` (cut to the screen: there is nothing to redraw outside it).
+pub fn sleep_z_area(anchor: (i32, i32)) -> Rect {
+    let r = Rect::new(anchor.0 - 20, anchor.1 - 135, 100, 175);
+    let (x0, y0) = (r.x.max(SCREEN.x), r.y.max(SCREEN.y));
+    let (x1, y1) = ((r.x + r.w).min(SCREEN.x + SCREEN.w), (r.y + r.h).min(SCREEN.y + SCREEN.h));
+    Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+}
 
 /// How long one Z takes to rise, in milliseconds, and how far apart the three are.
 const Z_PERIOD_MS: u64 = 2400;
@@ -22,11 +40,16 @@ const Z_GAP_MS: u64 = 800;
 
 /// Three Z that rise, drift to the right and grow while they go: `now_ms` is the animation clock.
 pub fn sleep_z(fb: &mut Framebuffer, now_ms: u64) {
+    sleep_z_from(fb, now_ms, SLEEP_Z_START);
+}
+
+/// The same, rising from `start` (see [`sleep_z_anchor`]).
+pub fn sleep_z_from(fb: &mut Framebuffer, now_ms: u64, start: (i32, i32)) {
     let color = rgb565(200, 218, 255);
     for k in 0..3u64 {
         let t = ((now_ms + k * Z_GAP_MS) % Z_PERIOD_MS) as f32 / Z_PERIOD_MS as f32;
-        let x = CREATURE.x + 185 + (t * 34.0) as i32 + 8 * k as i32;
-        let y = CREATURE.y + 110 - (t * 120.0) as i32;
+        let x = start.0 + (t * 34.0) as i32 + 8 * k as i32;
+        let y = start.1 - (t * 120.0) as i32;
         let scale = 2 + (t * 2.2) as i32;
         draw_label(fb, x, y, "Z", scale, color);
     }
@@ -69,6 +92,12 @@ const CRUMB_LIFE_MS: u64 = 640;
 /// `eating_ms` how long it has been eating. Eight crumbs take turns, each with its own
 /// direction, and a crumb whose box would leave `bounds` is not drawn.
 pub fn crumbs(fb: &mut Framebuffer, mouth: (i32, i32), bounds: Rect, eating_ms: u64) {
+    crumbs_on(fb, mouth, bounds, None, eating_ms);
+}
+
+/// The same, and a crumb that reaches `ground` (the y of the ground under the feet, if the meta
+/// file gives it) stays on it instead of falling through, until it is gone.
+pub fn crumbs_on(fb: &mut Framebuffer, mouth: (i32, i32), bounds: Rect, ground: Option<i32>, eating_ms: u64) {
     let Some(t) = eating_ms.checked_sub(CRUMBS_AFTER_MS) else { return };
     for k in 0..CRUMB_COUNT {
         let Some(since) = t.checked_sub(u64::from(k) * CRUMB_EVERY_MS) else { continue };
@@ -81,8 +110,11 @@ pub fn crumbs(fb: &mut Framebuffer, mouth: (i32, i32), bounds: Rect, eating_ms: 
         let vx = (h & 15) as i32 * 8 - 60;
         let vy = -(20 + ((h >> 4) & 15) as i32 * 3);
         let x = mouth.0 + vx * age / 1000;
-        let y = mouth.1 + vy * age / 1000 + 220 * age * age / 2_000_000;
         let size = if age > 450 { 3 } else { 4 };
+        let mut y = mouth.1 + vy * age / 1000 + 220 * age * age / 2_000_000;
+        if let Some(floor) = ground.filter(|&g| g > mouth.1) {
+            y = y.min(floor - size);
+        }
         if inside(bounds, x, y, size, size) {
             fb.fill_rect(x, y, size, size, if k % 2 == 0 { CRUMB_TAN } else { CRUMB_BROWN });
         }
@@ -112,12 +144,22 @@ fn star(fb: &mut Framebuffer, x: i32, y: i32, arm: i32) {
 /// at the start and shrink away at the end ([`STARS_MS`]). They circle in the upper part of
 /// `bounds` and a star that would leave it is left out.
 pub fn stars(fb: &mut Framebuffer, bounds: Rect, since_ms: u64) {
+    stars_at(fb, bounds, None, since_ms);
+}
+
+/// The same around `head` (the top of the head on the screen, if the meta file gives it): the
+/// orbit stays where it fits into `bounds`, so a head near the edge still has its stars.
+pub fn stars_at(fb: &mut Framebuffer, bounds: Rect, head: Option<(i32, i32)>, since_ms: u64) {
     if since_ms >= STARS_MS {
         return;
     }
     let t = since_ms as i64;
-    let (cx, cy) = (bounds.x + bounds.w / 2, bounds.y + bounds.h / 3);
     let (rx, ry) = (bounds.w * 2 / 5, bounds.h / 8 + 6);
+    let fit = |v: i32, lo: i32, size: i32, margin: i32| v.clamp(lo + margin, (lo + size - margin).max(lo + margin));
+    let (cx, cy) = match head {
+        Some((hx, hy)) => (fit(hx, bounds.x, bounds.w, rx + 10), fit(hy, bounds.y, bounds.h, ry + 10)),
+        None => (bounds.x + bounds.w / 2, bounds.y + bounds.h / 3),
+    };
     // 0 to 1000: swelling in the first 300 ms, shrinking in the last 500 ms
     let grown = (t * 1000 / 300).min(1000).min(((STARS_MS as i64 - t) * 1000 / 500).max(0)) as i32;
     for k in 0..STAR_COUNT {
@@ -141,7 +183,15 @@ const QUEASY_GAP_MS: u64 = 650;
 /// Three green bubbles that rise from the head of a creature that is not well and wobble a
 /// little, at the top of `bounds` where the head is (`now_ms` is the animation clock).
 pub fn unwell(fb: &mut Framebuffer, bounds: Rect, now_ms: u64) {
-    let (x0, y0) = (bounds.x + bounds.w * 5 / 8, bounds.y + bounds.h * 2 / 5);
+    unwell_at(fb, bounds, None, now_ms);
+}
+
+/// The same, rising from beside `head` (the top of the head on the screen, if the meta file gives it).
+pub fn unwell_at(fb: &mut Framebuffer, bounds: Rect, head: Option<(i32, i32)>, now_ms: u64) {
+    let (x0, y0) = match head {
+        Some((hx, hy)) => (hx + 6, hy + 16),
+        None => (bounds.x + bounds.w * 5 / 8, bounds.y + bounds.h * 2 / 5),
+    };
     for k in 0..3u64 {
         let age = ((now_ms + k * QUEASY_GAP_MS) % QUEASY_PERIOD_MS) as i64;
         let x = x0 + 16 * k as i32 + 7 * wave(age * 1000 / 700 + k as i64 * 300) / 1000;
@@ -161,16 +211,72 @@ pub fn unwell(fb: &mut Framebuffer, bounds: Rect, now_ms: u64) {
 /// inside the box the main screen redraws while the creature moves.
 pub fn over_creature(fb: &mut Framebuffer, app: &App, g: &Game, now_ms: u64) {
     let bounds = app.creature_anim_box();
-    let (pose, _) = app.pose(now_ms);
+    let meta = app.creature_meta();
+    let (pose, start) = app.pose(now_ms);
     if let (Pose::Eat, Some(eating)) = (pose, app.eating_for(now_ms)) {
-        let mouth = app.creature_meta().mouth_on_screen().unwrap_or_else(|| food_flight(g.stage != Stage::Baby, 1.0));
-        crumbs(fb, mouth, bounds, eating);
+        let mouth = meta.mouth_on_screen().unwrap_or_else(|| food_flight(g.stage != Stage::Baby, 1.0));
+        crumbs_on(fb, mouth, bounds, meta.feet_on_screen().map(|f| f.1), eating);
     }
-    if pose == Pose::Sad {
-        unwell(fb, bounds, now_ms);
+    if pose == Pose::Sick {
+        unwell_at(fb, bounds, meta.head_on_screen(pose), now_ms);
+    }
+    if pose == Pose::Evolve {
+        let body = meta.body_on_screen(bounds);
+        evolve_flash(fb, bounds, (body.center_x(), body.y + body.h / 2), now_ms.saturating_sub(start));
     }
     if let Some(since) = app.stars_active(now_ms) {
-        stars(fb, bounds, since);
+        stars_at(fb, bounds, meta.head_on_screen(pose), since);
+    }
+}
+
+// ---- where hearts and bubbles go ----
+
+/// `r` moved the least that puts it wholly inside `bounds` (`bounds` itself corner if it is smaller).
+pub fn keep_inside(r: Rect, bounds: Rect) -> Rect {
+    let fit = |v: i32, lo: i32, room: i32, size: i32| if room >= size { v.clamp(lo, lo + room - size) } else { lo };
+    Rect::new(fit(r.x, bounds.x, bounds.w, r.w), fit(r.y, bounds.y, bounds.h, r.h), r.w, r.h)
+}
+
+/// The heart that rises after a caress, `rise` pixels up: above the head if the meta file says
+/// where it is, else where the placeholder creature wants it; always inside `bounds`, the box
+/// that is redrawn while the creature moves.
+pub fn heart_spot(meta: &CreatureMeta, pose: Pose, bounds: Rect, rise: i32) -> Rect {
+    let (x, y) = meta.head_on_screen(pose).map_or((CREATURE.x + 160, CREATURE.y + 40), |(hx, hy)| (hx + 12, hy + 8 - ICON));
+    keep_inside(Rect::new(x, y - rise, ICON, ICON), bounds)
+}
+
+/// The three places (top-left of the 48 px bubble) where the bubbles of the bath start: around the
+/// body, from the ground up, as the meta file measured it; the placeholder's places without.
+pub fn bubble_spots(meta: &CreatureMeta) -> [(i32, i32); 3] {
+    if meta.body.is_none() && meta.feet.is_none() {
+        return [(40, 120), (150, 90), (95, 40)].map(|(dx, dy)| (CREATURE.x + dx, CREATURE.y + dy));
+    }
+    let body = meta.body_on_screen(Rect::new(CREATURE.x + 60, CREATURE.y + 60, 120, 150));
+    let ground = meta.feet_on_screen().map_or(body.y + body.h, |f| f.1);
+    let height = (ground - body.y).max(ICON);
+    // (share of the width, share of the height above the ground) of the middle of each bubble
+    [(10, 25), (75, 55), (40, 90)].map(|(across, up)| (body.x + body.w * across / 100 - ICON / 2, ground - height * up / 100 - ICON / 2))
+}
+
+// ---- the flash of an evolution ----
+
+/// When the second burst of the flash goes off.
+pub const EVOLVE_SECOND_FLASH_MS: u64 = 600;
+
+/// The flash of an evolution: two bursts of rays from `center`, the second 600 ms after the first,
+/// as big as the room in `bounds` allows (none if there is hardly any). It is drawn over the
+/// creature that dances in the slot `evolve` or, without it, `play`; the pictures need not hold a
+/// flash of their own.
+pub fn evolve_flash(fb: &mut Framebuffer, bounds: Rect, center: (i32, i32), since_ms: u64) {
+    let (cx, cy) = center;
+    let room = (cx - bounds.x).min(bounds.x + bounds.w - cx).min(cy - bounds.y).min(bounds.y + bounds.h - cy) - 4;
+    if room < 20 {
+        return;
+    }
+    for delay in [0, EVOLVE_SECOND_FLASH_MS] {
+        if let Some(into) = since_ms.checked_sub(delay) {
+            burst_within(fb, cx, cy, into, room - 3);
+        }
     }
 }
 
@@ -211,6 +317,8 @@ const SHIELD_LEAVES_MS: u64 = 1100;
 const SHIELD_END_MS: u64 = 1300;
 const SHIELD_W: i32 = 72;
 const SHIELD_H: i32 = 92;
+/// The smallest shield worth drawing.
+const SHIELD_MIN: i32 = 12;
 
 /// Where the shield is for a fighter whose picture sits at `frame`: in front of the body, on the
 /// side the enemy comes from.
@@ -221,17 +329,23 @@ pub fn shield_center(frame: Rect) -> (i32, i32) {
 /// A shield held up in front of the fighter, `into_ms` after the blow it takes began. It is only
 /// an outline, so the fighter shows through; it flashes white, with a burst at its corner, when the blow lands.
 pub fn shield(fb: &mut Framebuffer, frame: Rect, into_ms: u64) {
+    shield_at(fb, shield_center(frame), (SHIELD_W, SHIELD_H), into_ms);
+}
+
+/// The same for a shield of the size `size` (width, height) around `center`, as the meta file of
+/// the creature gives them (`shield`).
+pub fn shield_at(fb: &mut Framebuffer, center: (i32, i32), size: (i32, i32), into_ms: u64) {
     if into_ms >= SHIELD_END_MS {
         return;
     }
     let grow = (into_ms.min(SHIELD_GROW_MS) * 1000 / SHIELD_GROW_MS) as i32;
     let leave = if into_ms > SHIELD_LEAVES_MS { ((SHIELD_END_MS - into_ms) * 1000 / (SHIELD_END_MS - SHIELD_LEAVES_MS)) as i32 } else { 1000 };
     let scale = grow.min(leave);
-    let (w, h) = (SHIELD_W * scale / 1000, SHIELD_H * scale / 1000);
-    if w < 12 || h < 12 {
+    let (w, h) = (size.0 * scale / 1000, size.1 * scale / 1000);
+    if w < SHIELD_MIN || h < SHIELD_MIN {
         return;
     }
-    let (cx, cy) = shield_center(frame);
+    let (cx, cy) = center;
     let top = cy - h / 2;
     let flashing = (SHIELD_STRUCK_MS..SHIELD_STRUCK_MS + SHIELD_FLASH_MS).contains(&into_ms);
     let edge = if flashing { FLASH } else { SHIELD_EDGE };
@@ -269,10 +383,15 @@ pub const BURST_MS: u64 = 300;
 /// Rays that fly out from (`cx`, `cy`) in eight directions, `into_ms` after the hit: they grow for
 /// 200 ms, then vanish.
 pub fn burst(fb: &mut Framebuffer, cx: i32, cy: i32, into_ms: u64) {
+    burst_within(fb, cx, cy, into_ms, i32::MAX);
+}
+
+/// The same, never reaching further than `limit` pixels from the center (at least 10).
+pub fn burst_within(fb: &mut Framebuffer, cx: i32, cy: i32, into_ms: u64, limit: i32) {
     if into_ms >= BURST_MS {
         return;
     }
-    let reach = 10 + (into_ms.min(200) * 58 / 200) as i32;
+    let reach = (10 + (into_ms.min(200) * 58 / 200) as i32).min(limit.max(10));
     let thick = if into_ms < 200 { 5 } else { 3 };
     const DIRECTIONS: [(i32, i32); 8] = [(10, 0), (7, 7), (0, 10), (-7, 7), (-10, 0), (-7, -7), (0, -10), (7, -7)];
     for (dx, dy) in DIRECTIONS {

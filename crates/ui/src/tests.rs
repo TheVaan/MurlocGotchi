@@ -212,7 +212,7 @@ fn an_egg_left_alone_hatches_by_itself_after_three_minutes() {
 // ---- the main screen ----
 
 #[test]
-fn a_day_without_care_leaves_a_hungry_dirty_sad_murloc() {
+fn a_day_without_care_leaves_a_hungry_dirty_unwell_murloc() {
     let mut r = Rig::start_hatched(0);
     for _ in 0..24 * 12 {
         r.pass(300);
@@ -220,7 +220,9 @@ fn a_day_without_care_leaves_a_hungry_dirty_sad_murloc() {
     let g = r.game();
     assert!(g.needs.lowest() < 30, "{:?}", g.needs);
     assert!(g.poops > 0);
-    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sad);
+    // a whole day of neglect: care mistakes by the hour, so it is not only sad but unwell
+    assert!(g.is_sick(), "{} mistakes", g.care_mistakes);
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sick);
 }
 
 #[test]
@@ -1098,8 +1100,12 @@ fn the_animated_area_covers_every_pixel_the_creature_and_its_effects_can_touch()
     // every visible pixel of every frame of every animation
     for stage in ['b', 'a'] {
         for skin in 0..2 {
-            for anim in ["idle", "eat", "play", "sleep", "sad"] {
-                let bytes = a.get(&format!("spr/{stage}{skin}{anim}.mgi")).unwrap();
+            for anim in ["idle", "eat", "play", "sleep", "sad", "stun", "evolve"] {
+                // (only a grown-up has the evolve animation)
+                let Some(bytes) = a.get(&format!("spr/{stage}{skin}{anim}.mgi")) else {
+                    assert!(anim == "evolve" && stage == 'b');
+                    continue;
+                };
                 let img = murlocgotchi_assets_format::image::Image::parse(bytes.as_slice()).unwrap();
                 let (mut px, mut al) = (vec![0u16; 240 * 240], vec![0u8; 240 * 240]);
                 for f in 0..img.frames() {
@@ -1509,11 +1515,24 @@ fn the_preload_plan_loads_the_egg_and_the_hatching_first_and_the_rest_of_the_bab
     g.stage = Stage::Baby;
     let (now, later) = preload_plan(Some(&g), a);
     assert!(now.iter().any(|p| p == "spr/b0idle.mgi") && !now.iter().any(|p| p == "spr/b0eat.mgi"));
-    assert_eq!(later, ["eat", "play", "sleep", "sad"].map(|n| format!("spr/b0{n}.mgi")));
-    // both parts together are what the full preload gives (and all of it exists)
+    // the animations of a baby (it has no evolve animation of its own), the stunned look, then the
+    // grown-up form it will evolve into: its idle, the evolve animation and the meta file
+    assert_eq!(later, ["spr/b0eat.mgi", "spr/b0play.mgi", "spr/b0sleep.mgi", "spr/b0sad.mgi", "spr/b0stun.mgi", "spr/a0idle.mgi", "spr/a0evolve.mgi", "spr/a0meta.mgm"]);
+    // a start loads everything but the rare files, which come in the quiet moments
+    assert_eq!(preload_rare(Some(&g), a), ["spr/b0stun.mgi", "spr/a0idle.mgi", "spr/a0evolve.mgi", "spr/a0meta.mgm"]);
+    assert!(!preload_paths(Some(&g), a).iter().any(|p| p.contains("stun") || p.contains("evolve.mgi") && p.starts_with("spr")));
+    // a grown-up has no such thing to prepare, and plays the evolve animation itself
+    g.stage = Stage::Murloc;
+    let (_, later) = preload_plan(Some(&g), a);
+    assert_eq!(later, ["eat", "play", "sleep", "sad", "stun", "evolve"].map(|n| format!("spr/a0{n}.mgi")));
+    assert_eq!(preload_rare(Some(&g), a), ["spr/a0stun.mgi", "spr/a0evolve.mgi"]);
+    g.stage = Stage::Baby;
+    let (now, later) = preload_plan(Some(&g), a);
+    // both parts together are what the full preload gives and the rare files (and all of it exists)
     let all = preload_paths(Some(&g), a);
-    assert_eq!(all.len(), now.len() + later.len());
-    assert!(all.iter().all(|p| p.ends_with(".mgm") || a.get(p).is_some()));
+    let rare = preload_rare(Some(&g), a);
+    assert_eq!(all.len() + rare.len(), now.len() + later.len());
+    assert!(all.iter().chain(&rare).all(|p| p.ends_with(".mgm") || a.get(p).is_some()));
 }
 
 #[test]
@@ -2462,7 +2481,10 @@ fn a_creature_that_is_not_well_gets_green_bubbles_and_a_healthy_one_does_not() {
     r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
     assert_eq!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT), 0);
     r.game_mut().needs.food = 10;
-    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sad);
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sad, "hungry, but never neglected before: only sad, no bubbles");
+    assert_eq!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT), 0);
+    r.game_mut().care_mistakes = 3;
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sick);
     assert!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT) > 20);
     // asleep it is not shown
     r.game_mut().sleeping = true;
@@ -2531,6 +2553,8 @@ fn the_effects_over_the_creature_leave_nothing_outside_the_area_that_is_redrawn(
             u.app.refresh_creature_meta(cards);
         }
         u.game_mut().needs.food = 10;
+        u.game_mut().care_mistakes = 3;
+        assert_eq!(u.app.pose(u.now_ms).0, Pose::Sick);
         assert!(partial_matches_full(&mut u, cards, 25) > 10, "unwell, meta {meta}");
     }
 }
@@ -2588,3 +2612,4 @@ fn a_critical_hit_bursts_for_a_moment_and_an_ordinary_one_does_not() {
 // ---- where the texts land, with the built-in font and with a proportional one ----
 
 mod font_layout;
+mod poses;
