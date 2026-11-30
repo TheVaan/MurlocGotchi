@@ -7,6 +7,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { COLORS, SHEETS, STAGES, SLOTS_BY_STAGE, pickClip, slotFrames, slotPath, slotsFor, metaPath } from "./import-slots.js";
 import { describeModel } from "./import-rules.js";
+import { t } from "./i18n.js";
+import "./text-import.js";
 
 // The slot tables (which animation fills which picture), the colors and the names of the files are
 // in import-slots.js, the rules that tell what a file is in import-rules.js; kept exported from here
@@ -110,12 +112,12 @@ function visibleBox(root) {
 export async function convert(files, gltfName, encoder, options = {}) {
   const { accessories = false, onProgress = () => {}, missingTextures = [] } = options;
   const model = options.model ?? describeModel(gltfName);
-  if (!model) throw new Error(`${gltfName}: Modell wird noch nicht unterstützt`);
+  if (!model) throw new Error(t("err_model_unsupported", { name: gltfName }));
   const stage = STAGES[model.stage];
   // the size of a picture, the feet row, the margin and the facing (a model of the fight faces left)
   const { size: SIZE, feetRow: FEET_ROW, pad: PAD, mirror } = SHEETS[stage.sheet];
   const SLOTS = slotsFor(model.stage, options);
-  onProgress("Modell wird gelesen", 0, 1);
+  onProgress(t("p_reading_model"), 0, 1);
   const gltf = await loadGltf(files, gltfName, missingTextures);
   const root = gltf.scene;
   const materialName = (o) => (o.material && o.material.name ? o.material.name.toLowerCase() : "");
@@ -145,7 +147,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
   const mixer = new THREE.AnimationMixer(root);
   const slots = SLOTS.map((s) => ({ ...s, source: pickClip(gltf.animations, s) })).filter((s) => s.source);
   const missing = SLOTS.filter((s) => !pickClip(gltf.animations, s)).map((s) => s.slot);
-  if (!slots.length) throw new Error(`${gltfName}: das Modell hat keine der erwarteten Animationen`);
+  if (!slots.length) throw new Error(t("err_no_animation", { name: gltfName }));
   for (const s of slots) s.count = slotFrames(s, s.source.duration);
   // the work of both passes in pictures, for the progress
   const total = 2 * slots.reduce((n, s) => n + s.count, 0);
@@ -208,7 +210,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
   for (const s of slots) {
     perSlot[s.slot] = emptyExtent();
     for (let i = 0; i < s.count; i++) {
-      onProgress(`Ausschnitt: ${s.slot} ${i + 1}/${s.count}`, ++done, total);
+      onProgress(t("p_section", { slot: s.slot, index: i + 1, count: s.count }), ++done, total);
       await breathe();
       pose(s, i);
       for (const { mesh, vertices } of parts) {
@@ -259,7 +261,7 @@ export async function convert(files, gltfName, encoder, options = {}) {
     frame(framing(s));
     const all = new Uint8Array(SIZE * SIZE * 4 * s.count);
     for (let i = 0; i < s.count; i++) {
-      onProgress(`Bilder: ${s.slot} ${i + 1}/${s.count}`, ++done, total);
+      onProgress(t("p_frames", { slot: s.slot, index: i + 1, count: s.count }), ++done, total);
       await breathe();
       pose(s, i);
       renderer.render(scene, camera);

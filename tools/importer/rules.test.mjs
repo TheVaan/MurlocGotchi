@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
   RULES, describeModel, entriesFromFiles, estimateItem, makeEntry, parseEnemyName, parseMurlocName, planImport, summarizeGltf, totals,
 } from "../../installer/import-rules.js";
+import { useLang } from "../../installer/i18n.js";
 import { COLORS, ENEMY_KINDS, OPTIONS, STAGES, clipMatches, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor } from "../../installer/import-slots.js";
 import { makeZip, readEntryTree, readZip, writeFilesToDirectory } from "../../installer/import-files.js";
 
@@ -73,8 +74,8 @@ test("a murloc name gives stage and color, the real names of the export included
 });
 
 test("a murloc of a color the game does not have is known and ignored with a reason, a baby without color too", () => {
-  assert.match(parseMurlocName("murlocgolem").ignore, /unbekannter Farbe „golem“/);
-  assert.match(parseMurlocName("babymurloc_murlocbaby").ignore, /ohne Farbe/);
+  assert.match(parseMurlocName("murlocgolem").ignore, /unknown color “golem”/);
+  assert.match(parseMurlocName("babymurloc_murlocbaby").ignore, /without a color/);
   assert.equal(parseMurlocName("boar"), null);
   assert.equal(parseMurlocName("eggcreature01"), null);
 });
@@ -181,18 +182,35 @@ const REAL_SHAPE = {
 test("a folder like the real export becomes one item per model and one for the font, nothing is ignored", async () => {
   const p = await plan(REAL_SHAPE);
   assert.deepEqual(p.items.map((i) => [i.rule, i.label, i.checked]), [
-    ["egg", "Ei", true],
-    ["murloc", "Baby-Murloc, rosa (Farbe 3)", true],
-    ["murloc", "Erwachsener Murloc, grün (Farbe 1)", true],
-    ["murloc", "Erwachsener Murloc, schwarz (Farbe 7)", true],
-    ["font", "Schrift (TrueType): frizqt__.ttf", true],
+    ["egg", "Egg", true],
+    ["murloc", "Baby murloc, pink (color 3)", true],
+    ["murloc", "Adult murloc, green (color 1)", true],
+    ["murloc", "Adult murloc, black (color 7)", true],
+    ["font", "Font (TrueType): frizqt__.ttf", true],
   ]);
   assert.deepEqual(p.ignored, []);
   assert.equal(p.stats.files, Object.keys(REAL_SHAPE).length);
   // the files an item needs: the glTF, its data files and its texture
   const baby = p.items.find((i) => i.label.startsWith("Baby"));
   assert.deepEqual(baby.files.map((f) => f.name).sort(), ["babymurloc_murlocbabypink.bin", "babymurloc_murlocbabypink.gltf", "babymurloc_murlocbabypink_anim0-0.bin", "murlocbabypink.png"]);
-  assert.match(p.items.find((i) => i.label.includes("schwarz")).note, /geschätzt/);
+  assert.match(p.items.find((i) => i.label.includes("black")).note, /guessed/);
+});
+
+test("the report speaks the language that is set: German too", async () => {
+  useLang("de");
+  try {
+    const p = await plan({ ...REAL_SHAPE, "sounds/a.ogg": "" });
+    assert.deepEqual(p.items.map((i) => i.label), ["Ei", "Baby-Murloc, rosa (Farbe 3)", "Erwachsener Murloc, grün (Farbe 1)", "Erwachsener Murloc, schwarz (Farbe 7)", "Schrift (TrueType): frizqt__.ttf"]);
+    assert.match(p.items.find((i) => i.label.includes("schwarz")).note, /geschätzt/);
+    assert.match(p.ignored.find((r) => r.path === "sounds/*.ogg").reason, /^Ton/);
+    assert.equal(p.items[1].title, "Murloc (Baby oder Erwachsener, Farbe aus dem Namen)");
+    assert.match(parseMurlocName("murlocgolem").ignore, /unbekannter Farbe „golem“/);
+    assert.ok(OPTIONS.every((o) => /[äöü]|Zubehör|Kampf/.test(o.label)));
+  } finally {
+    useLang("en");
+  }
+  // back in English
+  assert.equal(OPTIONS[0].label, "Accessories (hat, staff)");
 });
 
 test("the picked folder's own name is dropped from the paths, loose files stay in the root", () => {
@@ -216,14 +234,14 @@ test("what no rule knows is ignored with the reason, files of an ignored model g
   });
   const byPath = Object.fromEntries(p.ignored.map((r) => [r.path, r]));
   assert.equal(byPath["creature/stag/stag.gltf"].count, 4); // stag.gltf, stag.bin, stag_anim0-0.bin, stag.png
-  assert.match(byPath["creature/stag/stag.gltf"].reason, /keine Regel/);
+  assert.match(byPath["creature/stag/stag.gltf"].reason, /No rule/);
   assert.equal(byPath["sounds/*.ogg"].count, 2);
-  assert.match(byPath["sounds/*.ogg"].reason, /Ton/);
+  assert.match(byPath["sounds/*.ogg"].reason, /Sound/);
   assert.equal(byPath["sounds/*.mp3"].count, 1);
   assert.equal(byPath["interface/icons/*.png"].count, 2);
-  assert.match(byPath["interface/icons/*.png"].reason, /Textur/);
-  assert.match(byPath["*.txt"].reason, /Textdatei/);
-  assert.match(byPath["*.bin"].reason, /Modelldaten/);
+  assert.match(byPath["interface/icons/*.png"].reason, /Texture/);
+  assert.match(byPath["*.txt"].reason, /Text file/);
+  assert.match(byPath["*.bin"].reason, /Model data/);
   assert.equal(byPath["creature/egg/*.png"].count, 1); // the texture nobody uses
   assert.ok(!Object.keys(byPath).some((k) => k.includes("DS_Store")), "system files are dropped without a line");
   assert.equal(p.items.length, 5);
@@ -243,10 +261,10 @@ test("a model with a problem is ignored with the reason, the others go on", asyn
   });
   assert.equal(p.items.length, 5);
   const reasons = Object.fromEntries(p.ignored.map((r) => [r.path, r.reason]));
-  assert.match(reasons["creature/a/murloc_sahauginskinwhite.gltf"], /Datei fehlt: gone\.bin/);
-  assert.match(reasons["creature/b/murloc_sahauginskinorange.gltf"], /nicht lesbar/);
-  assert.match(reasons["creature/c/murloc_sahauginskingray.gltf"], /kein passender Clip/);
-  assert.match(reasons["creature/d/murloc_sahauginskinblue.gltf"], /kein passender Clip/);
+  assert.match(reasons["creature/a/murloc_sahauginskinwhite.gltf"], /File missing: gone\.bin/);
+  assert.match(reasons["creature/b/murloc_sahauginskinorange.gltf"], /not readable/);
+  assert.match(reasons["creature/c/murloc_sahauginskingray.gltf"], /no fitting clip/);
+  assert.match(reasons["creature/d/murloc_sahauginskinblue.gltf"], /no fitting clip/);
 });
 
 test("a missing texture is a warning, the model stays importable and the texture is named", async () => {
@@ -255,7 +273,7 @@ test("a missing texture is a warning, the model stays importable and the texture
   });
   assert.equal(p.items.length, 1);
   assert.equal(p.items[0].checked, true);
-  assert.match(p.items[0].warnings[0], /Textur fehlt.*sahauginskinwhite\.png/);
+  assert.match(p.items[0].warnings[0], /Texture missing.*sahauginskinwhite\.png/);
   assert.deepEqual(p.items[0].missingTextures, ["sahauginskinwhite.png"]);
 });
 
@@ -282,7 +300,7 @@ test("only one of a group can be ticked: two eggs, two fonts, two models of one 
   assert.deepEqual(ticked, ["a/murloc_sahauginskin.gltf", "creature/egg/eggcreature01.gltf", "fonts/frizqt__.ttf"]);
   const off = p.items.filter((i) => !i.checked);
   assert.equal(off.length, 4);
-  assert.ok(off.every((i) => /gleicher Platz/.test(i.note)));
+  assert.ok(off.every((i) => /Same place/.test(i.note)));
 });
 
 test("an enemy is found by the name of the model or of its folder and gets the slot of its kind", async () => {

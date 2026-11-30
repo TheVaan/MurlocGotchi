@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -39,29 +39,34 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Zum Inhalt springen</a>
+<a class="skip" href="#main" data-i18n="skip"></a>
 <main id="main" class="wide">
   <div class="topbar">
-    <nav aria-label="Schritte">
+    <nav aria-label="Steps" data-i18n-attr="aria-label:nav_label">
       <ol class="stepnav">
-        <li><a href="index.html#flash"><span class="n">1</span>Flashen</a></li>
-        <li><a href="import.html" aria-current="page"><span class="n">2</span>Importieren</a></li>
-        <li><a href="index.html#copy"><span class="n">3</span>Kopieren</a></li>
-        <li class="guide"><a href="export-guide.html">Export-Anleitung</a></li>
+        <li><a href="index.html#flash"><span class="n">1</span><span data-i18n="nav1"></span></a></li>
+        <li><a href="index.html#standard"><span class="n">2</span><span data-i18n="nav2"></span></a></li>
+        <li><a href="import.html" aria-current="page"><span class="n">3</span><span data-i18n="nav3"></span></a></li>
+        <li><a href="index.html#copy"><span class="n">4</span><span data-i18n="nav4"></span></a></li>
+        <li class="guide"><a href="export-guide.html"><span data-i18n="nav_guide"></span></a></li>
       </ol>
     </nav>
+    <div class="lang" role="group" aria-label="Language" data-i18n-attr="aria-label:lang_label">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="de">DE</button>
+    </div>
   </div>
-  <h1>Importer</h1>
-  <p class="muted">Wandelt einen mit <strong>wow.export</strong> exportierten Ordner (glTF mit Animationen und Texturen, Schriften) in die Dateien des Spiels um. Alles läuft in diesem Browser, nichts wird hochgeladen (auch wenn Chrome beim Ordnerwählen „hochladen“ sagt: die Dateien werden nur hier gelesen). <strong>Noch nichts exportiert?</strong> Die <a href="export-guide.html">Export-Anleitung</a> zeigt Schritt für Schritt, was in wow.export zu wählen ist.</p>
+  <h1 data-i18n="h1"></h1>
+  <p class="muted" data-i18n-html="import_intro"></p>
 
   <section>
-    <h2>1. Export-Ordner wählen</h2>
-    <p>Den <strong>ganzen</strong> Export-Ordner von wow.export wählen (er darf Unterordner haben, zum Beispiel <code>creature/murloc</code> und <code>fonts</code>) oder den Ordner hierher ziehen. Die Seite erkennt, was das Spiel brauchen kann; alles andere wird übersprungen und weiter unten mit dem Grund aufgelistet.</p>
+    <h2 data-i18n="choose_h"></h2>
+    <p data-i18n-html="choose_p"></p>
     <div class="row">
-      <label class="button">Ordner wählen… <input id="folder" class="vh" type="file" webkitdirectory multiple></label>
+      <label class="button"><span data-i18n="choose_btn"></span> <input id="folder" class="vh" type="file" webkitdirectory multiple></label>
       <details>
-        <summary>Erweitert: einzelne Dateien</summary>
-        <p class="muted"><small>Ein Modell mit allen seinen Dateien (<code>.gltf</code>, <code>.bin</code>, <code>.png</code>) oder eine einzelne Schriftdatei (<code>.ttf</code>); sie werden wie ein Ordner behandelt.</small></p>
+        <summary data-i18n="advanced"></summary>
+        <p class="muted"><small data-i18n-html="advanced_p"></small></p>
         <input id="pick" type="file" multiple>
       </details>
     </div>
@@ -69,44 +74,44 @@
   </section>
 
   <section id="plan" hidden>
-    <h2>2. Was gefunden wurde</h2>
+    <h2 data-i18n="found_h"></h2>
     <p id="summary"></p>
     <div id="optionlist" class="row"></div>
     <div class="scroll">
       <table id="items"></table>
     </div>
     <details id="ignored">
-      <summary id="ignoredsummary">Ignoriert</summary>
+      <summary id="ignoredsummary"></summary>
       <div class="scroll"><table id="ignoredtable"></table></div>
     </details>
     <div class="row">
-      <button id="all" type="button">Alle</button>
-      <button id="none" type="button">Keine</button>
-      <button id="convert" class="primary" type="button">Alle ausgewählten importieren</button>
+      <button id="all" type="button" data-i18n="select_all"></button>
+      <button id="none" type="button" data-i18n="select_none"></button>
+      <button id="convert" class="primary" type="button" data-i18n="convert"></button>
     </div>
     <progress id="bar" max="1" value="0" hidden></progress>
     <p id="status" role="status" class="muted"></p>
   </section>
 
   <section id="result" hidden>
-    <h2>3. Ergebnis</h2>
+    <h2 data-i18n="result_h"></h2>
     <div class="scroll"><table id="itemresult"></table></div>
     <p id="missing" class="muted"></p>
     <details open>
-      <summary>Vorschau</summary>
+      <summary data-i18n="preview"></summary>
       <div id="previews" class="previews"></div>
     </details>
     <details>
-      <summary>Alle Dateien</summary>
+      <summary data-i18n="all_files"></summary>
       <div class="scroll"><table id="report"></table></div>
     </details>
     <div class="row">
-      <button id="usb" class="primary" type="button">Per USB auf die Karte kopieren</button>
-      <button id="zip" type="button">Als ZIP speichern</button>
-      <button id="savedir" type="button" hidden>In einen Ordner schreiben</button>
+      <button id="usb" class="primary" type="button" data-i18n="usb_btn"></button>
+      <button id="zip" type="button" data-i18n="zip_btn"></button>
+      <button id="savedir" type="button" hidden data-i18n="savedir_btn"></button>
     </div>
     <p id="usbstatus" role="status" class="muted"></p>
-    <p class="muted"><small><strong>Reihenfolge:</strong> Kopiere erst die Standarddateien auf der <a href="index.html#copy">Startseite (Schritt 3)</a>, danach diese Dateien: sie ersetzen die passenden Standardfiguren, umgekehrt würden die Standardfiguren deine überschreiben. Das Spiel muss auf dem Board laufen und die Karte im Board stecken (wie beim Kopieren auf der Installer-Seite). Dateien ohne Animation im Modell bleiben die Platzhalter. Das ZIP und der Ordner enthalten die Dateien so, wie sie auf der Karte liegen (<code>spr/…</code>, <code>font/…</code>), für eine Karte, an die man direkt herankommt.</small></p>
+    <p class="muted"><small data-i18n-html="order_note"></small></p>
   </section>
 </main>
 
@@ -117,45 +122,68 @@
   import { OPTIONS, defaultOptions } from "./import-slots.js";
   import { droppedFiles, makeZip, readEntryTree, writeFilesToDirectory } from "./import-files.js";
   import { copyFiles } from "./usb-copy.js";
+  import { initI18n, t } from "./i18n.js";
+  import "./text-common.js";
+  import "./text-import.js";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const kb = (n) => (n / 1024).toFixed(1) + " KB";
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : kb(n));
-  const seconds = (s) => (s >= 90 ? `${Math.round(s / 60)} Minuten` : `${s} Sekunden`);
+  const seconds = (s) => (s >= 90 ? t("minutes", { n: Math.round(s / 60) }) : t("seconds", { n: s }));
   const breathe = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  initI18n();
 
   let plan = null;
   let result = null;
   let running = false;
+  let lastFiles = null; // what was chosen last, to read it again when the language changes (names and reasons come from the rules)
   const options = defaultOptions();
   // what a picture really costs on this computer (measured after each model; the first guess is a constant)
   const calibration = { perFrameMs: PRIOR_MS_PER_FRAME };
   const rows = new Map(); // item id -> { tr, estimate cell, status cell }
 
+  // a change of the language: the texts that come from the rules are made when the files are read, so read them again
+  document.addEventListener("mg-language", () => {
+    if (running) return;
+    if (lastFiles && plan) take(lastFiles, true);
+    else if (result) show();
+  });
+
   // ---- 1. choose ----
 
-  async function take(fileList) {
+  /** Read the chosen files and show the report. `again`: the same files once more (the language changed): keep the ticks and the result. */
+  async function take(fileList, again = false) {
     if (running) return;
+    lastFiles = fileList;
+    const ticks = again && plan ? new Map(plan.items.map((i) => [i.id, i.checked])) : null;
+    const kept = again ? result : null;
     result = null;
-    $("result").hidden = true;
-    $("plan").hidden = true;
+    if (!again) {
+      $("result").hidden = true;
+      $("plan").hidden = true;
+    }
     const entries = entriesFromFiles(fileList);
-    $("found").textContent = `${entries.length} Dateien, sie werden angesehen…`;
+    $("found").textContent = t("files_looking", { count: entries.length });
     try {
       plan = await planImport(entries, {
         options,
-        onProgress: (t) => { $("found").textContent = `${entries.length} Dateien: ${t}`; },
+        onProgress: (text) => { $("found").textContent = t("files_progress", { count: entries.length, text }); },
         yieldNow: breathe,
       });
     } catch (e) {
-      $("found").textContent = "Fehler beim Lesen des Ordners: " + (e.message || e);
+      $("found").textContent = t("folder_error", { message: e.message || e });
       console.error(e);
       return;
     }
-    for (const item of plan.items) item.defaultChecked = item.checked;
+    for (const item of plan.items) {
+      item.defaultChecked = item.checked;
+      if (ticks?.has(item.id)) item.checked = ticks.get(item.id);
+    }
     window.mgPlan = plan;
     renderPlan();
+    if (kept) { result = kept; show(); }
   }
   $("folder").addEventListener("change", (e) => take(e.target.files));
   $("pick").addEventListener("change", (e) => take(e.target.files));
@@ -165,7 +193,7 @@
     // the entries must be taken before anything is awaited
     const dropped = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
     if (!dropped.length) { take(e.dataTransfer.files); return; }
-    $("found").textContent = "Der Ordner wird gelesen…";
+    $("found").textContent = t("folder_reading");
     take(droppedFiles((await Promise.all(dropped.map((d) => readEntryTree(d)))).flat()));
   });
 
@@ -187,7 +215,7 @@
     $("plan").hidden = false;
     renderOptions();
     rows.clear();
-    const head = el("tr", {}, el("th"), el("th", { textContent: "Gefunden" }), el("th", { textContent: "Regel" }), el("th", { className: "num", textContent: "Dateien" }), el("th", { className: "num", textContent: "Größe (geschätzt)" }), el("th", { textContent: "Stand" }));
+    const head = el("tr", {}, el("th"), el("th", { textContent: t("th_found") }), el("th", { textContent: t("th_rule") }), el("th", { className: "num", textContent: t("th_files") }), el("th", { className: "num", textContent: t("th_size_est") }), el("th", { textContent: t("th_state") }));
     $("items").replaceChildren(head, ...plan.items.map((item) => {
       const box = el("input", { type: "checkbox", checked: item.checked });
       box.dataset.item = item.id;
@@ -202,23 +230,23 @@
       for (const w of item.warnings) hints.push(el("div", { className: "warn", textContent: w }));
       const estimateCell = el("td", { className: "num" });
       const filesCell = el("td", { className: "num" });
-      const status = el("td", { textContent: "bereit", className: "muted" });
+      const status = el("td", { textContent: t("st_ready"), className: "muted" });
       const tr = el("tr", {}, el("td", {}, box), el("td", {}, describe(item), el("div", { className: "path", textContent: item.entry.path }), ...hints), el("td", { className: "muted", textContent: item.title }), filesCell, estimateCell, status);
       rows.set(item.id, { tr, box, filesCell, estimateCell, status });
       return tr;
     }));
-    if (!plan.items.length) $("items").replaceChildren(el("tr", {}, el("td", { textContent: "Nichts, was das Spiel brauchen kann." })));
+    if (!plan.items.length) $("items").replaceChildren(el("tr", {}, el("td", { textContent: t("none_usable") })));
     const lost = plan.ignored.reduce((n, r) => n + r.count, 0);
     $("ignored").hidden = plan.ignored.length === 0;
-    $("ignoredsummary").textContent = `Ignoriert: ${lost} Dateien in ${plan.ignored.length} Einträgen (ausklappen für den Grund)`;
+    $("ignoredsummary").textContent = t("ignored_summary", { files: lost, entries: plan.ignored.length });
     const shown = plan.ignored.slice(0, 400);
     $("ignoredtable").replaceChildren(
-      el("tr", {}, el("th", { textContent: "Datei oder Gruppe" }), el("th", { className: "num", textContent: "Dateien" }), el("th", { textContent: "Grund" })),
+      el("tr", {}, el("th", { textContent: t("th_file_or_group") }), el("th", { className: "num", textContent: t("th_files") }), el("th", { textContent: t("th_reason") })),
       ...shown.map((r) => el("tr", {}, el("td", { className: "path", textContent: r.path }), el("td", { className: "num", textContent: String(r.count) }), el("td", { textContent: r.reason }))),
-      ...(plan.ignored.length > shown.length ? [el("tr", {}, el("td", { colSpan: 3, className: "muted", textContent: `… und ${plan.ignored.length - shown.length} weitere Einträge` }))] : []),
+      ...(plan.ignored.length > shown.length ? [el("tr", {}, el("td", { colSpan: 3, className: "muted", textContent: t("ignored_more", { count: plan.ignored.length - shown.length }) }))] : []),
     );
     refreshNumbers();
-    $("found").textContent = `${plan.stats.files} Dateien in ${plan.stats.folders} Ordnern gelesen.`;
+    $("found").textContent = t("files_read", { files: plan.stats.files, folders: plan.stats.folders });
     $("status").textContent = "";
     $("convert").disabled = false;
   }
@@ -233,7 +261,10 @@
       r.tr.className = item.checked ? "" : "off";
     }
     const sum = totals(plan.items, options, calibration.perFrameMs);
-    $("summary").textContent = `${plan.stats.files} Dateien in ${plan.stats.folders} Ordnern (${size(plan.stats.bytes)}), davon werden ${sum.items} von ${plan.items.length} Elementen importiert: ${sum.files} Dateien, etwa ${size(sum.bytes)} auf der Karte (geschätzt aus der Bildzahl, die genauen Zahlen stehen nach dem Umwandeln im Ergebnis). Umwandeln dauert etwa ${seconds(sum.convertSeconds)} (grob, hängt von der Grafikkarte ab), das Kopieren per USB danach etwa ${seconds(sum.copySeconds)}.`;
+    $("summary").textContent = t("summary", {
+      files: plan.stats.files, folders: plan.stats.folders, size: size(plan.stats.bytes), items: sum.items, total: plan.items.length,
+      itemfiles: sum.files, bytes: size(sum.bytes), convert: seconds(sum.convertSeconds), copy: seconds(sum.copySeconds),
+    });
   }
 
   const setAll = (on) => {
@@ -248,7 +279,7 @@
 
   $("convert").addEventListener("click", async () => {
     const chosen = plan.items.filter((i) => i.checked);
-    if (!chosen.length) { $("status").textContent = "Nichts gewählt."; return; }
+    if (!chosen.length) { $("status").textContent = t("nothing_chosen"); return; }
     running = true;
     for (const b of document.querySelectorAll("#plan input, #plan button, #folder, #pick")) b.disabled = true;
     $("bar").hidden = false;
@@ -259,14 +290,14 @@
     const totalWeight = [...weights.values()].reduce((a, b) => a + b, 0);
     let doneWeight = 0;
     let remainingFrames = totalWeight;
-    for (const i of chosen) rows.get(i.id).status.replaceChildren(el("span", { className: "muted", textContent: "wartet" }));
+    for (const i of chosen) rows.get(i.id).status.replaceChildren(el("span", { className: "muted", textContent: t("st_waiting") }));
     try {
       result = await runItems(plan.items, {
         options: { ...options },
         hooks: {
           start: (item, n, count) => {
-            rows.get(item.id).status.replaceChildren(el("span", { textContent: "läuft…" }));
-            $("status").textContent = `Element ${n + 1}/${count}: ${item.label}`;
+            rows.get(item.id).status.replaceChildren(el("span", { textContent: t("st_running") }));
+            $("status").textContent = t("element_running", { n: n + 1, count, label: item.label });
           },
           progress: (item, text, done, total) => {
             rows.get(item.id).status.textContent = text;
@@ -275,16 +306,16 @@
           done: async (item, out, ms) => {
             const e = estimateItem(item, options);
             const bytes = [...out.files.values()].reduce((s, b) => s + b.length, 0);
-            rows.get(item.id).status.replaceChildren(el("span", { className: "good", textContent: `fertig: ${out.files.size} Dateien, ${kb(bytes)}, ${(ms / 1000).toFixed(1)} s` }));
+            rows.get(item.id).status.replaceChildren(el("span", { className: "good", textContent: t("st_done", { files: out.files.size, size: kb(bytes), secs: (ms / 1000).toFixed(1) }) }));
             doneWeight += weights.get(item);
             remainingFrames -= weights.get(item);
             if (e.frames > 8) calibration.perFrameMs = Math.max(1, ms / e.frames);
             $("bar").value = doneWeight / totalWeight;
-            $("status").textContent = `${item.label} ist fertig. Noch etwa ${seconds(Math.max(1, Math.round((remainingFrames * calibration.perFrameMs) / 1000)))}.`;
+            $("status").textContent = t("element_done", { label: item.label, time: seconds(Math.max(1, Math.round((remainingFrames * calibration.perFrameMs) / 1000))) });
             await breathe();
           },
           fail: async (item, error, ms) => {
-            rows.get(item.id).status.replaceChildren(el("span", { className: "bad", textContent: `Fehler: ${error?.message ?? error}` }));
+            rows.get(item.id).status.replaceChildren(el("span", { className: "bad", textContent: t("st_error", { message: error?.message ?? error }) }));
             doneWeight += weights.get(item);
             remainingFrames -= weights.get(item);
             await breathe();
@@ -292,10 +323,11 @@
         },
       });
       const failed = result.items.filter((i) => !i.ok).length;
-      $("status").textContent = `Fertig. ${result.items.length - failed} von ${result.items.length} Elementen importiert` + (failed ? `, ${failed} mit Fehler (siehe Liste oben, die anderen sind nicht betroffen).` : ".");
+      const counts = { ok: result.items.length - failed, total: result.items.length, failed };
+      $("status").textContent = t(failed ? "finished_failed" : "finished", counts);
       show();
     } catch (e) {
-      $("status").textContent = "Fehler: " + e.message;
+      $("status").textContent = t("run_error", { message: e.message });
       console.error(e);
     } finally {
       running = false;
@@ -309,14 +341,14 @@
   function show() {
     $("result").hidden = false;
     $("itemresult").replaceChildren(
-      el("tr", {}, el("th", { textContent: "Element" }), el("th", { className: "num", textContent: "Dateien" }), el("th", { className: "num", textContent: "Größe" }), el("th", { className: "num", textContent: "geschätzt" }), el("th", { className: "num", textContent: "Zeit" }), el("th", { textContent: "Ergebnis" })),
+      el("tr", {}, el("th", { textContent: t("th_element") }), el("th", { className: "num", textContent: t("th_files") }), el("th", { className: "num", textContent: t("th_size") }), el("th", { className: "num", textContent: t("th_estimated") }), el("th", { className: "num", textContent: t("th_time") }), el("th", { textContent: t("th_result") })),
       ...result.items.map((r) => el("tr", {},
         el("td", {}, r.item.label, el("div", { className: "path", textContent: r.item.entry.path })),
         el("td", { className: "num", textContent: String(r.files.length) }),
         el("td", { className: "num", textContent: r.ok ? kb(r.bytes) : "–" }),
         el("td", { className: "num", textContent: r.estimate.files ? "~" + kb(r.estimate.bytes) : "–" }),
         el("td", { className: "num", textContent: `${(r.ms / 1000).toFixed(1)} s` }),
-        el("td", { className: r.ok ? "good" : "bad", textContent: r.ok ? "ok" : `Fehler: ${r.error}` }))),
+        el("td", { className: r.ok ? "good" : "bad", textContent: r.ok ? t("st_ok") : t("st_error", { message: r.error }) }))),
     );
     $("previews").replaceChildren(...result.models.flatMap(({ info, previews, mouth }) => [...previews].map(([slot, p]) => {
       const fig = document.createElement("figure");
@@ -335,13 +367,13 @@
       const fig = document.createElement("figure");
       const c = Object.assign(document.createElement("canvas"), { width: f.width, height: f.height, className: "fontsample" });
       c.getContext("2d").putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
-      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: `Schrift: ${result.font.sizes.map((s) => s.size).join(", ")} px` }));
+      fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: t("font_caption", { sizes: result.font.sizes.map((s) => s.size).join(", ") }) }));
       $("previews").append(fig);
     }
     // end font
     $("report").innerHTML = "";
     $("report").append(
-      el("tr", {}, el("th", { textContent: "Datei" }), el("th", { textContent: "Animation im Modell" }), el("th", { textContent: "Bilder" }), el("th", { className: "num", textContent: "Größe" })),
+      el("tr", {}, el("th", { textContent: t("th_file") }), el("th", { textContent: t("th_clip") }), el("th", { textContent: t("th_frames") }), el("th", { className: "num", textContent: t("th_size") })),
       ...result.report.map((r) => r.detail // a row without animation (the font)
         ? el("tr", {}, el("td", { textContent: r.path }), el("td", { colSpan: 2, textContent: r.detail }), el("td", { className: "num", textContent: kb(r.bytes) }))
         : el("tr", {}, el("td", { textContent: r.path }), el("td", { textContent: r.clip }), el("td", { textContent: `${r.frames} (${r.fps}/s)` }), el("td", { className: "num", textContent: kb(r.bytes) }))),
@@ -349,9 +381,9 @@
     const total = [...result.files.values()].reduce((n, b) => n + b.length, 0);
     const guess = result.items.filter((r) => r.ok).reduce((n, r) => n + r.estimate.bytes, 0);
     const missing = [...new Set(result.models.flatMap((m) => m.missing))];
-    $("missing").textContent = `${result.files.size} Dateien, ${kb(total)} (geschätzt waren ${kb(guess)}), Kopieren etwa ${Math.round(total / 1024 / 42)} Sekunden.` +
-      (missing.length ? ` Nicht im Modell, bleibt Platzhalter: ${missing.join(", ")}.` : "") +
-      (result.font?.skipped.length ? ` Zeichen, die die Schrift nicht hat und die fehlen: ${result.font.skipped.length}.` : "");
+    $("missing").textContent = t("result_line", { count: result.files.size, total: kb(total), guess: kb(guess), secs: Math.round(total / 1024 / 42) }) +
+      (missing.length ? t("result_missing", { slots: missing.join(", ") }) : "") +
+      (result.font?.skipped.length ? t("result_font_skipped", { count: result.font.skipped.length }) : "");
     $("usb").disabled = $("zip").disabled = result.files.size === 0;
     window.mgResult = result;
   }
@@ -363,12 +395,12 @@
       await port.open({ baudRate: 115200, bufferSize: 65536 });
       const list = [...result.files].map(([path, bytes]) => ({ path, size: bytes.length, load: async () => bytes }));
       await copyFiles(port, list, {
-        waiting: () => say("Warte auf das Spiel auf dem Board…"),
-        progress: (p) => say(`Kopiere ${p.path} (${p.index + 1}/${p.count})`),
+        waiting: () => say(t("copy_waiting")),
+        progress: (p) => say(t("copy_progress", { path: p.path, index: p.index + 1, count: p.count })),
       });
-      say(`Fertig: ${list.length} Dateien liegen auf der Karte. Das Board startet neu.`);
+      say(t("copy_done", { count: list.length }));
     } catch (e) {
-      say("Fehler: " + (e.message || e));
+      say(t("copy_error", { message: e.message || e }));
     }
   });
 
@@ -376,7 +408,7 @@
     const url = URL.createObjectURL(new Blob([makeZip(result.files)], { type: "application/zip" }));
     el("a", { href: url, download: "murlocgotchi-dateien.zip" }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    $("usbstatus").textContent = `ZIP mit ${result.files.size} Dateien gespeichert.`;
+    $("usbstatus").textContent = t("zip_saved", { count: result.files.size });
   });
 
   // a folder of the computer (Chrome and Edge)
@@ -386,9 +418,9 @@
       try {
         const dir = await window.showDirectoryPicker({ mode: "readwrite" });
         const n = await writeFilesToDirectory(dir, result.files);
-        $("usbstatus").textContent = `${n} Dateien in den Ordner „${dir.name}“ geschrieben.`;
+        $("usbstatus").textContent = t("dir_written", { count: n, name: dir.name });
       } catch (e) {
-        if (e.name !== "AbortError") $("usbstatus").textContent = "Fehler: " + (e.message || e);
+        if (e.name !== "AbortError") $("usbstatus").textContent = t("copy_error", { message: e.message || e });
       }
     });
   }

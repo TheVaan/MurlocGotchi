@@ -5,9 +5,11 @@
 #   index.html, usb-copy.js     the page and its code for the copy over USB
 #   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, importer.js, fontimport.js)
 #                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
-#   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js)
+#   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js);
+#                               NOT in a public build (MG_PUBLIC=1), which also has no link to it on the start page
 #   site.css, env.js            the shared look of the pages; the local-instance check
-#   export-guide.html           the guide to exporting from wow.export (made from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
+#   i18n.js, text-*.js          the language helper (English default, German selectable) and the texts of the pages
+#   export-guide.html           the guide to exporting from wow.export, both languages (made from docs/EXPORT-GUIDE.en.md and docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 #   .nojekyll           so a static host that runs Jekyll leaves the files alone
 # Usage: tools/installer/build.sh
@@ -19,6 +21,8 @@
 #   MG_WASM_TARGET_DIR   cargo target folder of the importer (default: ~/mg-importer-target)
 #   MG_ALPHA             the alpha number of the version; without it a counter in ~/.mg-alpha-build counts up (CI: the run number)
 #   MG_COMMIT            the commit name when git cannot read the repository (git in WSL and a Windows worktree)
+#   MG_PUBLIC            1 for the build that gets published (pages.yml): leaves out the developer console and the link to it;
+#                        check-dist.sh fails when a public dist still holds them. Without it (a local build) the console stays.
 set -e
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Locally the toolchains come from rustup and espup in the home folder; in CI the actions have put them on the PATH already.
@@ -107,8 +111,18 @@ EOF
 cd "$REPO"
 CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
-cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/console.html" "$DIST/"
-# the shared look, the check for a local instance (the console page) and the export guide (generated from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
+cp "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$DIST/"
+# the language helper and the texts of the pages (English and German, see installer/i18n.js)
+cp "$REPO/installer/i18n.js" "$REPO/installer/text-common.js" "$REPO/installer/text-index.js" "$REPO/installer/text-import.js" "$REPO/installer/text-guide.js" "$DIST/"
+# The developer console is for the person who builds the game. A public build (MG_PUBLIC=1) has neither the page nor the
+# link to it on the start page (the lines between the local-only markers); env.js keeps the page itself closed on any
+# non-local host as a second layer.
+if [ "${MG_PUBLIC:-}" = "1" ]; then
+  sed '/local-only:begin/,/local-only:end/d' "$REPO/installer/index.html" > "$DIST/index.html"
+else
+  cp "$REPO/installer/index.html" "$REPO/installer/console.html" "$DIST/"
+fi
+# the shared look, the check for a local instance (the console page) and the export guide (generated from the two guide documents by tools/installer/make-guide.mjs)
 cp "$REPO/installer/site.css" "$REPO/installer/env.js" "$REPO/installer/export-guide.html" "$DIST/"
 touch "$DIST/.nojekyll"
 # Nothing of the game's files may be in what gets published: only code and the generated placeholders.

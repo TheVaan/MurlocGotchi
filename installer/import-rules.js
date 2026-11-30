@@ -20,6 +20,8 @@
 //    `{ files: Map(path -> bytes), report: [...] }`.
 // 3. Add `estimateItem` support for it below (files, bytes, frames) so the report is honest.
 // A test of this extension is in tools/importer/rules.test.mjs.
+import { t } from "./i18n.js";
+import "./text-import.js";
 import {
   COLORS, COLOR_ALIASES, ENEMY_KINDS, STAGES, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor,
 } from "./import-slots.js";
@@ -81,7 +83,7 @@ export function parseMurlocName(stem) {
   const color = COLOR_ALIASES[rest] ?? rest;
   const skin = COLORS.indexOf(color);
   if (skin < 0) {
-    return { ignore: rest ? `Murloc mit unbekannter Farbe „${rest}“ (bekannt: ${COLORS.join(", ")}, Schreibweisen: ${Object.keys(COLOR_ALIASES).join(", ")})` : "Baby-Murloc ohne Farbe im Namen" };
+    return { ignore: rest ? t("ignore_unknown_color", { rest, known: COLORS.join(", "), spellings: Object.keys(COLOR_ALIASES).join(", ") }) : t("ignore_baby_no_color") };
   }
   return { stage: baby ? "b" : "a", color, skin, spelled: rest };
 }
@@ -119,19 +121,19 @@ export const RULES = [
   {
     id: "egg",
     kind: "creature",
-    title: "Ei",
+    get title() { return t("rule_egg"); },
     ext: [".gltf"],
     handler: "model",
     needsGltf: true,
     match(e) {
       if (!/^eggcreature\d*$/.test(compact(e.stem))) return null;
-      return { label: "Ei", group: "egg", params: { model: modelDescription("e", { color: null, skin: null }) } };
+      return { label: t("label_egg"), group: "egg", params: { model: modelDescription("e", { color: null, skin: null }) } };
     },
   },
   {
     id: "murloc",
     kind: "creature",
-    title: "Murloc (Baby oder Erwachsener, Farbe aus dem Namen)",
+    get title() { return t("rule_murloc"); },
     ext: [".gltf"],
     handler: "model",
     needsGltf: true,
@@ -139,9 +141,9 @@ export const RULES = [
       const m = parseMurlocName(e.stem);
       if (!m) return null;
       if (m.ignore) return { ignore: m.ignore };
-      const note = m.spelled in COLOR_ALIASES ? `Farbe aus „${m.spelled}“ geschätzt` : undefined;
+      const note = m.spelled in COLOR_ALIASES ? t("note_color_guessed", { spelled: m.spelled }) : undefined;
       return {
-        label: `${STAGES[m.stage].label}, ${COLOR_DE[m.color]} (Farbe ${m.skin})`,
+        label: t("label_murloc", { stage: t("label_stage_" + m.stage), color: t("color_" + m.color), skin: m.skin }),
         group: `${m.stage}${m.skin}`,
         note,
         params: { model: modelDescription(m.stage, { color: m.color, skin: m.skin }) },
@@ -151,7 +153,7 @@ export const RULES = [
   {
     id: "enemy",
     kind: "creature",
-    title: "Gegner (Wildschwein, Wolf, Kobold, Krabbe, Spinne)",
+    get title() { return t("rule_enemy"); },
     ext: [".gltf"],
     handler: "model",
     needsGltf: true,
@@ -159,7 +161,7 @@ export const RULES = [
       const kind = parseEnemyName(e.stem, e.dir.split("/").pop());
       if (!kind) return null;
       return {
-        label: `Gegner: ${ENEMY_DE[kind.name]} (spr/e${kind.index}*.mgi)`,
+        label: t("label_enemy", { name: t("enemy_" + kind.name), index: kind.index }),
         group: `e${kind.index}`,
         params: { model: modelDescription("enemy", { color: null, skin: null, kind: kind.name, index: kind.index }) },
       };
@@ -168,38 +170,35 @@ export const RULES = [
   {
     id: "font",
     kind: "font",
-    title: "Schrift (TrueType)",
+    get title() { return t("rule_font"); },
     ext: [".ttf"],
     handler: "font",
     match(e) {
       // the game has one font: the one of WoW first, any other only when it is the only one
-      return { label: `Schrift (TrueType): ${e.name}`, group: "font", rank: /^frizqt/.test(e.stem) ? 0 : 1, params: { ttf: e.name } };
+      return { label: t("label_font", { name: e.name }), group: "font", rank: /^frizqt/.test(e.stem) ? 0 : 1, params: { ttf: e.name } };
     },
   },
 ];
 
-export const COLOR_DE = { blue: "blau", green: "grün", orange: "orange", pink: "rosa", purple: "lila", white: "weiß", gray: "grau", black: "schwarz" };
-export const ENEMY_DE = { boar: "Wildschwein", wolf: "Wolf", kobold: "Kobold", crab: "Krabbe", spider: "Spinne" };
-
-/** Why a file type is skipped when no item needs it (`ext` -> reason). */
+/** Why a file type is skipped when no item needs it (`ext` -> the key of the reason in text-import.js). */
 const EXT_REASONS = {
-  ".png": "Textur, die kein verwendetes Modell braucht",
-  ".bin": "Modelldaten ohne verwendetes Modell",
-  ".gltf": "Modell ohne Regel",
-  ".glb": "glTF-Binärdatei: noch nicht unterstützt (als glTF mit Dateien exportieren)",
-  ".blp": "BLP-Textur: wow.export soll PNG liefern",
-  ".ogg": "Ton: dafür gibt es noch keine Regel",
-  ".mp3": "Ton: dafür gibt es noch keine Regel",
-  ".wav": "Ton: dafür gibt es noch keine Regel",
-  ".obj": "Modell ohne Animationen: nicht verwendbar",
-  ".mtl": "Material zu einem OBJ-Modell: nicht verwendbar",
-  ".otf": "OpenType-Schrift: noch nicht unterstützt (TrueType nehmen)",
-  ".json": "Datei ohne Regel",
-  ".csv": "Tabelle ohne Regel",
-  ".txt": "Textdatei ohne Regel",
+  ".png": "ext_png",
+  ".bin": "ext_bin",
+  ".gltf": "ext_gltf",
+  ".glb": "ext_glb",
+  ".blp": "ext_blp",
+  ".ogg": "ext_audio",
+  ".mp3": "ext_audio",
+  ".wav": "ext_audio",
+  ".obj": "ext_obj",
+  ".mtl": "ext_mtl",
+  ".otf": "ext_otf",
+  ".json": "ext_json",
+  ".csv": "ext_csv",
+  ".txt": "ext_txt",
 };
 const JUNK = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
-const reasonForExt = (ext) => EXT_REASONS[ext] ?? "Dateityp ohne Regel";
+const reasonForExt = (ext) => t(EXT_REASONS[ext] ?? "ext_other");
 
 // ---- the glTF ----
 
@@ -241,20 +240,20 @@ function checkModel(item, summary, index) {
     if (e) item.files.push(e); else missingFiles.push(uri);
   }
   if (missingFiles.length) {
-    const more = missingFiles.length > 3 ? ` und ${missingFiles.length - 3} weitere` : "";
-    return `Datei fehlt: ${missingFiles.slice(0, 3).join(", ")}${more}`;
+    const more = missingFiles.length > 3 ? t("ignore_and_more", { count: missingFiles.length - 3 }) : "";
+    return t("ignore_file_missing", { files: missingFiles.slice(0, 3).join(", "), more });
   }
   item.missingTextures = [];
   for (const uri of summary.images) {
     const e = resolveRef(index, item.entry.dir, uri);
     if (e) item.files.push(e); else item.missingTextures.push(decodeURIComponent(uri));
   }
-  if (item.missingTextures.length) item.warnings.push(`Textur fehlt (wird grau gezeichnet): ${item.missingTextures.join(", ")}`);
+  if (item.missingTextures.length) item.warnings.push(t("warn_texture_missing", { names: item.missingTextures.join(", ") }));
   const model = item.params.model;
   // without a standing animation there is no common picture section: a model needs at least one
   const standing = STAGES[model.stage].slots.filter((s) => !s.option && !s.apart);
   if (!standing.some((s) => pickClip(summary.animations, s))) {
-    return `kein passender Clip im Modell (erwartet zum Beispiel ${standing[0].clip}), ${summary.animations.length} Animation(en) gefunden`;
+    return t("ignore_no_clip", { clip: standing[0].clip, count: summary.animations.length });
   }
   return null;
 }
@@ -343,7 +342,7 @@ export async function planImport(entries, opts = {}) {
     stems.set(`${e.dir}/${e.stem}`, row);
   };
 
-  onProgress("Ordner wird gelesen");
+  onProgress(t("p_reading_folder"));
   for (const e of sorted) {
     if (JUNK.has(e.lname)) { used.add(e); continue; }
     let found = null;
@@ -353,7 +352,7 @@ export async function planImport(entries, opts = {}) {
       if (m) { found = { rule, m }; break; }
     }
     if (!found) {
-      if (e.ext === ".gltf") ignoreModel(e, "keine Regel für dieses Modell (eine Kreatur, die das Spiel nicht braucht)");
+      if (e.ext === ".gltf") ignoreModel(e, t("ignore_no_rule"));
       continue;
     }
     if (found.m.ignore) {
@@ -373,13 +372,13 @@ export async function planImport(entries, opts = {}) {
   let n = 0;
   for (const item of items) {
     if (item.needsGltf) {
-      onProgress(`Modell wird geprüft (${++n}): ${item.entry.name}`);
+      onProgress(t("p_checking_model", { n: ++n, name: item.entry.name }));
       let reason = null;
       try {
         const summary = summarizeGltf(JSON.parse(await readText(item.entry)));
         reason = checkModel(item, summary, index);
       } catch (err) {
-        reason = `glTF nicht lesbar: ${err.message}`;
+        reason = t("ignore_gltf_unreadable", { message: err.message });
       }
       for (const f of item.files ?? []) used.add(f);
       if (reason) {
@@ -415,7 +414,7 @@ export async function planImport(entries, opts = {}) {
     const owner = first.get(item.group);
     if (!owner) { first.set(item.group, item); continue; }
     item.checked = false;
-    item.note = `gleicher Platz wie ${owner.entry.name}: nur eines von beiden kann auf die Karte`;
+    item.note = t("note_same_place", { name: owner.entry.name });
   }
   const order = { creature: 0, font: 1 };
   kept.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || (a.entry.path < b.entry.path ? -1 : 1));

@@ -73,22 +73,22 @@ const SYNTHETIC = {
   "creature/murlocblueblack/murlocblueblack_3987167.gltf": { rule: "murloc", files: STAGE_FILES.a(7, ["sad"]) },
   "creature/boar/boar.gltf": { rule: "enemy", files: STAGE_FILES.enemy(0) },
   "creature/Wolf/WOLF.gltf": { rule: "enemy", files: STAGE_FILES.enemy(1) },
-  "creature/notex/murloc_sahauginskingray.gltf": { rule: "murloc", files: STAGE_FILES.a(6), warning: /Textur fehlt/ },
+  "creature/notex/murloc_sahauginskingray.gltf": { rule: "murloc", files: STAGE_FILES.a(6), warning: /Texture missing/ },
   "creature/trunc/babymurloc_murlocbabygreen.gltf": { rule: "murloc", failsWhenRun: true },
   "fonts/frizqt__.ttf": { rule: "font", files: STAGE_FILES.font() },
   "fonts/other.ttf": { rule: "font", unchecked: true },
 };
 const IGNORED_SYNTHETIC = [
-  [/creature\/broken\/murloc_sahauginskinwhite\.gltf/, /Datei fehlt/],
-  [/creature\/garbage\/murloc_sahauginskinorange\.gltf/, /nicht lesbar/],
-  [/creature\/empty\/eggcreature01\.gltf/, /kein passender Clip/],
-  [/creature\/odd\/murlocgolem\.gltf/, /unbekannter Farbe/],
-  [/creature\/stag\/stag\.gltf/, /keine Regel/],
-  [/sounds\/\*\.ogg/, /Ton/],
-  [/sounds\/\*\.wav/, /Ton/],
-  [/interface\/icons\/\*\.png/, /Textur/],
-  [/\*\.txt/, /ohne Regel/],
-  [/creature\/egg\/\*\.png/, /Textur/],
+  [/creature\/broken\/murloc_sahauginskinwhite\.gltf/, /File missing/],
+  [/creature\/garbage\/murloc_sahauginskinorange\.gltf/, /not readable/],
+  [/creature\/empty\/eggcreature01\.gltf/, /no fitting clip/],
+  [/creature\/odd\/murlocgolem\.gltf/, /unknown color/],
+  [/creature\/stag\/stag\.gltf/, /No rule/],
+  [/sounds\/\*\.ogg/, /Sound/],
+  [/sounds\/\*\.wav/, /Sound/],
+  [/interface\/icons\/\*\.png/, /Texture/],
+  [/\*\.txt/, /without a rule/],
+  [/creature\/egg\/\*\.png/, /Texture/],
 ];
 const EXPECT = synthetic ? SYNTHETIC : REAL;
 
@@ -169,10 +169,10 @@ try {
   if (battle) await page.check("#battle");
   const t0 = Date.now();
   await page.click("#convert");
-  await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 900000 });
+  await page.waitForFunction(() => /^(Finished|Error)/.test(document.getElementById("status").textContent), null, { timeout: 900000 });
   const status = await page.textContent("#status");
   console.log(status, `(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-  check(status.startsWith("Fertig"), "the run ended with Fertig");
+  check(status.startsWith("Finished"), "the run ended with Finished");
   const ran = await page.evaluate(() => window.mgResult.items.map((r) => ({ path: r.item.entry.path, ok: r.ok, ms: Math.round(r.ms), error: r.error ?? null, files: r.files, bytes: r.bytes, estimate: r.estimate.bytes, frames: r.estimate.frames })));
   const maxGap = await page.evaluate(() => window.__maxGap);
   console.log(`longest gap of the page's timer while it worked: ${Math.round(maxGap)} ms`);
@@ -285,7 +285,7 @@ try {
       const loose = await page.evaluate(() => window.mgPlan.items.map((i) => [i.rule, i.entry.path]));
       check(JSON.stringify(loose) === JSON.stringify([["egg", "eggcreature01.gltf"]]), `loose files of a model: ${JSON.stringify(loose)}`);
       await page.click("#convert");
-      await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+      await page.waitForFunction(() => /^(Finished|Error)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
       const eggFiles = await page.evaluate(() => [...window.mgResult.files.keys()]);
       check(eggFiles.join() === "spr/egg.mgi,spr/egg1.mgi,spr/egg2.mgi", `loose model made ${eggFiles.join(" ")}`);
     }
@@ -294,7 +294,7 @@ try {
       await page.setInputFiles("#pick", fontFile);
       await page.waitForSelector("#plan:not([hidden])");
       await page.click("#convert");
-      await page.waitForFunction(() => /^(Fertig|Fehler)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+      await page.waitForFunction(() => /^(Finished|Error)/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
       const fontFiles = await page.evaluate(() => [...window.mgResult.files.keys()]);
       check(fontFiles.length === 4, `a single font file made ${fontFiles.join(" ")}`);
     }

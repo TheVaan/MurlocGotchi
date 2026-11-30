@@ -5,6 +5,8 @@
 // glyph lists are encoded by the Rust code the firmware reads the files with (importer.wasm).
 // No DOM in here except for a canvas (`makeCanvas` can be replaced), so a test can drive it
 // (tools/importer/font-check.mjs).
+import { t } from "./i18n.js";
+import "./text-import.js";
 
 /** The pixel sizes of the font files (the em size the glyphs are drawn at). */
 export const FONT_SIZES = [16, 24, 32, 48];
@@ -75,7 +77,7 @@ export async function loadFontEncoder(url) {
       x.mg_free(recPtr, records.length);
       x.mg_free(alphaPtr, alpha.length);
       x.mg_free(lenAt, 4);
-      if (!out) throw new Error("der Encoder hat die Zeichen abgelehnt");
+      if (!out) throw new Error(t("err_font_encoder"));
       const bytes = new Uint8Array(x.memory.buffer, out, len).slice();
       x.mg_free(out, len);
       return bytes;
@@ -283,14 +285,14 @@ export function renderSize(canvas, family, size, codes, have = () => true) {
  */
 export function decodeFont(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const fail = (why) => { throw new Error(`Schriftdatei ungültig: ${why}`); };
+  const fail = (why) => { throw new Error(t("err_font_invalid", { why })); };
   if (bytes.length < 16 || String.fromCharCode(...bytes.subarray(0, 4)) !== "MGFN") fail("Kopf");
   if (v.getUint8(4) !== 2) fail("Version");
   const count = v.getUint16(8, true);
   const rle = v.getUint8(10) === 1;
   const bitmapLen = v.getUint32(12, true);
   const tableEnd = 16 + 13 * count;
-  if (bytes.length !== tableEnd + bitmapLen) fail("Länge");
+  if (bytes.length !== tableEnd + bitmapLen) fail("length");
   const glyphs = new Map();
   for (let i = 0; i < count; i++) {
     const e = 16 + 13 * i;
@@ -310,7 +312,7 @@ export function decodeFont(bytes) {
       let at = 0, pos = 0;
       while (pos < n) {
         const t = data[at++];
-        if (t === undefined) fail("Lauflänge");
+        if (t === undefined) fail("run length");
         if (t & 0x80) {
           const c = (t & 0x3f) + 1;
           if (t & 0x40) g.alpha.fill(255, pos, pos + c);
@@ -322,7 +324,7 @@ export function decodeFont(bytes) {
           pos += c;
         }
       }
-      if (pos !== n || at !== data.length) fail("Lauflänge");
+      if (pos !== n || at !== data.length) fail("run length");
     }
     glyphs.set(v.getUint32(e, true), g);
   }
@@ -380,26 +382,26 @@ export function renderLines(lines, { text = [255, 244, 214], ground = [28, 42, 6
  */
 export async function convertFont(files, ttfName, encoder, options = {}) {
   const { sizes = FONT_SIZES, encode = {}, onProgress = () => {} } = options;
-  onProgress("Schrift wird gelesen");
+  onProgress(t("p_reading_font"));
   const font = await loadFont(files.get(ttfName));
   try {
     const canvas = makeCanvas(64, 64);
     const covered = coveredByCmap(font.bytes, CHARSET);
     let missing = covered ? new Set(CHARSET.filter((cp) => !covered.has(cp))) : null;
     if (!missing) {
-      onProgress("Zeichen werden geprüft");
+      onProgress(t("p_checking_chars"));
       missing = missingByRendering(canvas, font.family, 32, CHARSET);
     }
     const out = { files: new Map(), report: [], skipped: [...missing], family: font.family, sizes: [] };
     const decoded = [];
     for (const size of sizes) {
-      onProgress(`${size} px: Zeichen werden gezeichnet`);
+      onProgress(t("p_drawing_chars", { size }));
       const r = renderSize(canvas, font.family, size, CHARSET, (cp) => !missing.has(cp));
-      if (!r.glyphs.length) throw new Error("die Schrift hat keines der Zeichen");
+      if (!r.glyphs.length) throw new Error(t("err_font_no_chars"));
       const bytes = encoder.encodeFont(r, encode);
       const path = fontPath(size);
       out.files.set(path, bytes);
-      out.report.push({ path, detail: `Schrift ${size} px, ${r.glyphs.length} Zeichen`, bytes: bytes.length });
+      out.report.push({ path, detail: t("font_detail", { size, count: r.glyphs.length }), bytes: bytes.length });
       out.sizes.push({ size, glyphs: r.glyphs.length, lineHeight: r.lineHeight, ascent: r.ascent, bytes: bytes.length });
       decoded.push(decodeFont(bytes));
     }
