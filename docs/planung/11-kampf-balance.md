@@ -209,7 +209,7 @@ Zum Vergleich der Stand **vor** der Änderung (alte Kosten, nur die Schwelle von
 5. **Freude.** Ein Spiel gibt +4 Freude für 15 bis 25 Energie; die Freude fällt eine Stufe je Minute. Im `four_days_of_good_care…`-Test musste der Spieler streicheln statt zu spielen, sonst fiel die Freude ab. Die Freude kommt jetzt fast nur aus Streicheln und Leckereien; das war im 20-Stunden-Test in Dokument 10 ein Prüfpunkt (Gegenmittel: Streicheln stärker oder Spiele +6 Freude).
 6. **Champions.** Fliehen kostet nichts; wer einen Champion nicht will, geht. Soll Fliehen eine kleine Strafe haben (Energie −5)? Die Sterne und der Anteil (1 von 6, 42 % Siegquote, 40 Erfahrung) sind ein Vorschlag.
 7. **Wache.** Name und Knopf bleiben „Block“ / „Guard“, grün wenn bereit; reicht das, oder soll die Wartezeit sichtbar sein (Zahl auf dem Knopf)? Ein Spieler, der auf eine wartende Wache tippt, verliert eine Runde (halber Schaden, kein Schlag); die Alternative „Knopf aus“ braucht eine kleine Änderung in `fight.rs`.
-8. **Ein Spiel mit zu wenig Energie** wird nur mit dem Fehlerton abgelehnt (kein Text, der es erklärt). Und ein Murloc mit 15 bis 24 Energie darf ein Spiel für 24 spielen, bekommt aber entsprechend weniger (Abschnitt 6).
+8. **Ein Spiel mit zu wenig Energie** wird mit dem Fehlerton und einem kurzen Hinweis („Zu müde!“, 1,8 s über dem Hauptbildschirm) abgelehnt; der Kampf-Knopf erscheint bei zu wenig Energie gar nicht erst, dort gibt es also keinen Hinweis. Und ein Murloc mit 15 bis 24 Energie darf ein Spiel für 24 spielen, bekommt aber entsprechend weniger (Abschnitt 6).
 9. **Sieg als Pflege** (Abschnitt 7): ja oder nein?
 
 ## 10. Nicht geprüft, Grenzen

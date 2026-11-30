@@ -447,7 +447,9 @@ impl Renderer {
         // the sword at the left, where the evolve button is at the right: a fight is possible
         if g.can_fight().is_ok() {
             let r = FIGHT_BUTTON;
-            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(70, 36, 36));
+            // a light disc with a dark rim: the dueling flag is brown and would be lost on a dark one
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 6, rgb565(96, 60, 36));
+            fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 3, rgb565(236, 222, 184));
             self.icon(fb, assets, "afight", r);
         }
 
@@ -473,6 +475,13 @@ impl Renderer {
                 fill_circle(fb, r.x + r.w / 2, r.y + r.h / 2, r.w / 2 + 5, rgb565(90, 90, 160));
             }
             self.icon(fb, assets, name, r);
+        }
+
+        // why the last action was refused, on top of everything
+        if let Some(key) = app.hint(now_ms) {
+            fb.fill_rect(HINT.x, HINT.y, HINT.w, HINT.h, rgb565(30, 34, 50));
+            fb.rect_outline(HINT.x, HINT.y, HINT.w, HINT.h, 2, rgb565(240, 200, 60));
+            draw_label(fb, HINT.center_x(), HINT.y + 5, tr(lang, key), 2, WHITE);
         }
     }
 

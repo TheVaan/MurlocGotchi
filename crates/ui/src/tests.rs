@@ -1,9 +1,10 @@
 use super::*;
 use crate::app::{ClockEdit, HATCH_MS, SETTINGS_ROWS};
 use crate::fb::{rgb565, H, W};
-use crate::i18n::area_name;
+use crate::app::HINT_MS;
+use crate::i18n::{area_name, tr, Key};
 use crate::layout::*;
-use murlocgotchi_core::values::SKIN_COUNT;
+use murlocgotchi_core::values::{SKIN_COUNT, SKIN_POOL_ALL};
 use murlocgotchi_core::{Area, Attribute, Game, Language, Needs, Settings, Specialization, Stage, Training, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
@@ -111,6 +112,8 @@ impl Rig {
     /// Choose the area `choice` and hatch the egg by tapping, then wait for the animation.
     fn start_hatched(choice: u8) -> Rig {
         let mut r = Rig::new();
+        // Always skin 0, the one the tests' picture names (`spr/b0...`) and meta files are for.
+        r.app.set_skin_pool(0b1);
         for _ in 0..choice {
             r.gesture(Gesture::SwipeLeft);
         }
@@ -1377,6 +1380,101 @@ fn a_murloc_that_cannot_play_does_not_open_the_list_and_one_that_went_to_bed_in_
     assert!(r.app.fishing().is_none() && r.app.scene() == Scene::Main);
 }
 
+/// A murloc below the energy a game needs.
+fn tired_rig() -> Rig {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 10, hygiene: 90 };
+    assert_eq!(r.game().can_play(), Err(murlocgotchi_core::ActionError::TooTired));
+    r
+}
+
+#[test]
+fn a_game_refused_for_too_little_energy_shows_a_hint_that_goes_after_its_time() {
+    let mut r = tired_rig();
+    assert_eq!(r.app.hint(r.now_ms), None, "no hint before anything is refused");
+    let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "error"), "the error sound stays");
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.app.hint(r.now_ms), Some(Key::HintTooTired));
+    let start = r.now_ms;
+    assert_eq!(r.app.hint(start + HINT_MS - 1), Some(Key::HintTooTired), "still there just before its time is up");
+    assert_eq!(r.app.hint(start + HINT_MS), None, "gone when its time is up");
+    const { assert!(HINT_MS >= 1500 && HINT_MS <= 2000) };
+    // the text is written for both languages and not empty
+    for lang in [Language::De, Language::En] {
+        assert!(!tr(lang, Key::HintTooTired).is_empty() && !tr(lang, Key::HintAsleep).is_empty());
+    }
+    assert_ne!(tr(Language::De, Key::HintTooTired), tr(Language::En, Key::HintTooTired));
+    // a second refusal starts the time again
+    r.pass(1);
+    r.tap(action_icon(1));
+    assert_eq!(r.app.hint(r.now_ms + HINT_MS - 1), Some(Key::HintTooTired));
+    assert_eq!(r.app.hint(start + HINT_MS), Some(Key::HintTooTired), "the old end does not cut the new hint short");
+}
+
+#[test]
+fn a_game_refused_in_the_list_because_the_murloc_tired_meanwhile_brings_the_hint_to_the_main_screen() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(1));
+    assert_eq!(r.app.scene(), Scene::Games);
+    r.game_mut().needs.energy = 5;
+    let ev = r.tap(games_row(0));
+    assert!(has_sound(&ev, "error"));
+    assert_eq!((r.app.scene(), r.app.hint(r.now_ms)), (Scene::Main, Some(Key::HintTooTired)));
+}
+
+#[test]
+fn a_sleeper_gets_its_own_hint_and_an_accepted_game_none() {
+    let mut r = Rig::start_hatched(0);
+    r.tap(action_icon(3)); // light off: asleep
+    assert!(r.game().sleeping);
+    let ev = r.tap(action_icon(1));
+    assert!(has_sound(&ev, "error"));
+    assert_eq!(r.app.hint(r.now_ms), Some(Key::HintAsleep));
+
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    r.tap(action_icon(1));
+    assert_eq!(r.app.scene(), Scene::Games);
+    r.tap(games_row(MiniGame::Fishing.index()));
+    assert_eq!(r.app.scene(), Scene::Fishing);
+    assert_eq!(r.app.hint(r.now_ms), None, "nothing was refused");
+}
+
+#[test]
+fn the_fight_button_is_only_there_for_a_murloc_that_may_fight_so_a_fight_is_never_refused() {
+    let mut r = tired_rig();
+    assert!(r.game().can_fight().is_err());
+    let ev = r.tap(FIGHT_BUTTON);
+    assert!(r.app.hint(r.now_ms).is_none() && r.app.scene() == Scene::Main && !has_sound(&ev, "menu"));
+}
+
+#[test]
+fn the_hint_is_drawn_only_while_it_shows_and_the_redraw_area_covers_it_and_its_removal() {
+    let mut r = tired_rig();
+    let before = r.render(false);
+    r.tap(action_icon(1));
+    let shown = r.render(false);
+    assert!(before.pixels() != shown.pixels(), "the hint changes the picture");
+    // the pixels of the pill are the only difference
+    let changed = |a: &Framebuffer, b: &Framebuffer| -> Vec<(i32, i32)> {
+        (0..H as i32).flat_map(|y| (0..W as i32).map(move |x| (x, y))).filter(|&(x, y)| a.get(x, y) != b.get(x, y)).collect()
+    };
+    for (x, y) in changed(&before, &shown) {
+        assert!(HINT.contains(x, y), "({x}, {y}) is outside the hint");
+    }
+    // the hint stays out of the face of the creature
+    const { assert!(HINT.y >= CREATURE_ANIM.y + CREATURE_ANIM.h - 8, "below the creature") };
+    // the redraw area includes the hint while it shows and a moment after, not for ever
+    let covers = |a: Rect| a.x <= HINT.x && a.y <= HINT.y && a.x + a.w >= HINT.x + HINT.w && a.y + a.h >= HINT.y + HINT.h;
+    let start = r.now_ms;
+    assert!(covers(r.app.animated_area(start).unwrap()));
+    assert!(covers(r.app.animated_area(start + HINT_MS + 100).unwrap()), "the removal is drawn once");
+    assert!(!covers(r.app.animated_area(start + HINT_MS + 1000).unwrap()));
+    r.pass(3);
+    assert!(r.app.hint(r.now_ms).is_none(), "and it is gone later");
+}
+
 #[test]
 fn the_list_of_games_stands_still_and_draws_one_button_per_game_and_back_in_both_languages() {
     let mut r = Rig::start_hatched(0);
@@ -1417,7 +1515,7 @@ fn assets_with_skins(skins: &[u8]) -> MemAssets {
 
 #[test]
 fn the_installed_skins_are_the_ones_with_a_baby_picture_set() {
-    assert_eq!(installed_skins(assets()), 0b11, "the generated placeholders have two skins");
+    assert_eq!(installed_skins(assets()), SKIN_POOL_ALL, "the generated placeholders have every skin");
     assert_eq!(installed_skins(&assets_with_skins(&[1])), 0b10);
     assert_eq!(installed_skins(&MemAssets::new()), 0, "no card: none");
 }
@@ -1574,7 +1672,7 @@ fn assets_with_meta(text: &str) -> MemAssets {
     for a in generate_all() {
         m.insert(&a.path, a.bytes);
     }
-    for skin in 0..2 {
+    for skin in 0..SKIN_COUNT {
         m.insert(&format!("spr/b{skin}meta.mgm"), text.as_bytes().to_vec());
     }
     m

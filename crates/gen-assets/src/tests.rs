@@ -10,10 +10,10 @@ fn find<'a>(all: &'a [Asset], path: &str) -> &'a Asset {
 #[test]
 fn the_generator_makes_the_expected_files() {
     let all = generate_all();
-    // 12 backgrounds, 2 skins x (7 adult + 6 baby animations + hatch), egg x3, poop, 15 icons,
+    // 12 backgrounds, 6 skins x (7 adult + 6 baby animations + hatch), egg x3, poop, 15 icons,
     // 16 sounds, 1 font; 5 enemy kinds x 4 animations
-    assert_eq!(all.len(), 12 + 2 * (7 + 6 + 1) + 3 + 1 + 5 * 4 + 16 + 16 + 1);
-    for needed in ["bg/a0d.mgi", "bg/a5n.mgi", "spr/b0idle.mgi", "spr/a1sad.mgi", "spr/b1hatch.mgi", "spr/egg.mgi", "spr/poop.mgi", "icons/heart.mgi", "snd/tap.mgs", "font/default.mgf"] {
+    assert_eq!(all.len(), 12 + 6 * (7 + 6 + 1) + 3 + 1 + 5 * 4 + 16 + 16 + 1);
+    for needed in ["bg/a0d.mgi", "bg/a5n.mgi", "spr/b0idle.mgi", "spr/a1sad.mgi", "spr/b1hatch.mgi", "spr/a5sad.mgi", "spr/b5hatch.mgi", "spr/egg.mgi", "spr/poop.mgi", "icons/heart.mgi", "snd/tap.mgs", "font/default.mgf"] {
         find(&all, needed);
     }
 }

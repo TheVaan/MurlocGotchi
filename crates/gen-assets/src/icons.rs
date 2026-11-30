@@ -81,8 +81,11 @@ pub fn all() -> Vec<(&'static str, Canvas)> {
         }
     });
     add("afight", &|cv| {
-        // two crossed swords
-        let (blade, hilt) = (rgb(215, 220, 232), rgb(150, 100, 60));
+        // two crossed swords with a dark outline, so they read on the light button as well as on a dark one
+        let (blade, hilt, edge) = (rgb(215, 220, 232), rgb(150, 100, 60), rgb(52, 40, 36));
+        for (x0, x1) in [(10.0, 38.0), (38.0, 10.0)] {
+            cv.line(x0, 40.0, x1, 8.0, 5.6, edge);
+        }
         for (x0, x1) in [(10.0, 38.0), (38.0, 10.0)] {
             cv.line(x0, 40.0, x1, 8.0, 3.4, blade);
             let (hx, hy) = (x0 + (x1 - x0) * 0.78, 40.0 - 32.0 * 0.78);

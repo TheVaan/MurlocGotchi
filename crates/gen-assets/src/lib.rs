@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! bg/a<area><d|n>.mgi          backgrounds, e.g. a0d.mgi = area 0 by day (466 x 466)
-//! spr/<b|a><skin><anim>.mgi    creature animations, e.g. b0idle.mgi, a1sleep.mgi, b0stun.mgi, a0evolve.mgi (240 x 240)
+//! spr/<b|a><skin><anim>.mgi    creature animations (skin 0 to 5: baby blue, green, orange, pink, purple, white; grown-up blue, green, orange, purple, dark purple, white), e.g. b0idle.mgi, a1sleep.mgi, b0stun.mgi, a0evolve.mgi (240 x 240)
 //! spr/b<skin>hatch.mgi         the baby hatching
 //! spr/egg.mgi egg1.mgi egg2.mgi  the egg (wobbling, cracked once, cracked twice)
 //! spr/poop.mgi                 64 x 64

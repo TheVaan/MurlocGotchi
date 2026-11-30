@@ -1,11 +1,12 @@
 //! The placeholder creature: a round fish-frog made of simple shapes (own artwork), as a baby and
-//! as an adult, in two skin colors, with its animations; plus the egg and the poop.
+//! as an adult, in the six skin colors of the game, with its animations; plus the egg and the poop.
 use crate::canvas::{mix, rgb, Canvas, Rgb};
 
 pub const SIZE: usize = 240;
 const GROUND: f32 = 218.0;
 
-pub const SKIN_COUNT: u8 = 2;
+/// One set of pictures per skin the game can hatch (the same count as the game logic).
+pub const SKIN_COUNT: u8 = murlocgotchi_core::values::SKIN_COUNT;
 
 #[derive(Clone, Copy)]
 pub struct Look {
@@ -66,11 +67,21 @@ struct Skin {
     fin: Rgb,
 }
 
-fn skin(i: u8) -> Skin {
-    match i {
-        0 => Skin { body: rgb(70, 160, 215), belly: rgb(190, 228, 245), fin: rgb(40, 100, 160) },
-        _ => Skin { body: rgb(120, 190, 85), belly: rgb(225, 240, 175), fin: rgb(70, 130, 50) },
-    }
+/// The colors of a skin. The numbers follow the game: baby blue, green, orange, pink, purple,
+/// white; grown-up blue, green, orange, purple, dark purple, white (so skins 3 and 4 differ
+/// between the stages, as in the retail game).
+fn skin(i: u8, adult: bool) -> Skin {
+    let (body, belly, fin) = match (i, adult) {
+        (0, _) => (rgb(70, 160, 215), rgb(190, 228, 245), rgb(40, 100, 160)),
+        (1, _) => (rgb(120, 190, 85), rgb(225, 240, 175), rgb(70, 130, 50)),
+        (2, _) => (rgb(238, 150, 55), rgb(252, 220, 165), rgb(180, 90, 25)),
+        (3, false) => (rgb(240, 130, 170), rgb(252, 215, 228), rgb(190, 70, 115)),
+        (3, true) => (rgb(165, 105, 200), rgb(228, 205, 240), rgb(110, 60, 150)),
+        (4, false) => (rgb(165, 105, 200), rgb(228, 205, 240), rgb(110, 60, 150)),
+        (4, true) => (rgb(95, 55, 130), rgb(190, 165, 215), rgb(55, 28, 85)),
+        _ => (rgb(235, 235, 240), rgb(252, 252, 255), rgb(160, 165, 180)),
+    };
+    Skin { body, belly, fin }
 }
 
 const INK: Rgb = [35.0, 30.0, 45.0];
@@ -82,7 +93,7 @@ pub fn draw(look: Look, pose: Pose) -> Canvas {
 }
 
 fn draw_into(cv: &mut Canvas, look: Look, pose: Pose) {
-    let sk = skin(look.skin);
+    let sk = skin(look.skin, look.adult);
     let s = if look.adult { 1.0 } else { 0.78 } * pose.size;
     let bw = 56.0 * s;
     let bh = if look.adult { 66.0 } else { 58.0 } * s * pose.squash;
@@ -517,8 +528,12 @@ mod tests {
     #[test]
     fn the_skins_and_the_stages_differ() {
         let f = |adult, skin| draw(Look { adult, skin }, Pose::default()).to_frame().0;
-        assert_ne!(f(false, 0), f(false, 1));
-        assert_ne!(f(true, 0), f(true, 1));
+        for a in 0..SKIN_COUNT {
+            for b in a + 1..SKIN_COUNT {
+                assert_ne!(f(false, a), f(false, b), "baby skins {a} and {b}");
+                assert_ne!(f(true, a), f(true, b), "grown-up skins {a} and {b}");
+            }
+        }
         assert_ne!(f(false, 0), f(true, 0));
     }
 

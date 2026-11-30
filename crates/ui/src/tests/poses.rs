@@ -21,7 +21,7 @@ fn cards(edit: impl FnOnce(&mut MemAssets)) -> MemAssets {
 fn cards_with_meta(text: &str) -> MemAssets {
     cards(|m| {
         for stage in ['b', 'a'] {
-            for skin in 0..2 {
+            for skin in 0..SKIN_COUNT {
                 m.insert(&format!("spr/{stage}{skin}meta.mgm"), text.as_bytes().to_vec());
             }
         }

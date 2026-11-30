@@ -114,6 +114,10 @@ pub fn fight_choice(i: usize) -> Rect {
     Rect::new(102 + i as i32 * 90, 380, 82, 44)
 }
 
+/// The hint about a refused action (too tired, asleep): a pill between the feet of the creature
+/// and the four actions, so it does not cover the face.
+pub const HINT: Rect = Rect::new(113, 350, 240, 30);
+
 /// The four actions at the bottom: feed, play, bath, light.
 pub fn action_icon(i: usize) -> Rect {
     Rect::new(116 + i as i32 * 62, 386, ICON, ICON)
@@ -225,7 +229,7 @@ mod tests {
         for i in 0..=GAME_SLOTS {
             rects.push(games_row(i));
         }
-        rects.extend([FIGHT_BUTTON, ENEMY_BAR, PLAYER_BAR, fight_choice(0), fight_choice(1), fight_choice(2)]);
+        rects.extend([HINT, FIGHT_BUTTON, ENEMY_BAR, PLAYER_BAR, fight_choice(0), fight_choice(1), fight_choice(2)]);
         for i in 0..crate::app::SETTINGS_ROWS {
             rects.push(settings_row(i));
         }
