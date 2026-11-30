@@ -108,6 +108,6 @@ cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.w
 cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/console.html" "$DIST/"
 touch "$DIST/.nojekyll"
 # Nothing of the game's files may be in what gets published: only code and the generated placeholders.
-"$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
+bash "$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
 ls -la "$DIST"
 echo "Serve it with: tools/installer/serve.sh"
