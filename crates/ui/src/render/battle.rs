@@ -8,6 +8,7 @@
 //! fight as well.
 use super::{button, effective_skin, Renderer, WHITE};
 use crate::assets::{anim_info, Assets};
+use crate::effects;
 use crate::fb::{fill_circle, rgb565, Framebuffer};
 use crate::fight::{FightView, Phase};
 use crate::i18n::{attribute_name, enemy_name, tr, Key};
@@ -88,8 +89,23 @@ impl Renderer {
         let own_base = format!("{stage}{}", effective_skin(assets, stage, g.skin));
         let kind = battle.enemy().kind;
         let enemy_base = format!("e{}", EnemyKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
-        self.fighter(fb, assets, &own_base, own, now_ms, PLAYER_FRAME, rgb565(70, 160, 215));
-        self.fighter(fb, assets, &enemy_base, enemy, now_ms, ENEMY_FRAME, rgb565(170, 90, 70));
+        // the blow that shows: a critical one shakes whoever is struck
+        let blow = v.current_strike(now_ms).map(|(_, strike, into)| (strike, into));
+        let shake = blow.filter(|(s, _)| s.critical).map_or(0, |(_, into)| effects::shake(into));
+        let moved = |frame: Rect, dx: i32| Rect::new(frame.x + dx, frame.y, frame.w, frame.h);
+        let (own_dx, enemy_dx) = if blow.is_some_and(|(s, _)| s.attacker == Side::Player) { (0, shake) } else { (shake, 0) };
+        self.fighter(fb, assets, &own_base, own, now_ms, moved(PLAYER_FRAME, own_dx), rgb565(70, 160, 215));
+        self.fighter(fb, assets, &enemy_base, enemy, now_ms, moved(ENEMY_FRAME, enemy_dx), rgb565(170, 90, 70));
+        if let Some((strike, into)) = blow {
+            // the shield of a murloc that defends, the burst of a critical hit
+            if strike.attacker == Side::Enemy && strike.defended {
+                effects::shield(fb, PLAYER_FRAME, into);
+            }
+            if strike.critical {
+                let struck = if strike.attacker == Side::Player { ENEMY_FRAME } else { PLAYER_FRAME };
+                effects::burst(fb, struck.center_x(), struck.y + struck.h / 2, into);
+            }
+        }
 
         // the names and the bars
         let name = format!("{} {}", enemy_name(lang, kind), battle.enemy().level);

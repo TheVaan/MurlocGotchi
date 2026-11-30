@@ -316,6 +316,7 @@ impl Renderer {
         if g.sleeping {
             crate::effects::sleep_z(fb, now_ms);
         }
+        crate::effects::over_creature(fb, app, g, now_ms);
         tick();
 
         // needs: icon and bar; a low need blinks

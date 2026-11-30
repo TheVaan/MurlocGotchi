@@ -3,6 +3,7 @@
 use crate::battery::Battery;
 use crate::bag::BagGame;
 use crate::creature_meta::CreatureMeta;
+use crate::effects::Cheers;
 use crate::fight::{FightView, Phase as FightPhase};
 use crate::fishing::{FishGame, Phase, RESULT_GUARD_MS, RESULT_MS};
 use crate::layout::*;
@@ -226,6 +227,8 @@ pub struct App {
     creature_meta: CreatureMeta,
     /// The fight that runs (or shows its result) while the battle scene is on.
     fight: Option<FightView>,
+    /// The stars of a level-up, an evolution or a specialization (see `effects`).
+    cheers: Cheers,
 }
 
 /// Row indexes in the menu and in the settings.
@@ -266,7 +269,7 @@ impl App {
     /// A fresh start: nothing saved, the area choice comes first (the language is the one in
     /// `settings`).
     pub fn new(settings: Settings) -> Self {
-        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
+        Self { game: None, settings, clock: ClockEdit::new(0, 0), scene: Scene::AreaSelect { choice: 0 }, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     /// Continue a saved game.
@@ -277,7 +280,7 @@ impl App {
         }
         let scene = if game.is_egg() { Scene::Egg } else { Scene::Main };
         let clock = ClockEdit::new(game.last_unix, game.tz_offset_min);
-        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None }
+        Self { game: Some(game), settings, clock, scene, transient: None, heart_until: 0, bubbles_until: 0, session: None, settled: false, trained: None, training_heart: false, newer_save: false, unreadable_save: false, battery: None, skin_pool: SKIN_POOL_ALL, creature_meta: CreatureMeta::default(), fight: None, cheers: Cheers::default() }
     }
 
     pub fn scene(&self) -> Scene {
@@ -422,6 +425,25 @@ impl App {
         }
     }
 
+    /// How long the murloc has been eating, while the eating animation runs.
+    pub fn eating_for(&self, now_ms: u64) -> Option<u64> {
+        match self.transient {
+            Some((Transient::Eat(_), start)) if now_ms < start + EAT_MS => Some(now_ms.saturating_sub(start)),
+            _ => None,
+        }
+    }
+
+    /// How long the stars of a level-up have been shining, while they do.
+    pub fn stars_active(&self, now_ms: u64) -> Option<u64> {
+        self.cheers.stars_since(now_ms)
+    }
+
+    /// The box the creature and its effects are redrawn in while the main screen moves: the one
+    /// the importer measured for the creature, or the placeholder's.
+    pub fn creature_anim_box(&self) -> Rect {
+        self.creature_meta.anim_on_screen(CREATURE_ANIM)
+    }
+
     pub fn heart_active(&self, now_ms: u64) -> Option<u64> {
         (now_ms < self.heart_until).then(|| self.heart_until - now_ms)
     }
@@ -458,6 +480,10 @@ impl App {
             }
             if r.slip_ups > 0 && mode == Catchup::Live {
                 ev.push(Event::Sound("hungry"));
+            }
+            // the time alone gave a level while the murloc is on the main screen: the stars (no sound)
+            if r.leveled_up && !r.hatched && mode == Catchup::Live && self.scene == Scene::Main {
+                self.cheers.start_stars(now_ms);
             }
         }
         // the night rule put the murloc to bed in the middle of the game: it is over, nothing to give
@@ -603,7 +629,7 @@ impl App {
         };
         let (x, y) = (i32::from(p.x), i32::from(p.y));
         let body = self.creature_meta.body_on_screen(CREATURE_BODY);
-        let App { game, scene, heart_until, bubbles_until, fight, .. } = self;
+        let App { game, scene, heart_until, bubbles_until, fight, cheers, .. } = self;
         let Some(game) = game.as_mut() else { return };
 
         // the sword: a fight, if the murloc is up to one
@@ -623,6 +649,7 @@ impl App {
         if game.evolution_offered() && EVOLVE_BUTTON.inflate(8).contains(x, y) {
             if game.evolve() {
                 *heart_until = now_ms + HEART_MS;
+                cheers.start_stars(now_ms);
                 ev.push(Event::Sound("evolve"));
                 ev.push(Event::Save);
             }
@@ -687,6 +714,7 @@ impl App {
             if specialize_row(i).contains(x, y) {
                 if game.specialize(choice) {
                     self.heart_until = now_ms + HEART_MS;
+                    self.cheers.start_stars(now_ms);
                     ev.push(Event::Sound("evolve"));
                     ev.push(Event::Save);
                 }
@@ -778,6 +806,7 @@ impl App {
         if let Ok(t) = game.train(s.kind(), s.score()) {
             self.trained = Some(t);
             self.training_heart = t.outcome.heart;
+            self.cheers.level_from_training = t.leveled_up;
             ev.push(Event::Sound(if t.outcome.heart { "favorite" } else { "menu" }));
             ev.push(Event::Save);
         }
@@ -791,6 +820,9 @@ impl App {
         self.transient = Some((Transient::Play, now_ms));
         if core::mem::take(&mut self.training_heart) {
             self.heart_until = now_ms + HEART_MS;
+        }
+        if core::mem::take(&mut self.cheers.level_from_training) {
+            self.cheers.start_stars(now_ms);
         }
     }
 
@@ -838,8 +870,12 @@ impl App {
 
     /// Back to the murloc; a victory shows a heart.
     fn leave_fight(&mut self, now_ms: u64) {
-        if self.fight.take().is_some_and(|v| v.reward().is_some_and(|r| r.heart)) {
+        let reward = self.fight.take().and_then(|v| v.reward());
+        if reward.is_some_and(|r| r.heart) {
             self.heart_until = now_ms + HEART_MS;
+        }
+        if reward.is_some_and(|r| r.leveled_up) {
+            self.cheers.start_stars(now_ms);
         }
         self.scene = Scene::Main;
     }
@@ -1039,7 +1075,8 @@ impl App {
             Scene::Egg => Some(blink(creature)),
             Scene::Hatch { .. } => Some(creature),
             Scene::Main => {
-                let mut r = self.creature_meta.anim_on_screen(CREATURE_ANIM);
+                // (the crumbs, the stars and the bubbles of the unwell are drawn only inside it)
+                let mut r = self.creature_anim_box();
                 if g.needs.lowest() < SAD_BELOW {
                     // a low need blinks its icon at the top
                     r = bounds(r, Rect::new(need_icon(0).x, need_icon(0).y, need_icon(3).x + ICON - need_icon(0).x, ICON));
