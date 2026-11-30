@@ -4,18 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MurlocGotchi Importer</title>
+<link rel="stylesheet" href="site.css">
 <style>
-  :root { color-scheme: light dark; --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0; --accent: #2b6cb0; --bad: #b3261e; --warn: #8a5a00; --good: #1f7a3a; }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842; --accent: #6aa7e8; --bad: #ff8a80; --warn: #ffcc66; --good: #7ad39a; } }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 16px 4rem; }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1rem 0; }
-  h1 { font-size: 1.5rem; margin: 0 0 .25rem; } h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
-  .muted { color: var(--muted); } small { font-size: .85rem; }
-  .bad { color: var(--bad); } .warn { color: var(--warn); } .good { color: var(--good); }
-  button, .button { font: inherit; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
-  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  main { max-width: 62rem; }
+  h1 { font-size: 1.6rem; margin: .4rem 0 .25rem; }
+  section { padding: 1rem 1.25rem; margin: 1rem 0; }
+  button, .button { font: inherit; padding: .5rem 1rem; min-height: 2.5rem; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
+  .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  label.button:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
   .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .5rem 0; }
   .previews { display: flex; flex-wrap: wrap; gap: .75rem; }
   .previews figure { margin: 0; text-align: center; font-size: .8rem; }
@@ -26,8 +24,9 @@
   td .path { color: var(--muted); font-size: .8rem; word-break: break-all; }
   tr.off td { color: var(--muted); }
   progress { width: 100%; }
+  /* on a phone the rule column (the same text in every row) makes way for the names */
+  @media (max-width: 40rem) { #items th:nth-child(3), #items td:nth-child(3) { display: none; } }
   details > summary { cursor: pointer; }
-  [hidden] { display: none !important; }
   /* font (step B7) */
   .previews canvas.fontsample { width: auto; max-width: 100%; height: auto; background: none; }
   /* end font */
@@ -40,15 +39,26 @@
 </script>
 </head>
 <body>
-<main>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<main id="main" class="wide">
+  <div class="topbar">
+    <nav aria-label="Schritte">
+      <ol class="stepnav">
+        <li><a href="index.html#flash"><span class="n">1</span>Flashen</a></li>
+        <li><a href="import.html" aria-current="page"><span class="n">2</span>Importieren</a></li>
+        <li><a href="index.html#copy"><span class="n">3</span>Kopieren</a></li>
+        <li class="guide"><a href="export-guide.html">Export-Anleitung</a></li>
+      </ol>
+    </nav>
+  </div>
   <h1>Importer</h1>
-  <p class="muted">Wandelt einen mit <strong>wow.export</strong> exportierten Ordner (glTF mit Animationen und Texturen, Schriften) in die Dateien des Spiels um. Alles läuft in diesem Browser, nichts wird hochgeladen. <a href="index.html">Zurück zum Installer</a></p>
+  <p class="muted">Wandelt einen mit <strong>wow.export</strong> exportierten Ordner (glTF mit Animationen und Texturen, Schriften) in die Dateien des Spiels um. Alles läuft in diesem Browser, nichts wird hochgeladen (auch wenn Chrome beim Ordnerwählen „hochladen“ sagt: die Dateien werden nur hier gelesen). <strong>Noch nichts exportiert?</strong> Die <a href="export-guide.html">Export-Anleitung</a> zeigt Schritt für Schritt, was in wow.export zu wählen ist.</p>
 
   <section>
     <h2>1. Export-Ordner wählen</h2>
     <p>Den <strong>ganzen</strong> Export-Ordner von wow.export wählen (er darf Unterordner haben, zum Beispiel <code>creature/murloc</code> und <code>fonts</code>) oder den Ordner hierher ziehen. Die Seite erkennt, was das Spiel brauchen kann; alles andere wird übersprungen und weiter unten mit dem Grund aufgelistet.</p>
     <div class="row">
-      <label class="button">Ordner wählen… <input id="folder" type="file" webkitdirectory multiple hidden></label>
+      <label class="button">Ordner wählen… <input id="folder" class="vh" type="file" webkitdirectory multiple></label>
       <details>
         <summary>Erweitert: einzelne Dateien</summary>
         <p class="muted"><small>Ein Modell mit allen seinen Dateien (<code>.gltf</code>, <code>.bin</code>, <code>.png</code>) oder eine einzelne Schriftdatei (<code>.ttf</code>); sie werden wie ein Ordner behandelt.</small></p>
@@ -96,7 +106,7 @@
       <button id="savedir" type="button" hidden>In einen Ordner schreiben</button>
     </div>
     <p id="usbstatus" role="status" class="muted"></p>
-    <p class="muted"><small>Das Spiel muss auf dem Board laufen und die Karte im Board stecken (wie beim Kopieren auf der Installer-Seite). Dateien ohne Animation im Modell bleiben die Platzhalter. Das ZIP und der Ordner enthalten die Dateien so, wie sie auf der Karte liegen (<code>spr/…</code>, <code>font/…</code>), für eine Karte, an die man direkt herankommt.</small></p>
+    <p class="muted"><small><strong>Reihenfolge:</strong> Kopiere erst die Standarddateien auf der <a href="index.html#copy">Startseite (Schritt 3)</a>, danach diese Dateien: sie ersetzen die passenden Standardfiguren, umgekehrt würden die Standardfiguren deine überschreiben. Das Spiel muss auf dem Board laufen und die Karte im Board stecken (wie beim Kopieren auf der Installer-Seite). Dateien ohne Animation im Modell bleiben die Platzhalter. Das ZIP und der Ordner enthalten die Dateien so, wie sie auf der Karte liegen (<code>spr/…</code>, <code>font/…</code>), für eine Karte, an die man direkt herankommt.</small></p>
   </section>
 </main>
 

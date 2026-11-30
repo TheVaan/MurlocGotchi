@@ -4,119 +4,163 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install MurlocGotchi</title>
+<link rel="stylesheet" href="site.css">
 <style>
-  :root {
-    --bg: #f4f2ee; --card: #ffffff; --text: #23252b; --muted: #5d6270; --line: #dcd8d0;
-    --accent: #1a8ccf; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn-line: #e3c36b; --danger: #b3261e;
+  /* page specific; the shared look is in site.css */
+  .intro { margin: 0 0 1.25rem; font-size: 1.05rem; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps > li { margin: 0; position: relative; }
+  /* a thin line joins the cards on a wide screen */
+  @media (min-width: 40rem) {
+    .steps > li:not(:last-child)::after { content: ""; position: absolute; left: 2.2rem; bottom: -1rem; height: 1rem; border-left: 2px dashed var(--line); }
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #17191e; --card: #21242b; --text: #e7e8ec; --muted: #a2a7b3; --line: #343842;
-      --accent: #3aa7e8; --accent-text: #0b1a24; --warn-bg: #3a3320; --warn-line: #8a7634; --danger: #f2877f;
-    }
+  .step h2 { display: flex; align-items: center; gap: .7rem; font-size: 1.25rem; margin: 0 0 .6rem; }
+  .badge {
+    flex: none; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 50%;
+    background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 1.05rem;
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  .tag { font-size: .78rem; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .55rem; margin-left: auto; white-space: nowrap; }
+  .substeps { list-style: none; padding: 0; margin: .6rem 0 0; counter-reset: sub; }
+  .substeps > li { counter-increment: sub; padding: .8rem 0 .2rem 2.4rem; position: relative; border-top: 1px solid var(--line); margin-top: .8rem; }
+  .substeps > li:first-child { border-top: 0; margin-top: 0; padding-top: .2rem; }
+  .substeps > li::before {
+    content: counter(sub, lower-alpha); position: absolute; left: 0; top: .85rem; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: .85rem;
   }
-  main { max-width: 42rem; margin: 0 auto; padding: 1.25rem 16px 4rem; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
-  h1 { font-size: 1.7rem; margin: .6rem 0 .25rem; }
-  .sub { color: var(--muted); margin: 0 0 1.5rem; }
-  .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
-  .lang button {
-    border: 0; background: var(--card); color: var(--muted); font: inherit; font-size: .85rem;
-    padding: .35rem .7rem; cursor: pointer;
-  }
-  .lang button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
-  section {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: 1.1rem 1.25rem; margin: 0 0 1rem;
-  }
-  h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
-  ol, ul { padding-left: 1.3rem; margin: .4rem 0; }
-  li { margin: .25rem 0; }
-  .note { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: .6rem .8rem; margin: .8rem 0 0; }
-  a.button, esp-web-install-button button {
-    display: inline-block; background: var(--accent); color: var(--accent-text); border: 0;
-    border-radius: 8px; padding: .65rem 1.1rem; font: inherit; font-weight: 600;
-    text-decoration: none; cursor: pointer;
-  }
-  .row { margin: .9rem 0 .2rem; }
-  h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
-  button.primary { display: inline-block; background: var(--accent); color: var(--accent-text); border: 0;
-    border-radius: 8px; padding: .65rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer; }
-  button.primary:disabled { opacity: .55; cursor: default; }
-  progress { width: 100%; height: .8rem; margin-top: .8rem; }
-  .fail { color: var(--danger); }
-  code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
-  small, .muted { color: var(--muted); }
+  .substeps > li:first-child::before { top: .25rem; }
+  .substeps h3 { margin: 0 0 .2rem; }
+  .substeps p { margin: .2rem 0; }
+  .footer { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; }
+  .footer a { color: inherit; }
 </style>
 <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
 </head>
 <body>
-<main>
-  <header>
-    <div>
-      <h1 data-i18n="title"></h1>
-      <p class="sub"><span data-i18n="version"></span> <span id="version">…</span></p>
-    </div>
+<a class="skip" href="#main" data-i18n="skip"></a>
+<main id="main">
+  <div class="topbar">
+    <nav aria-label="Steps" data-i18n-attr="aria-label:nav_label">
+      <ol class="stepnav">
+        <li><a href="#flash" aria-current="page"><span class="n">1</span><span data-i18n="nav1"></span></a></li>
+        <li><a href="import.html"><span class="n">2</span><span data-i18n="nav2"></span></a></li>
+        <li><a href="#copy"><span class="n">3</span><span data-i18n="nav3"></span></a></li>
+        <li class="guide"><a href="export-guide.html"><span data-i18n="nav_guide"></span></a></li>
+      </ol>
+    </nav>
     <div class="lang" role="group" aria-label="Language">
       <button type="button" data-lang="en">EN</button>
       <button type="button" data-lang="de">DE</button>
     </div>
+  </div>
+
+  <header>
+    <h1 data-i18n="title"></h1>
+    <p class="sub"><span data-i18n="version"></span> <span id="version">…</span></p>
+    <p class="intro" data-i18n="intro"></p>
   </header>
 
-  <section>
-    <h2 data-i18n="s1_title"></h2>
-    <ol>
-      <li data-i18n="s1_a"></li>
-      <li data-i18n="s1_b"></li>
-      <li data-i18n="s1_c"></li>
-    </ol>
-    <div class="row">
-      <esp-web-install-button manifest="manifest.json">
-        <button slot="activate" data-i18n="install"></button>
-        <span slot="unsupported" data-i18n="unsupported"></span>
-        <span slot="not-allowed" data-i18n-html="not_allowed"></span>
-      </esp-web-install-button>
-    </div>
-    <p class="muted"><small data-i18n="dialog_english"></small></p>
-    <div class="note" data-i18n-html="save_note"></div>
-    <div class="note" data-i18n-html="after_flash"></div>
-  </section>
+  <ol class="steps">
+    <li>
+      <section class="step" id="flash" aria-labelledby="h-flash">
+        <h2 id="h-flash"><span class="badge" aria-hidden="true">1</span><span data-i18n="s1_title"></span></h2>
+        <ol>
+          <li data-i18n="s1_a"></li>
+          <li data-i18n="s1_b"></li>
+          <li data-i18n="s1_c"></li>
+        </ol>
+        <div class="row">
+          <esp-web-install-button manifest="manifest.json">
+            <button slot="activate" data-i18n="install"></button>
+            <span slot="unsupported" data-i18n="unsupported"></span>
+            <span slot="not-allowed" data-i18n-html="not_allowed"></span>
+          </esp-web-install-button>
+        </div>
+        <p class="muted"><small data-i18n="dialog_english"></small></p>
+        <div class="note" data-i18n-html="save_note"></div>
+        <div class="note" data-i18n-html="after_flash"></div>
+      </section>
+    </li>
 
-  <section>
-    <h2 data-i18n="s2_title"></h2>
-    <p data-i18n="s2_intro"></p>
-    <h3 data-i18n="usb_title"></h3>
-    <p data-i18n="usb_intro"></p>
-    <div class="row">
-      <button id="usb-copy" type="button" class="primary" data-i18n="usb_button"></button>
-      <p id="usb-cannot" hidden data-i18n-html="unsupported"></p>
-    </div>
-    <progress id="usb-bar" max="100" value="0" hidden></progress>
-    <p id="usb-status" role="status"></p>
-    <p class="muted"><small data-i18n="usb_note"></small></p>
-    <p><a href="import.html" data-i18n="import_link"></a><br><a href="console.html" data-i18n="console_link"></a></p>
-  </section>
+    <li>
+      <section class="step" id="import" aria-labelledby="h-import">
+        <h2 id="h-import"><span class="badge" aria-hidden="true">2</span><span data-i18n="s2_title"></span><span class="tag" data-i18n="optional"></span></h2>
+        <p data-i18n="s2_intro"></p>
+        <ul>
+          <li data-i18n-html="s2_a"></li>
+          <li data-i18n-html="s2_b"></li>
+        </ul>
+        <div class="row">
+          <a class="btn" href="import.html" data-i18n="import_button"></a>
+          <a class="btn secondary" href="export-guide.html" data-i18n="guide_button"></a>
+        </div>
+        <p class="muted"><small data-i18n="s2_note"></small></p>
+      </section>
+    </li>
 
-  <section>
-    <h2 data-i18n="s3_title"></h2>
+    <li>
+      <section class="step" id="copy" aria-labelledby="h-copy">
+        <h2 id="h-copy"><span class="badge" aria-hidden="true">3</span><span data-i18n="s3_title"></span></h2>
+        <p data-i18n="s3_intro"></p>
+        <ol class="substeps">
+          <li>
+            <h3 data-i18n="usb_title"></h3>
+            <p data-i18n="usb_intro"></p>
+            <div class="row">
+              <button id="usb-copy" type="button" class="primary" data-i18n="usb_button"></button>
+              <p id="usb-cannot" hidden data-i18n-html="unsupported"></p>
+            </div>
+            <progress id="usb-bar" max="100" value="0" hidden aria-label="Progress" data-i18n-attr="aria-label:progress_label"></progress>
+            <p id="usb-status" role="status"></p>
+            <p class="muted"><small data-i18n="usb_note"></small></p>
+          </li>
+          <li>
+            <h3 data-i18n="own_title"></h3>
+            <p data-i18n-html="own_text"></p>
+          </li>
+        </ol>
+      </section>
+    </li>
+  </ol>
+
+  <section aria-labelledby="h-help">
+    <h2 id="h-help" data-i18n="help_title"></h2>
     <ul>
-      <li data-i18n="s3_a"></li>
-      <li data-i18n="s3_b"></li>
+      <li data-i18n="help_a"></li>
+      <li data-i18n="help_b"></li>
     </ul>
   </section>
+
+  <p class="footer">
+    <span data-i18n="legal"></span>
+    <span id="console-link" hidden><br><a href="console.html" data-i18n="console_link"></a></span>
+  </p>
 </main>
 <script>
   const TEXT = {
     en: {
       page_title: "Install MurlocGotchi",
+      skip: "Skip to the content",
+      nav_label: "Steps",
+      nav1: "Flash",
+      nav2: "Import",
+      nav3: "Copy",
+      nav_guide: "Export guide (German)",
+      intro: "Three steps bring MurlocGotchi to your device: put the program on the board, optionally make your own pictures, and copy the files to the SD card.",
+      optional: "optional",
+      s2_a: "<strong>First</strong> export the files with wow.export; the <strong>export guide</strong> (in German) shows exactly what to pick.",
+      s2_b: "<strong>Then</strong> open the <strong>importer</strong> and choose the whole export folder: it converts what the game can use.",
+      import_button: "Open the importer",
+      guide_button: "Read the export guide",
+      s2_note: "The importer page and the guide are in German. Your files stay on your computer.",
+      s3_title: "Copy everything to the device",
+      s3_intro: "Both parts go over the USB cable to the SD card in the board; the card never has to come out. Do them in this order:",
+      own_title: "Your own pictures (only if you imported)",
+      own_text: "Back on the <a href=\"import.html\">importer page</a> use its button <em>Copy to the card via USB</em>. Do this <strong>after</strong> the standard files: it replaces the matching standard figures.",
+      progress_label: "Progress",
+      legal: "Not affiliated with or endorsed by Blizzard Entertainment. No game files are part of this project.",
       title: "Install MurlocGotchi",
       version: "Version",
-      s1_title: "1. Put the firmware on the board",
+      s1_title: "Put the firmware on the board",
       s1_a: "Connect the board to the computer with a USB-C cable (a data cable, not a charge-only one).",
       s1_b: "Click Install and pick the board in the list.",
       s1_c: "Wait for “Installation complete”. The board then starts by itself.",
@@ -126,10 +170,9 @@
       dialog_english: "The installer dialog that opens is in English.",
       after_flash: "<strong>When the installation is done:</strong> the device starts and shows the language choice. <strong>Close the installer dialog first, then wait a moment: the device restarts once more when the dialog closes.</strong> Only use it after that, otherwise your first taps are lost.",
       save_note: "<strong>Your saved game is kept.</strong> An update only replaces the program. Tick “Erase device” in the dialog only if you want to start from scratch: the saved game is gone then, too.",
-      s2_title: "2. Pictures and sounds on the SD card",
-      import_link: "Import your own creatures, the egg, enemies and a font (the whole wow.export folder)",
-      console_link: "Developer console (set a level, needs ... on the board)",
-      usb_title: "Over the USB cable",
+      s2_title: "Import your own creatures and font",
+      console_link: "Developer console (local instance only)",
+      usb_title: "The standard files (sounds, icons, backgrounds, placeholder figures)",
       usb_intro: "The SD card stays in the board. A new card without a file system is formatted when the game asks for it on the display. Start the game on the board (it runs after installing), then click the button and pick the board in the list.",
       usb_button: "Copy files via USB",
       usb_note: "Every file is checked on the card after it was written. This can take a few minutes: keep this page open and the cable plugged in.",
@@ -143,17 +186,36 @@
       usb_fail_open: "The board could not be opened: {message}",
       usb_fail_fetch: "A file could not be loaded from this page: {message}",
       usb_fail_other: "Something went wrong: {message}",
-      s2_intro: "The pictures and sounds live on the SD card in the board. They are always copied over the USB cable; the card never has to come out. Without them the game runs with plain shapes.",
-      s3_title: "Trouble?",
-      s3_a: "The board is not in the list: try another cable or another USB port; no other program (terminal, development environment) may hold the serial port open.",
-      s3_b: "The installation stops: unplug the cable, plug it in again, press RESET and try once more.",
+      s2_intro: "Without your own pictures the game runs with plain placeholder figures. If you own World of Warcraft, you can export the murlocs, the egg and the font from your own copy and convert them here. Everything happens in your browser, nothing is uploaded.",
+      help_title: "Trouble?",
+      help_a: "The board is not in the list: try another cable or another USB port; no other program (terminal, development environment) may hold the serial port open.",
+      help_b: "The installation stops: unplug the cable, plug it in again, press RESET and try once more.",
       unknown: "unknown"
     },
     de: {
       page_title: "MurlocGotchi installieren",
+      skip: "Zum Inhalt springen",
+      nav_label: "Schritte",
+      nav1: "Flashen",
+      nav2: "Importieren",
+      nav3: "Kopieren",
+      nav_guide: "Export-Anleitung",
+      intro: "In drei Schritten kommt MurlocGotchi auf dein Gerät: das Programm auf das Board spielen, optional eigene Bilder machen und die Dateien auf die SD-Karte kopieren.",
+      optional: "optional",
+      s2_a: "<strong>Zuerst</strong> mit wow.export die Dateien exportieren; die <strong>Export-Anleitung</strong> zeigt genau, was dafür zu wählen ist.",
+      s2_b: "<strong>Dann</strong> den <strong>Importer</strong> öffnen und den ganzen Export-Ordner wählen: er wandelt um, was das Spiel brauchen kann.",
+      import_button: "Importer öffnen",
+      guide_button: "Export-Anleitung lesen",
+      s2_note: "Die Dateien bleiben auf deinem Computer.",
+      s3_title: "Alles auf das Gerät kopieren",
+      s3_intro: "Beides geht per USB-Kabel auf die SD-Karte im Board; die Karte muss nie heraus. Bitte in dieser Reihenfolge:",
+      own_title: "Eigene Bilder (nur wenn du importiert hast)",
+      own_text: "Zurück auf der <a href=\"import.html\">Importer-Seite</a> den Knopf <em>Per USB auf die Karte kopieren</em> benutzen. Das <strong>nach</strong> den Standarddateien tun: es ersetzt die passenden Standardfiguren.",
+      progress_label: "Fortschritt",
+      legal: "Nicht mit Blizzard Entertainment verbunden und nicht von ihnen unterstützt. Dateien aus dem Spiel sind nicht Teil dieses Projekts.",
       title: "MurlocGotchi installieren",
       version: "Version",
-      s1_title: "1. Firmware auf das Board spielen",
+      s1_title: "Firmware auf das Board spielen",
       s1_a: "Board per USB-C an den Computer anschließen (ein Datenkabel, kein reines Ladekabel).",
       s1_b: "Auf Installieren klicken und das Board in der Liste wählen.",
       s1_c: "Warten, bis „Installation complete“ erscheint. Danach startet das Board von selbst.",
@@ -163,10 +225,9 @@
       dialog_english: "Der Installationsdialog, der sich öffnet, ist auf Englisch.",
       after_flash: "<strong>Wenn die Installation fertig ist:</strong> Das Gerät startet und zeigt die Sprachwahl. <strong>Erst den Installationsdialog schließen und einen Moment warten: Das Gerät startet beim Schließen noch einmal neu.</strong> Erst danach bedienen, sonst gehen die ersten Eingaben verloren.",
       save_note: "<strong>Dein Spielstand bleibt erhalten.</strong> Ein Update überschreibt nur das Programm. Das Kästchen „Erase device“ im Dialog nur ankreuzen, wenn du bei null anfangen willst: dann ist auch der Spielstand weg.",
-      s2_title: "2. Bilder und Töne auf die SD-Karte",
-      import_link: "Eigene Kreaturen, Ei, Gegner und Schrift importieren (der ganze wow.export-Ordner)",
-      console_link: "Entwickler-Konsole (Level, Bedürfnisse ... am Board setzen)",
-      usb_title: "Per USB-Kabel",
+      s2_title: "Eigene Kreaturen und Schrift importieren",
+      console_link: "Entwickler-Konsole (nur auf einer lokalen Instanz)",
+      usb_title: "Die Standarddateien (Töne, Symbole, Hintergründe, Platzhalter-Figuren)",
       usb_intro: "Die SD-Karte bleibt im Board. Eine neue Karte ohne Dateisystem wird formatiert, wenn das Spiel auf dem Display danach fragt. Das Spiel auf dem Board muss laufen (das tut es nach der Installation). Dann auf den Knopf klicken und das Board in der Liste wählen.",
       usb_button: "Dateien per USB kopieren",
       usb_note: "Jede Datei wird nach dem Schreiben auf der Karte geprüft. Das kann einige Minuten dauern: Diese Seite offen lassen und das Kabel stecken lassen.",
@@ -180,10 +241,10 @@
       usb_fail_open: "Das Board konnte nicht geöffnet werden: {message}",
       usb_fail_fetch: "Eine Datei konnte von dieser Seite nicht geladen werden: {message}",
       usb_fail_other: "Etwas ist schiefgegangen: {message}",
-      s2_intro: "Die Bilder und Töne liegen auf der SD-Karte im Board. Sie werden immer per USB-Kabel kopiert, die Karte muss nie heraus. Ohne sie läuft das Spiel mit einfachen Formen.",
-      s3_title: "Probleme?",
-      s3_a: "Das Board erscheint nicht in der Liste: anderes Kabel oder anderen USB-Anschluss probieren; kein anderes Programm (Terminal, Entwicklungsumgebung) darf die serielle Schnittstelle offen halten.",
-      s3_b: "Die Installation bricht ab: Kabel abziehen, wieder anstecken, RESET drücken und es noch einmal versuchen.",
+      s2_intro: "Ohne eigene Bilder läuft das Spiel mit einfachen Platzhalter-Figuren. Wer World of Warcraft besitzt, kann die Murlocs, das Ei und die Schrift aus der eigenen Kopie exportieren und hier umwandeln. Alles läuft im Browser, nichts wird hochgeladen.",
+      help_title: "Probleme?",
+      help_a: "Das Board erscheint nicht in der Liste: anderes Kabel oder anderen USB-Anschluss probieren; kein anderes Programm (Terminal, Entwicklungsumgebung) darf die serielle Schnittstelle offen halten.",
+      help_b: "Die Installation bricht ab: Kabel abziehen, wieder anstecken, RESET drücken und es noch einmal versuchen.",
       unknown: "unbekannt"
     }
   };
@@ -202,6 +263,7 @@
     document.documentElement.lang = lang;
     document.title = t.page_title;
     document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t[el.dataset.i18n]; });
+    document.querySelectorAll("[data-i18n-attr]").forEach(el => { const [attr, key] = el.dataset.i18nAttr.split(":"); el.setAttribute(attr, t[key]); });
     document.querySelectorAll("[data-i18n-html]").forEach(el => { el.innerHTML = t[el.dataset.i18nHtml]; });
     document.querySelectorAll(".lang button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
     document.getElementById("version").textContent = version === null ? t.unknown : version;
@@ -220,8 +282,11 @@
 </script>
 <script type="module">
   import { copyFiles, TransferError } from "./usb-copy.js";
+  import { isLocalInstance } from "./env.js";
 
   const $ = id => document.getElementById(id);
+  // the developer console is for the person who builds the game: only a local instance shows the link
+  $("console-link").hidden = !isLocalInstance();
   const button = $("usb-copy");
   const canUse = "serial" in navigator && window.isSecureContext;
   button.hidden = !canUse;

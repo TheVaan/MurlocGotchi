@@ -5,7 +5,9 @@
 #   index.html, usb-copy.js     the page and its code for the copy over USB
 #   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, importer.js, fontimport.js)
 #                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
-#   console.html                the developer console (commands like level 5 for the game on the board)
+#   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js)
+#   site.css, env.js            the shared look of the pages; the local-instance check
+#   export-guide.html           the guide to exporting from wow.export (made from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 #   .nojekyll           so a static host that runs Jekyll leaves the files alone
 # Usage: tools/installer/build.sh
@@ -106,6 +108,8 @@ cd "$REPO"
 CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
 cp "$REPO/installer/index.html" "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/console.html" "$DIST/"
+# the shared look, the check for a local instance (the console page) and the export guide (generated from docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
+cp "$REPO/installer/site.css" "$REPO/installer/env.js" "$REPO/installer/export-guide.html" "$DIST/"
 touch "$DIST/.nojekyll"
 # Nothing of the game's files may be in what gets published: only code and the generated placeholders.
 bash "$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
