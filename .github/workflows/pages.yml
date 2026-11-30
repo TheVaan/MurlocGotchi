@@ -1,12 +1,28 @@
 # Builds the web installer (installer/dist, the same as tools/installer/build.sh makes locally)
 # and publishes it on GitHub Pages: https://thevaan.github.io/MurlocGotchi/
+# Only RELEASED versions are published (docs/RELEASE.md). There is no deploy on a push to main any more:
+#  - release.yml calls this workflow (workflow_call) with the tag release-please has just made, and uploads the
+#    firmware image and a ZIP of the site to that release. A tag made with the default GITHUB_TOKEN does not start
+#    other workflows, so this is a job of the same run, not a trigger on the tag.
+#  - By hand (Actions -> Pages -> Run workflow, on main): "tag" names the release to (re)deploy, empty = the latest
+#    release. Without any release, or on another branch, nothing is published: the run only builds (a test).
 # One-time setup in the repository: Settings -> Pages -> Source: "GitHub Actions" (docs/INSTALLATION.md).
 name: Pages
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to build and publish, like v0.1.0
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to (re)deploy, like v0.1.0; empty = the latest release (no release yet = only a test build of this branch)
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -27,17 +43,52 @@ env:
   # Where tools/installer/build.sh puts its cargo output (cached below) and the site.
   MG_TARGET_DIR: /home/runner/mg-target
   MG_WASM_TARGET_DIR: /home/runner/mg-wasm-target
-  # The alpha number on the installer page: the run number counts up like the local counter.
-  MG_ALPHA: ${{ github.run_number }}
   # The published site has no developer console (installer/console.html) and no link to it; check-dist.sh fails if it does.
   MG_PUBLIC: "1"
 
 jobs:
+  # Which tag is built: the input, else the latest release; none = a test build of the checked-out branch.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          tag="$TAG_INPUT"
+          if [ -z "$tag" ]; then
+            tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          fi
+          if [ -z "$tag" ]; then
+            echo "::notice::No release yet: this run only builds (a test), nothing is published"
+          else
+            # the input is text from a person: only a plain version tag that exists goes on
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$tag' is not a release tag like v0.1.0"; exit 1; }
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent || { echo "::error::the tag $tag does not exist"; exit 1; }
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # the tag, so the site and the firmware are exactly the released code; empty = the ref of this run
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      # build.sh takes the exact version from here and stops when Cargo.toml says something else.
+      # Without a tag (a test build) the version is the local style X.Y.Z-dev.N+commit.
+      - name: Set the release version
+        if: env.RELEASE_TAG != ''
+        run: echo "MG_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
 
       - name: Install the Xtensa Rust toolchain (espup)
         env:
@@ -91,14 +142,37 @@ jobs:
           python3 -c "import json; m = json.load(open('installer/dist/manifest.json')); print(m['version']); assert m['builds'][0]['parts'][0]['offset'] == 0"
           cat installer/dist/build-commit.txt
 
+      - name: Check that the manifest carries the release version
+        if: env.RELEASE_TAG != ''
+        run: python3 -c "import json; v = json.load(open('installer/dist/manifest.json'))['version']; assert v == '${RELEASE_TAG#v}', v"
+
+      # What release.yml puts on the GitHub release: the image (named with the version) and the site as a ZIP.
+      # Both come from the dist that check-dist.sh has just passed, so no game files can be in them.
+      - name: Pack the release files
+        if: env.RELEASE_TAG != ''
+        run: |
+          mkdir release-files
+          cp installer/dist/murlocgotchi-firmware.bin "release-files/murlocgotchi-firmware-$RELEASE_TAG.bin"
+          (cd installer/dist && zip -qr "../../release-files/murlocgotchi-installer-$RELEASE_TAG.zip" .)
+          ls -l release-files
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: env.RELEASE_TAG != ''
+        with:
+          name: release-files
+          path: release-files
+          if-no-files-found: error
+          retention-days: 14
+
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: installer/dist
 
   deploy:
-    # A manual run on another branch only builds (a test of the workflow); only main is published.
-    if: github.ref == 'refs/heads/main'
-    needs: build
+    # Only a tag is published, and only from main (the github-pages environment accepts main only). A run
+    # without a tag, or on another branch, only builds: a test of the workflow.
+    if: needs.resolve.outputs.tag != '' && github.ref == 'refs/heads/main'
+    needs: [resolve, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

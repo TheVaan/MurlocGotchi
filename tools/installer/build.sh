@@ -14,12 +14,15 @@
 #   .nojekyll           so a static host that runs Jekyll leaves the files alone
 # Usage: tools/installer/build.sh
 # The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
-# The same script runs locally (WSL) and in the GitHub Actions workflow .github/workflows/pages.yml.
+# The same script runs locally (WSL) and in the GitHub Actions workflow .github/workflows/pages.yml (called by release.yml for a release).
 # Environment (all optional; the defaults are the local WSL setup):
 #   MG_DIST              output folder (default: installer/dist in the repository)
 #   MG_TARGET_DIR        cargo target folder of the firmware and the asset generator (default: ~/murlocgotchi-target)
 #   MG_WASM_TARGET_DIR   cargo target folder of the importer (default: ~/mg-importer-target)
-#   MG_ALPHA             the alpha number of the version; without it a counter in ~/.mg-alpha-build counts up (CI: the run number)
+#   MG_VERSION           the exact version of a RELEASE build (X.Y.Z, the tag without the v; release.yml sets it). It must equal the
+#                        workspace version in Cargo.toml, else the build stops before it starts. Without it the build is a local one and
+#                        its version is X.Y.Z-dev.N+<commit>, which can never be mistaken for a release (tools/installer/version.sh)
+#   MG_DEV_BUILD         the N of a local version; without it a counter in ~/.mg-alpha-build counts up (old name: MG_ALPHA)
 #   MG_COMMIT            the commit name when git cannot read the repository (git in WSL and a Windows worktree)
 #   MG_PUBLIC            1 for the build that gets published (pages.yml): leaves out the developer console and the link to it;
 #                        check-dist.sh fails when a public dist still holds them. Without it (a local build) the console stays.
@@ -33,6 +36,18 @@ WASM_TARGET_DIR="${MG_WASM_TARGET_DIR:-$HOME/mg-importer-target}"
 DIST="${MG_DIST:-$REPO/installer/dist}"
 rm -rf "$DIST"
 mkdir -p "$DIST"
+
+# The commit the build came from, plus "-dirty" when the working tree had uncommitted changes, goes
+# into build-commit.txt (serve.sh compares it with the checkout) and into the version of a local build.
+# (git in WSL cannot read a worktree made by Windows git: then MG_COMMIT names the commit)
+COMMIT="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "${MG_COMMIT:-unknown}")"
+# (core.autocrlf=true: the checkout is on Windows with CRLF line ends, which WSL's git would
+# otherwise report as a change in nearly every file)
+if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
+# The version on the installer page and in manifest.json. A release build (MG_VERSION) must agree with
+# Cargo.toml and fails here, before the long firmware build; a local build is X.Y.Z-dev.N+commit.
+VERSION="$(bash "$REPO/tools/installer/version.sh" "$REPO" "$COMMIT")"
+echo "version: $VERSION"
 
 # The firmware. The build time is the start time for a stopped RTC chip (firmware/build.rs); the
 # first-start dialog lets the player correct it.
@@ -74,25 +89,6 @@ json.dump(files, open(os.path.join(root, "files.json"), "w"))
 print(f"{len(files)} files in assets/files.json")
 PY
 
-# The version on the installer page is the one in Cargo.toml without its alpha part, plus an alpha
-# number that counts up with EVERY build (kept in ~/.mg-alpha-build, outside the repository, so all
-# checkouts share it): two builds never look the same on the page, and a flash of an old build is
-# easy to spot. The commit the build came from, plus "-dirty" when the working tree had
-# uncommitted changes, goes into build-commit.txt: serve.sh compares it with the checkout.
-# (git in WSL cannot read a worktree made by Windows git: then MG_COMMIT names the commit)
-COMMIT="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo "${MG_COMMIT:-unknown}")"
-# (core.autocrlf=true: the checkout is on Windows with CRLF line ends, which WSL's git would
-# otherwise report as a change in nearly every file)
-if [ -n "$(git -c core.autocrlf=true -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
-if [ -n "${MG_ALPHA:-}" ]; then
-  ALPHA="$MG_ALPHA"
-else
-  ALPHA_FILE="$HOME/.mg-alpha-build"
-  ALPHA=$(( $(cat "$ALPHA_FILE" 2>/dev/null || echo 0) + 1 ))
-  echo "$ALPHA" > "$ALPHA_FILE"
-fi
-BASE="$(grep -m1 '^version' "$REPO/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/; s/-alpha.*//')"
-VERSION="$BASE-alpha.$ALPHA"
 echo "$COMMIT" > "$DIST/build-commit.txt"
 cat > "$DIST/manifest.json" <<EOF
 {
