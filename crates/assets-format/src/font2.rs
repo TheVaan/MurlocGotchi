@@ -100,32 +100,8 @@ impl<'a> Font2<'a> {
     /// glyph exactly). That is one pass over the file; afterwards the glyphs can be drawn without
     /// further checks.
     pub fn parse(data: &'a [u8]) -> Result<Self, FormatError> {
-        if data.len() < HEADER_LEN {
-            return Err(FormatError::TooShort);
-        }
-        if data[..4] != MAGIC {
-            return Err(FormatError::BadMagic);
-        }
-        if data[4] != VERSION {
-            return Err(FormatError::UnsupportedVersion(data[4]));
-        }
-        let (size, line_height, ascent) = (data[5], data[6], data[7]);
-        let count = usize::from(u16::from_le_bytes([data[8], data[9]]));
-        let encoding = match data[10] {
-            0 => Encoding::Raw,
-            1 => Encoding::Rle,
-            _ => return Err(FormatError::BadHeader),
-        };
-        if size == 0 || line_height == 0 || data[11] != 0 {
-            return Err(FormatError::BadHeader);
-        }
-        let bitmap_len = u32_at(data, 12) as usize;
-        let table_end = HEADER_LEN + count * ENTRY_LEN;
-        let want = table_end.checked_add(bitmap_len).ok_or(FormatError::BadHeader)?;
-        if data.len() != want {
-            return Err(if data.len() < want { FormatError::TooShort } else { FormatError::BadData });
-        }
-        let font = Font2 { table: &data[HEADER_LEN..table_end], bitmaps: &data[table_end..], count, size, line_height, ascent, encoding };
+        let font = Self::open(data)?;
+        let (count, encoding, bitmap_len) = (font.count, font.encoding, font.bitmaps.len());
         let mut next = 0usize;
         for i in 0..count {
             if i > 0 && font.code(i) <= font.code(i - 1) {
@@ -159,6 +135,40 @@ impl<'a> Font2<'a> {
             return Err(FormatError::BadData);
         }
         Ok(font)
+    }
+
+    /// Read only the header and check that the glyph table and the bitmap area fit the length of
+    /// the file: no pass over the glyphs. For bytes that [`Font2::parse`] has accepted before (a
+    /// program that keeps its font in memory and draws from it every frame); on bytes nobody has
+    /// checked the glyphs may be out of order or cut short, which gives wrong or missing glyphs but
+    /// never a panic (every access is bounds-checked).
+    pub fn open(data: &'a [u8]) -> Result<Self, FormatError> {
+        if data.len() < HEADER_LEN {
+            return Err(FormatError::TooShort);
+        }
+        if data[..4] != MAGIC {
+            return Err(FormatError::BadMagic);
+        }
+        if data[4] != VERSION {
+            return Err(FormatError::UnsupportedVersion(data[4]));
+        }
+        let (size, line_height, ascent) = (data[5], data[6], data[7]);
+        let count = usize::from(u16::from_le_bytes([data[8], data[9]]));
+        let encoding = match data[10] {
+            0 => Encoding::Raw,
+            1 => Encoding::Rle,
+            _ => return Err(FormatError::BadHeader),
+        };
+        if size == 0 || line_height == 0 || data[11] != 0 {
+            return Err(FormatError::BadHeader);
+        }
+        let bitmap_len = u32_at(data, 12) as usize;
+        let table_end = HEADER_LEN + count * ENTRY_LEN;
+        let want = table_end.checked_add(bitmap_len).ok_or(FormatError::BadHeader)?;
+        if data.len() != want {
+            return Err(if data.len() < want { FormatError::TooShort } else { FormatError::BadData });
+        }
+        Ok(Font2 { table: &data[HEADER_LEN..table_end], bitmaps: &data[table_end..], count, size, line_height, ascent, encoding })
     }
 
     fn code(&self, i: usize) -> u32 {

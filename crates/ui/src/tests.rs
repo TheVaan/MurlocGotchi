@@ -2584,3 +2584,7 @@ fn a_critical_hit_bursts_for_a_moment_and_an_ordinary_one_does_not() {
     let (r, strike) = fight_with_blow(0, |s| !s.critical, 100);
     assert!(!strike.critical && burst(&r) == 0, "an ordinary blow has none");
 }
+
+// ---- where the texts land, with the built-in font and with a proportional one ----
+
+mod font_layout;

@@ -247,6 +247,10 @@ pub fn run<I2C: I2c>(mut b: Board<I2C>) -> ! {
         t.elapsed().as_millis()
     };
     drop(loading);
+    // The proportional font of the card, if the card has font files (the preload read them): from
+    // here on all text is drawn with it. Without files nothing changes, the built-in font stays.
+    renderer.load_fonts(&assets);
+    sd_note.push_str(&alloc::format!("; font {:?}", renderer.font_sizes()));
     let start_events = {
         let ms = now_ms();
         let events = app.resume(b.boot_unix, ms, &mut rng);

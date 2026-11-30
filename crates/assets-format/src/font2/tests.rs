@@ -253,3 +253,51 @@ fn random_damage_never_panics() {
         }
     }
 }
+
+#[test]
+fn opening_a_font_gives_the_same_glyphs_as_parsing_it_without_looking_at_the_bitmaps() {
+    for encoding in [Encoding::Raw, Encoding::Rle] {
+        let bytes = made(encoding);
+        let (parsed, opened) = (Font2::parse(&bytes).unwrap(), Font2::open(&bytes).unwrap());
+        assert_eq!((parsed.size(), parsed.line_height(), parsed.ascent(), parsed.len()), (opened.size(), opened.line_height(), opened.ascent(), opened.len()));
+        for c in "bHÄ,€ ?".chars() {
+            let (a, b) = (parsed.glyph(c).unwrap(), opened.glyph(c).unwrap());
+            assert_eq!((a.advance, a.bearing_x, a.bearing_y, a.width, a.height), (b.advance, b.bearing_x, b.bearing_y, b.width, b.height));
+            let (mut x, mut y) = (vec![0u8; a.pixels()], vec![0u8; a.pixels()]);
+            a.decode(&mut x).unwrap();
+            b.decode(&mut y).unwrap();
+            assert_eq!(x, y);
+        }
+    }
+}
+
+#[test]
+fn opening_still_refuses_a_wrong_header_or_length_and_shredded_bitmaps_are_drawn_without_a_panic() {
+    let good = made(Encoding::Rle);
+    assert_eq!(Font2::open(&good[..10]).err(), Some(FormatError::TooShort));
+    assert_eq!(Font2::open(&good[..good.len() - 1]).err(), Some(FormatError::TooShort));
+    let mut bad = good.clone();
+    bad[4] = 9;
+    assert_eq!(Font2::open(&bad).err(), Some(FormatError::UnsupportedVersion(9)));
+    // the glyph data is not looked at: shredded bitmaps open, and drawing them stays safe
+    let mut state = 99u32;
+    for _ in 0..2000 {
+        let mut b = good.clone();
+        for _ in 0..4 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let i = HEADER_LEN + (state >> 8) as usize % (b.len() - HEADER_LEN);
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            b[i] = (state >> 8) as u8;
+        }
+        if let Ok(font) = Font2::open(&b) {
+            let mut sink = vec![0u8; 256 * 256];
+            for c in "Hb?,€Ä".chars() {
+                if let Some(g) = font.glyph_or_fallback(c) {
+                    let _ = g.decode(&mut sink);
+                    g.for_each_pixel(|_, _, _| {});
+                }
+            }
+            let _ = font.text_width("Hb? €");
+        }
+    }
+}
