@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.1...v0.1.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ui:** redraw the flight of the food so no piece of it stays on the screen ([87fbdc4](https://github.com/TheVaan/MurlocGotchi/commit/87fbdc436e395474fb44c5f2e0dee2ffaf5609ab))
+
 ## [0.1.1](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.0...v0.1.1) (2026-11-30)
 
 
