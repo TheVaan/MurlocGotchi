@@ -30,10 +30,14 @@
 //! lang de|en
 //! font test|builtin|dir PATH   the font text is drawn with: the generated test font, the built-in one, or the
 //!                            files f16.mgf to f48.mgf of a folder (what the importer made); `shot` shows it
-//! set food|joy|energy|hygiene|poops|weight|age|favorite|skin N ...   change the game directly
+//! meta b0|a0|... LINE; LINE ...  lay a meta file over the creature of that stage letter and skin (the lines
+//!                            of `ui::creature_meta`, divided by `;`, e.g. `meta b0 head 118 60; feet 120 218`);
+//!                            `meta b0 none` takes it away
+//! set food|joy|energy|hygiene|poops|weight|age|favorite|skin|xp|mistakes|neglect N ...   change the game directly
 //! expect scene language|area|clock|egg|hatch|main|feed|menu|settings|fishing|bag|runes|meditation|games|newer-save|erase-question
 //! expect stage egg|baby|murloc
 //! expect sleeping yes|no
+//! expect pose idle|eat|play|sleep|sad|sick|evolve
 //! ```
 use crate::Sim;
 use murlocgotchi_core::{Language, Stage};
@@ -332,8 +336,35 @@ pub fn run(sim: &mut Sim, text: &str, out_dir: &Path) -> Result<Report, ScriptEr
                         "xp" => g.xp = n,
                         "favorite" => g.favorite_food = b.min(2),
                         "skin" => g.skin = b.min(murlocgotchi_core::values::SKIN_COUNT - 1),
+                        "mistakes" => g.care_mistakes = n,
+                        "neglect" => g.neglect_ticks = b.min(murlocgotchi_core::values::NEGLECT_LIMIT),
                         other => return err(line, format!("cannot set {other}")),
                     }
+                }
+            }
+            ["meta", id, rest @ ..] if id.len() == 2 && id.starts_with(['a', 'b']) && id.as_bytes()[1].is_ascii_digit() && !rest.is_empty() => {
+                if *rest == ["none"] {
+                    sim.set_meta(id, None);
+                } else {
+                    let text = rest.join(" ");
+                    let lines: Vec<&str> = text.split(';').map(str::trim).filter(|l| !l.is_empty()).collect();
+                    sim.set_meta(id, Some(&lines));
+                }
+            }
+            ["expect", "pose", value] => {
+                use murlocgotchi_ui::Pose;
+                let pose = sim.app.pose(sim.now_ms()).0;
+                let name = match pose {
+                    Pose::Idle => "idle",
+                    Pose::Eat => "eat",
+                    Pose::Play => "play",
+                    Pose::Sleep => "sleep",
+                    Pose::Sad => "sad",
+                    Pose::Sick => "sick",
+                    Pose::Evolve => "evolve",
+                };
+                if name != *value {
+                    return err(line, format!("expected pose {value}, but it is {name}"));
                 }
             }
             ["expect", what, value] => {

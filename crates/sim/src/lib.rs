@@ -10,16 +10,35 @@ use murlocgotchi_hw_drivers::gesture::Gesture;
 use murlocgotchi_ui::fb::{H, W};
 use murlocgotchi_ui::text::Fonts;
 use murlocgotchi_ui::{App, Assets, Bytes, Event, Framebuffer, LoadingScreen, MemAssets, Renderer, TransferScreen, TransferView};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 pub mod script;
 
 /// The clock at the start: 2027-01-15 08:00 UTC.
 pub const START_UNIX: u64 = 1_800_000_000;
 
+/// The assets with the meta files a script made up (the `meta` command) laid over them.
+struct Overlay {
+    inner: Box<dyn Assets>,
+    extra: Rc<RefCell<MemAssets>>,
+}
+
+impl Assets for Overlay {
+    fn get(&self, path: &str) -> Option<Bytes> {
+        self.extra.borrow().get(path).or_else(|| self.inner.get(path))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.extra.borrow().exists(path) || self.inner.exists(path)
+    }
+}
+
 pub struct Sim {
     pub app: App,
     pub assets: Box<dyn Assets>,
+    meta_files: Rc<RefCell<MemAssets>>,
     renderer: Renderer,
     fb: Framebuffer<'static>,
     rng: XorShift32,
@@ -46,15 +65,31 @@ impl Sim {
         let mut app = App::new(Settings::default());
         // like the firmware: only the skins that have pictures can hatch
         app.set_skin_pool(murlocgotchi_ui::installed_skins(assets.as_ref()));
+        let meta_files = Rc::new(RefCell::new(MemAssets::new()));
+        let assets: Box<dyn Assets> = Box::new(Overlay { inner: assets, extra: meta_files.clone() });
         Self {
             app,
             assets,
+            meta_files,
             renderer: Renderer::new(),
             fb: Framebuffer::new(false),
             rng: XorShift32::new(0x4D47),
             ms: 0,
             unix_offset: 0,
             log: Vec::new(),
+        }
+    }
+
+    /// Put a meta file for the creature `id` (stage letter and skin, like `b0`) over the assets,
+    /// with these lines (without the `MGM1` header), or take it away again (`None`).
+    pub fn set_meta(&mut self, id: &str, lines: Option<&[&str]>) {
+        let path = format!("spr/{id}meta.mgm");
+        match lines {
+            Some(lines) => self.meta_files.borrow_mut().insert(&path, format!("MGM1
+{}
+", lines.join("
+")).into_bytes()),
+            None => self.meta_files.borrow_mut().remove(&path),
         }
     }
 

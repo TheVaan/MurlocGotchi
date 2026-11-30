@@ -91,6 +91,27 @@ fn the_meditation_scenario_taps_on_and_beside_the_beat_and_writes_its_pictures()
 }
 
 #[test]
+fn the_poses_scenario_shows_the_unwell_pose_the_evolution_and_the_effects_of_a_meta_file() {
+    run_scenario("poses", include_str!("../scenarios/poses.txt"), 12, &["evolve", "caress", "sleep", "menu", "Save"]);
+}
+
+#[test]
+fn the_meta_command_lays_a_file_over_the_creature_and_takes_it_away_again() {
+    let mut s = sim();
+    run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2");
+    assert!(s.app.creature_meta().feet.is_none());
+    // (the color of the baby is rolled, so both are laid; `swipe down` makes the app look the file up)
+    run_ok(&mut s, "meta b0 feet 120 200; head 118 60\nmeta b1 feet 120 200; head 118 60\nswipe down");
+    assert_eq!(s.app.creature_meta().feet, Some((120, 200)));
+    assert_eq!(s.app.creature_meta().head, Some((118, 60)));
+    run_ok(&mut s, "meta b0 none\nmeta b1 none\nswipe down");
+    assert!(s.app.creature_meta().feet.is_none());
+    assert!(run_err(&mut s, "meta x0 feet 1 2").message.contains("cannot understand"));
+    assert!(run_err(&mut s, "expect pose sick").message.contains("expected pose sick"));
+    run_ok(&mut s, "set food 5 mistakes 3\nexpect pose sick");
+}
+
+#[test]
 fn the_press_targets_of_the_games_need_their_game_to_run() {
     let mut s = sim();
     run_ok(&mut s, "press ok\npress clock-ok\npress egg\npress egg\npress egg\nwait 2");
