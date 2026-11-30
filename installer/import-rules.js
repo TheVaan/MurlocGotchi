@@ -23,7 +23,7 @@
 import { t } from "./i18n.js";
 import "./text-import.js";
 import {
-  COLORS, COLOR_ALIASES, ENEMY_KINDS, STAGES, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor,
+  SKIN_NAMES, ENEMY_KINDS, STAGES, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor,
 } from "./import-slots.js";
 
 // ---- entries (the files of the folder) ----
@@ -67,10 +67,10 @@ const NAME_WORDS = ["sahaugin", "skin", "murloc", "baby"];
 
 /**
  * What the name of a murloc model says: `{ stage: "b" | "a", color, skin }`, `{ ignore }` when it
- * is a murloc but this importer does not know what to make of the rest of the name, or null for
- * a name that is not a murloc. `babymurloc_murlocbabypink` is the pink baby (`b`, skin 3);
- * `murloc_sahauginskinblue` the blue grown one (`a`); `murloc_sahauginskin` has no color in its name and is
- * the green one; `murlocblueblack_3987167` goes by the spelling in `COLOR_ALIASES` (black).
+ * is a murloc but not one the game uses, or null for a name that is not a murloc.
+ * `babymurloc_murlocbabypink` is the pink baby (`b`, skin 3); `murloc2_purple` the grown one of
+ * skin 3 and `murloc2_darkpurple` the one of skin 4 (see `SKIN_NAMES`); `murloc2_fel` is no skin of
+ * the game. A grown one without a color in its name (`murloc_sahauginskin`) is the green one.
  */
 export function parseMurlocName(stem) {
   const all = compact(stem);
@@ -80,12 +80,12 @@ export function parseMurlocName(stem) {
   let rest = all.replace(/\d+/g, "");
   for (const w of NAME_WORDS) rest = rest.split(w).join("");
   if (rest === "" && !baby) rest = "green";
-  const color = COLOR_ALIASES[rest] ?? rest;
-  const skin = COLORS.indexOf(color);
+  const stage = baby ? "b" : "a";
+  const skin = SKIN_NAMES[stage].indexOf(rest);
   if (skin < 0) {
-    return { ignore: rest ? t("ignore_unknown_color", { rest, known: COLORS.join(", "), spellings: Object.keys(COLOR_ALIASES).join(", ") }) : t("ignore_baby_no_color") };
+    return { ignore: rest ? t("ignore_skin_unused", { rest, known: SKIN_NAMES[stage].join(", ") }) : t("ignore_baby_no_color") };
   }
-  return { stage: baby ? "b" : "a", color, skin, spelled: rest };
+  return { stage, color: rest, skin };
 }
 
 /** The kind of enemy a name or a folder name says (`{ name, index }`), or null. */
@@ -141,11 +141,9 @@ export const RULES = [
       const m = parseMurlocName(e.stem);
       if (!m) return null;
       if (m.ignore) return { ignore: m.ignore };
-      const note = m.spelled in COLOR_ALIASES ? t("note_color_guessed", { spelled: m.spelled }) : undefined;
       return {
         label: t("label_murloc", { stage: t("label_stage_" + m.stage), color: t("color_" + m.color), skin: m.skin }),
         group: `${m.stage}${m.skin}`,
-        note,
         params: { model: modelDescription(m.stage, { color: m.color, skin: m.skin }) },
       };
     },

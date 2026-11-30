@@ -665,9 +665,9 @@ fn only_the_skins_in_the_pool_can_hatch_and_each_is_equally_likely() {
     assert_eq!([0, 1, 2].map(|d| hatched_skin(pool, d)), [1, 4, 5]);
     assert_eq!(hatched_skin(pool, 99), 5, "a die beyond the end is clipped to the last one");
     // a single skin: always that one
-    assert_eq!([0, 1, 5].map(|d| hatched_skin(0b0100_0000, d)), [6, 6, 6]);
+    assert_eq!([0, 1, 5].map(|d| hatched_skin(0b0001_0000, d)), [4, 4, 4]);
     // all skins: the die is the skin, as before the pool existed
-    assert_eq!([0, 3, 7].map(|d| hatched_skin(SKIN_POOL_ALL, d)), [0, 3, 7]);
+    assert_eq!([0, 3, 5].map(|d| hatched_skin(SKIN_POOL_ALL, d)), [0, 3, 5]);
     // each of the real dice gives a skin of the pool
     let mut rng = XorShift32::new(9);
     for _ in 0..200 {
@@ -681,10 +681,11 @@ fn only_the_skins_in_the_pool_can_hatch_and_each_is_equally_likely() {
 #[test]
 fn an_empty_pool_and_bits_beyond_the_skin_count_hatch_skin_0() {
     assert_eq!(hatched_skin(0, 3), 0);
-    let mut g = Game::new(T0, Area::Tirisfal);
-    g.skin_pool = 0b1000_0000;
-    g.advance(T0 + 3 * MIN, Catchup::Live, &mut Fixed(0));
-    assert_eq!(g.skin, SKIN_COUNT - 1, "bit 7 is skin 7, the last of 8");
+    // the bits of the removed colors gray and black (6 and 7) are ignored, alone or with others
+    assert_eq!(hatched_skin(0b1100_0000, 0), 0);
+    assert_eq!(hatched_skin(0b1100_0000, 5), 0);
+    assert_eq!([0, 1, 2].map(|d| hatched_skin(0b1100_0100, d)), [2, 2, 2]);
+    assert_eq!(hatched_skin(u8::MAX, 99), SKIN_COUNT - 1, "bit 5 is skin 5, the last of 6");
 }
 
 #[test]

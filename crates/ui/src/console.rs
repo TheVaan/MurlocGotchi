@@ -13,7 +13,7 @@
 //! level N                  set the level (1 to 100) by setting the experience
 //! needs full               all needs to 100
 //! needs F J E H            food, joy, energy, hygiene (0 to 100)
-//! skin N                   the color (0 to 7), shown at once
+//! skin N                   the color (0 to 5), shown at once
 //! stage baby | murloc      change the stage (not for an egg)
 //! train ATTR N             add N training points to str, agi, sta, int or spi
 //! ```
@@ -174,7 +174,7 @@ mod tests {
     fn bad_numbers_and_commands_change_nothing() {
         let mut app = app_with_baby();
         let before = app.game.clone();
-        for line in ["xp", "xp abc", "xp -1", "xp 5 6", "level 0", "level 101", "level 5 5", "skin 8", "needs 1 2 3", "needs 1 2 3 101", "needs", "stage adult", "train xyz 3", "train str", "fly", "status now"] {
+        for line in ["xp", "xp abc", "xp -1", "xp 5 6", "level 0", "level 101", "level 5 5", "skin 6", "skin 7", "skin 8", "needs 1 2 3", "needs 1 2 3 101", "needs", "stage adult", "train xyz 3", "train str", "fly", "status now"] {
             let (text, saved) = run(&mut app, line);
             assert!(text.starts_with("bad command"), "{line}: {text}");
             assert!(!saved, "{line}");
