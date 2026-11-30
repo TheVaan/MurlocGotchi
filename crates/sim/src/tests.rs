@@ -108,6 +108,21 @@ fn the_fight_scenario_plays_rounds_and_flees_and_writes_its_pictures() {
 }
 
 #[test]
+fn the_effects_scenario_writes_its_pictures_and_its_critical_hit_really_bursts() {
+    let text = include_str!("../scenarios/effects.txt");
+    run_scenario("effects", text, 13, &["menu", "tap", "wake", "feed", "Save"]);
+    // the dice are fixed, so the picture named critical hit has the yellow rays in it; if the
+    // script before it changes, the critical hit moves and this test says so
+    let (before, _) = text.split_once("shot fx_01_critical_hit").unwrap();
+    let mut s = sim();
+    run_ok(&mut s, &format!("{before}shot fx_00x"));
+    let ray = murlocgotchi_ui::fb::rgb565(255, 238, 150);
+    let fb = s.render();
+    let rays = (0..466).map(|y| (0..466).filter(|&x| fb.get(x, y) == ray).count()).sum::<usize>();
+    assert!(rays > 100, "no burst in the picture of the critical hit ({rays} pixels)");
+}
+
+#[test]
 fn every_game_row_in_the_list_starts_its_own_scene() {
     for (row, scene) in [("game-bag", "bag"), ("game-fishing", "fishing"), ("game-runes", "runes"), ("game-meditation", "meditation")] {
         let mut s = sim();
