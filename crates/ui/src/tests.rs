@@ -1483,13 +1483,16 @@ fn a_grown_up_without_its_own_color_gets_the_color_chosen_for_it() {
         }
         m
     };
-    // the grown-up murloc exists in blue (0), green (1), orange (2), white (5) and gray (6)
-    let grown = with('a', &[0, 1, 2, 5, 6]);
-    for (own, shown) in [(0u8, 0u8), (1, 1), (2, 2), (3, 6), (4, 6), (5, 5)] {
+    // the grown-up murloc exists in blue (0), green (1), orange (2), purple (4) and white (5)
+    let grown = with('a', &[0, 1, 2, 4, 5]);
+    for (own, shown) in [(0u8, 0u8), (1, 1), (2, 2), (3, 4), (4, 4), (5, 5)] {
         assert_eq!(effective_skin(&grown, 'a', own), shown, "skin {own}");
     }
     // the chosen color is not there either: the first one that is
     assert_eq!(effective_skin(&with('a', &[1, 2, 5]), 'a', 3), 1);
+    // gray and black keep their own color when the card has it
+    assert_eq!(effective_skin(&with('a', &[0, 6, 7]), 'a', 6), 6);
+    assert_eq!(effective_skin(&with('a', &[0, 6, 7]), 'a', 7), 7);
     // babies take no fixed color: the first that exists
     assert_eq!(effective_skin(&with('b', &[2, 4]), 'b', 3), 2);
 }

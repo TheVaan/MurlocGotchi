@@ -129,9 +129,10 @@ pub fn installed_skins(assets: &dyn Assets) -> u8 {
 }
 
 /// The grown-up color a creature gets when there is none of its own (index = the skin it hatched
-/// with: blue, green, orange, pink, purple, white, gray, black). The grown-up murloc comes in
-/// blue, green, orange, white and gray only, so pink and purple become gray.
-pub const GROWN_UP_FALLBACK: [u8; murlocgotchi_core::values::SKIN_COUNT as usize] = [0, 1, 2, 6, 6, 5, 6, 7];
+/// with: blue, green, orange, pink, purple, white, gray, black). The grown-up murloc of the game
+/// comes in blue, green, orange, purple and white; a pink baby grows up purple. Gray and black
+/// keep their own color when the card has it.
+pub const GROWN_UP_FALLBACK: [u8; murlocgotchi_core::values::SKIN_COUNT as usize] = [0, 1, 2, 4, 4, 5, 6, 7];
 
 /// The skin to draw a creature of this stage (`'b'` baby, `'a'` grown up) with. Its own if the
 /// card has the pictures for it; for a grown-up the color of [`GROWN_UP_FALLBACK`]; otherwise the
