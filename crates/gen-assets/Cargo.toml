@@ -7,3 +7,4 @@ description = "Generates the placeholder assets (own artwork, no game files) in 
 
 [dependencies]
 murlocgotchi-assets-format = { path = "../assets-format", features = ["encode"] }
+murlocgotchi-core = { path = "../core" }

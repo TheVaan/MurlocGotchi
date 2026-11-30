@@ -3,7 +3,7 @@ use crate::app::{ClockEdit, HATCH_MS, SETTINGS_ROWS};
 use crate::fb::{rgb565, H, W};
 use crate::i18n::area_name;
 use crate::layout::*;
-use murlocgotchi_core::values::SKIN_COUNT;
+use murlocgotchi_core::values::{SKIN_COUNT, SKIN_POOL_ALL};
 use murlocgotchi_core::{Area, Attribute, Game, Language, Needs, Settings, Specialization, Stage, Training, XorShift32};
 use murlocgotchi_gen_assets::generate_all;
 use murlocgotchi_hw_drivers::cst9217::Point;
@@ -111,6 +111,8 @@ impl Rig {
     /// Choose the area `choice` and hatch the egg by tapping, then wait for the animation.
     fn start_hatched(choice: u8) -> Rig {
         let mut r = Rig::new();
+        // Always skin 0, the one the tests' picture names (`spr/b0...`) and meta files are for.
+        r.app.set_skin_pool(0b1);
         for _ in 0..choice {
             r.gesture(Gesture::SwipeLeft);
         }
@@ -1417,7 +1419,7 @@ fn assets_with_skins(skins: &[u8]) -> MemAssets {
 
 #[test]
 fn the_installed_skins_are_the_ones_with_a_baby_picture_set() {
-    assert_eq!(installed_skins(assets()), 0b11, "the generated placeholders have two skins");
+    assert_eq!(installed_skins(assets()), SKIN_POOL_ALL, "the generated placeholders have every skin");
     assert_eq!(installed_skins(&assets_with_skins(&[1])), 0b10);
     assert_eq!(installed_skins(&MemAssets::new()), 0, "no card: none");
 }
@@ -1574,7 +1576,7 @@ fn assets_with_meta(text: &str) -> MemAssets {
     for a in generate_all() {
         m.insert(&a.path, a.bytes);
     }
-    for skin in 0..2 {
+    for skin in 0..SKIN_COUNT {
         m.insert(&format!("spr/b{skin}meta.mgm"), text.as_bytes().to_vec());
     }
     m

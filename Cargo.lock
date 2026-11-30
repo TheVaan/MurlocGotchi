@@ -194,6 +194,7 @@ name = "murlocgotchi-gen-assets"
 version = "0.1.0"
 dependencies = [
  "murlocgotchi-assets-format",
+ "murlocgotchi-core",
 ]
 
 [[package]]
