@@ -103,7 +103,7 @@ impl Renderer {
             }
             if strike.critical {
                 let struck = if strike.attacker == Side::Player { ENEMY_FRAME } else { PLAYER_FRAME };
-                effects::burst(fb, struck.center_x(), struck.y + struck.h / 2, into);
+                effects::burst(fb, struck.center_x(), struck.y + struck.h * 7 / 10, into);
             }
         }
 

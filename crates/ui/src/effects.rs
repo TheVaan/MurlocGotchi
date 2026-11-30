@@ -56,8 +56,8 @@ fn scramble(n: u32) -> u32 {
 
 // ---- crumbs while eating ----
 
-pub(crate) const CRUMB_TAN: u16 = rgb565(226, 190, 128);
-pub(crate) const CRUMB_BROWN: u16 = rgb565(168, 118, 70);
+pub(crate) const CRUMB_TAN: u16 = rgb565(214, 146, 52);
+pub(crate) const CRUMB_BROWN: u16 = rgb565(140, 84, 36);
 /// The crumbs begin when the food has reached the mouth.
 pub const CRUMBS_AFTER_MS: u64 = 400;
 const CRUMB_COUNT: u32 = 8;
@@ -82,7 +82,7 @@ pub fn crumbs(fb: &mut Framebuffer, mouth: (i32, i32), bounds: Rect, eating_ms: 
         let vy = -(20 + ((h >> 4) & 15) as i32 * 3);
         let x = mouth.0 + vx * age / 1000;
         let y = mouth.1 + vy * age / 1000 + 220 * age * age / 2_000_000;
-        let size = if age > 450 { 2 } else { 3 };
+        let size = if age > 450 { 3 } else { 4 };
         if inside(bounds, x, y, size, size) {
             fb.fill_rect(x, y, size, size, if k % 2 == 0 { CRUMB_TAN } else { CRUMB_BROWN });
         }
@@ -124,7 +124,7 @@ pub fn stars(fb: &mut Framebuffer, bounds: Rect, since_ms: u64) {
         let phase = k * 1000 / STAR_COUNT + t * 1000 / STAR_ORBIT_MS;
         let (x, y) = (cx + rx * wave(phase + 250) / 1000, cy + ry * wave(phase) / 1000);
         let twinkle = wave(t * 3 + k * 170) / 500; // -2 to 2
-        let arm = 1 + 6 * grown / 1000 + twinkle * grown / 1000;
+        let arm = 1 + 8 * grown / 1000 + twinkle * grown / 1000;
         if arm >= 2 && inside(bounds, x - arm, y - arm, 2 * arm + 1, 2 * arm + 1) {
             star(fb, x, y, arm);
         }
@@ -141,12 +141,12 @@ const QUEASY_GAP_MS: u64 = 650;
 /// Three green bubbles that rise from the head of a creature that is not well and wobble a
 /// little, at the top of `bounds` where the head is (`now_ms` is the animation clock).
 pub fn unwell(fb: &mut Framebuffer, bounds: Rect, now_ms: u64) {
-    let (x0, y0) = (bounds.x + bounds.w * 5 / 8, bounds.y + bounds.h / 3);
+    let (x0, y0) = (bounds.x + bounds.w * 5 / 8, bounds.y + bounds.h * 2 / 5);
     for k in 0..3u64 {
         let age = ((now_ms + k * QUEASY_GAP_MS) % QUEASY_PERIOD_MS) as i64;
         let x = x0 + 16 * k as i32 + 7 * wave(age * 1000 / 700 + k as i64 * 300) / 1000;
         let y = y0 - (age * 56 / 1000) as i32 - 10 * k as i32;
-        let r = if age > 1500 { 3 } else { 5 };
+        let r = if age > 1500 { 4 } else { 6 };
         if inside(bounds, x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3) {
             fill_circle(fb, x, y, r + 1, QUEASY_DARK);
             fill_circle(fb, x, y, r, QUEASY_LIGHT);
@@ -215,7 +215,7 @@ const SHIELD_H: i32 = 92;
 /// Where the shield is for a fighter whose picture sits at `frame`: in front of the body, on the
 /// side the enemy comes from.
 pub fn shield_center(frame: Rect) -> (i32, i32) {
-    (frame.x + frame.w * 7 / 10, frame.y + frame.h * 5 / 9)
+    (frame.x + frame.w * 69 / 100, frame.y + frame.h * 3 / 5)
 }
 
 /// A shield held up in front of the fighter, `into_ms` after the blow it takes began. It is only
@@ -272,8 +272,8 @@ pub fn burst(fb: &mut Framebuffer, cx: i32, cy: i32, into_ms: u64) {
     if into_ms >= BURST_MS {
         return;
     }
-    let reach = 8 + (into_ms.min(200) * 42 / 200) as i32;
-    let thick = if into_ms < 200 { 4 } else { 2 };
+    let reach = 10 + (into_ms.min(200) * 58 / 200) as i32;
+    let thick = if into_ms < 200 { 5 } else { 3 };
     const DIRECTIONS: [(i32, i32); 8] = [(10, 0), (7, 7), (0, 10), (-7, 7), (-10, 0), (-7, -7), (0, -10), (7, -7)];
     for (dx, dy) in DIRECTIONS {
         // dots along the ray, from a third of the reach to all of it
@@ -468,7 +468,7 @@ mod tests {
         let at = |t: u64| lit_count(&|fb| burst(fb, 300, 150, t));
         assert!(at(0) > 20 && at(100) > at(0), "it grows ({} then {})", at(0), at(100));
         assert_eq!(at(BURST_MS), 0);
-        let area = Rect::new(300 - 60, 150 - 60, 120, 120);
+        let area = Rect::new(300 - 80, 150 - 80, 160, 160);
         stays_inside(area, BURST_MS, 10, &|fb, t| burst(fb, 300, 150, t));
         is_a_function_of_time_in_both_orders(BURST_MS, 50, &|fb, t| burst(fb, 300, 150, t));
         assert!(count_of(&drawn(false, &|fb| burst(fb, 300, 150, 100)), BURST_YELLOW) > 20);

@@ -2313,3 +2313,274 @@ fn the_choices_of_a_fight_are_three_separate_buttons() {
     // none of them is on a button of the main screen that stays when the fight is left
     assert!(!fight_choice(0).inflate(4).contains(CENTER_X, 120));
 }
+
+// ---- the effects over the creature and in the fight ----
+
+use crate::effects::{BURST_YELLOW, CRUMBS_AFTER_MS, CRUMB_BROWN, CRUMB_TAN, QUEASY_LIGHT, SHIELD_EDGE, STARS_MS, STAR_GOLD};
+
+fn count_color(fb: &Framebuffer, color: u16) -> usize {
+    (0..H as i32).map(|y| (0..W as i32).filter(|&x| fb.get(x, y) == color).count()).sum()
+}
+
+impl Rig {
+    /// The picture at `now_ms + after_ms` (the state stays as it is).
+    fn render_at(&self, after_ms: u64, cards: &MemAssets) -> Framebuffer<'static> {
+        let mut fb = Framebuffer::new(false);
+        Renderer::new().render(&self.app, &mut fb, cards, self.now_unix, self.now_ms + after_ms);
+        fb
+    }
+}
+
+#[test]
+fn crumbs_fall_while_the_murloc_eats_and_are_gone_when_it_has_eaten() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs.food = 40;
+    r.tap(action_icon(0));
+    r.tap(food_icon(1));
+    assert!(r.app.eating_for(r.now_ms).is_some());
+    let crumbs = |fb: &Framebuffer| count_color(fb, CRUMB_TAN) + count_color(fb, CRUMB_BROWN);
+    assert_eq!(crumbs(&r.render_at(0, assets())), 0, "the food is still on its way");
+    assert_eq!(crumbs(&r.render_at(CRUMBS_AFTER_MS - 1, assets())), 0);
+    assert!(crumbs(&r.render_at(900, assets())) > 8, "crumbs while it chews");
+    assert_eq!(crumbs(&r.render_at(1600, assets())), 0, "none after the meal");
+    assert_eq!(r.app.eating_for(r.now_ms + 1600), None);
+}
+
+#[test]
+fn the_crumbs_come_out_of_the_measured_mouth() {
+    let meta = assets_with_meta("MGM1\nmouth 100 130\nanim 40 40 140 160\n");
+    let mut r = Rig::start_hatched(0);
+    r.app.refresh_creature_meta(&meta);
+    r.game_mut().needs.food = 40;
+    r.tap(action_icon(0));
+    r.tap(food_icon(0));
+    let fb = r.render_at(CRUMBS_AFTER_MS + 40, &meta);
+    let (mx, my) = r.app.creature_meta().mouth_on_screen().unwrap();
+    let near = (my - 12..my + 12).any(|y| (mx - 12..mx + 12).any(|x| [CRUMB_TAN, CRUMB_BROWN].contains(&fb.get(x, y))));
+    assert!(near, "the first crumb is at the mouth ({mx}, {my})");
+}
+
+#[test]
+fn stars_shine_for_two_seconds_after_a_specialization_and_an_evolution() {
+    let stars = |fb: &Framebuffer| count_color(fb, STAR_GOLD);
+    let mut r = rig_ready_to_specialize();
+    assert_eq!(r.app.stars_active(r.now_ms), None);
+    assert_eq!(stars(&r.render_at(500, assets())), 0, "none before");
+    r.tap(EVOLVE_BUTTON);
+    r.tap(specialize_row(0));
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.app.stars_active(r.now_ms), Some(0));
+    assert!(stars(&r.render_at(800, assets())) > 20, "the stars shine");
+    assert_eq!(stars(&r.render_at(STARS_MS + 100, assets())), 0, "and are gone");
+    assert_eq!(r.app.stars_active(r.now_ms + STARS_MS), None);
+
+    // the evolution of the baby
+    let mut e = Rig::start_hatched(0);
+    {
+        let g = e.game_mut();
+        g.xp = 5 * 100;
+        g.needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    }
+    assert!(e.game().evolution_offered());
+    e.tap(EVOLVE_BUTTON);
+    assert_eq!(e.game().stage, Stage::Murloc);
+    assert!(stars(&e.render_at(800, assets())) > 20);
+    // a tap that does nothing gives no stars
+    let mut n = Rig::start_hatched(0);
+    n.tap(CREATURE_BODY);
+    assert_eq!(n.app.stars_active(n.now_ms), None);
+}
+
+#[test]
+fn stars_wait_for_the_murloc_to_come_back_from_a_training_game_that_gave_a_level() {
+    let mut r = Rig::trainee();
+    r.game_mut().xp = 98;
+    r.start(MiniGame::Bag);
+    for _ in 0..12 {
+        r.run_game(100);
+        r.hit_bag();
+    }
+    assert_eq!(r.app.stars_active(r.now_ms), None, "not while the game runs");
+    r.gesture(Gesture::SwipeDown);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert_eq!(r.game().level(), 2);
+    assert!(r.app.stars_active(r.now_ms).is_some(), "the level shows when the murloc is back");
+    // a game without a level gives none
+    let mut q = Rig::trainee();
+    q.game_mut().xp = 10;
+    q.start(MiniGame::Bag);
+    for _ in 0..12 {
+        q.run_game(100);
+        q.hit_bag();
+    }
+    q.gesture(Gesture::SwipeDown);
+    assert_eq!(q.app.stars_active(q.now_ms), None);
+}
+
+#[test]
+fn stars_wait_for_the_murloc_to_come_back_from_a_fight_that_gave_a_level() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    r.game_mut().xp = 99; // a win gives 20, a defeat 5: either one is a level
+    r.start_fight();
+    for _ in 0..60 {
+        match r.app.fight().map(|f| f.phase()) {
+            Some(crate::fight::Phase::Choose) => {
+                r.tap(fight_choice(0));
+            }
+            Some(crate::fight::Phase::Showing { .. }) => {
+                r.fight_pass(crate::fight::SHOW_MS);
+            }
+            _ => break,
+        }
+    }
+    assert!(r.app.fight().unwrap().reward().unwrap().leveled_up);
+    assert_eq!(r.app.stars_active(r.now_ms), None, "not on the result screen");
+    r.fight_pass(crate::fight::RESULT_GUARD_MS);
+    r.tap(SCREEN);
+    assert_eq!(r.app.scene(), Scene::Main);
+    assert!(r.app.stars_active(r.now_ms).is_some());
+}
+
+#[test]
+fn the_time_alone_giving_a_level_shows_the_stars_without_a_new_sound() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().xp = 99;
+    let mut stars = false;
+    for _ in 0..20 {
+        r.game_mut().needs = Needs { food: 100, joy: 100, energy: 100, hygiene: 100 };
+        let ev = r.pass(60);
+        assert!(!has_sound(&ev, "evolve"), "no new sound");
+        stars |= r.app.stars_active(r.now_ms).is_some();
+    }
+    assert!(r.game().level() >= 2 && stars);
+}
+
+#[test]
+fn a_creature_that_is_not_well_gets_green_bubbles_and_a_healthy_one_does_not() {
+    let mut r = Rig::start_hatched(0);
+    r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+    assert_eq!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT), 0);
+    r.game_mut().needs.food = 10;
+    assert_eq!(r.app.pose(r.now_ms).0, Pose::Sad);
+    assert!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT) > 20);
+    // asleep it is not shown
+    r.game_mut().sleeping = true;
+    assert_eq!(count_color(&r.render_at(0, assets()), QUEASY_LIGHT), 0);
+}
+
+/// Plays `steps` of 100 ms like the firmware (the whole screen when the signature changes, else
+/// the animated area) and checks after each one that the panel equals a full drawing. Returns how
+/// many partial drawings were made.
+fn partial_matches_full(r: &mut Rig, cards: &MemAssets, steps: u32) -> u32 {
+    let mut panel = Framebuffer::new(true);
+    let mut renderer = Renderer::new();
+    let mut last_sig = None;
+    let mut shown_ms = r.now_ms;
+    let mut partial = 0;
+    for step in 0..steps {
+        r.now_ms += 100;
+        r.app.tick(r.now_ms, &mut r.rng);
+        let sig = r.app.visual_signature(r.now_unix);
+        if last_sig != Some(sig) {
+            panel.set_clip(None);
+            renderer.render(&r.app, &mut panel, cards, r.now_unix, r.now_ms);
+            last_sig = Some(sig);
+            shown_ms = r.now_ms;
+            r.app.mark_drawn();
+        } else if let Some(a) = r.app.animated_area(r.now_ms) {
+            panel.set_clip(Some((a.x, a.y, a.w, a.h)));
+            renderer.render(&r.app, &mut panel, cards, r.now_unix, r.now_ms);
+            panel.set_clip(None);
+            r.app.mark_drawn();
+            shown_ms = r.now_ms;
+            partial += 1;
+        }
+        let mut reference = Framebuffer::new(true);
+        Renderer::new().render(&r.app, &mut reference, cards, r.now_unix, shown_ms);
+        assert!(panel.pixels() == reference.pixels(), "step {step}: the panel differs from a full drawing ({:?})", r.app.scene());
+    }
+    partial
+}
+
+#[test]
+fn the_effects_over_the_creature_leave_nothing_outside_the_area_that_is_redrawn() {
+    // the placeholder numbers and a measured creature (a box that still holds the placeholder pictures), for each effect
+    let measured = assets_with_meta("MGM1\nmouth 120 120\nbody 60 60 100 100\nanim 30 0 201 240\n");
+    for (cards, meta) in [(assets(), false), (&measured, true)] {
+        // eating
+        let mut r = Rig::start_hatched(0);
+        if meta {
+            r.app.refresh_creature_meta(cards);
+        }
+        r.game_mut().needs.food = 40;
+        r.tap(action_icon(0));
+        r.tap(food_icon(1));
+        assert!(partial_matches_full(&mut r, cards, 25) > 10, "eating, meta {meta}");
+        // the stars of a specialization
+        let mut s = rig_ready_to_specialize();
+        if meta {
+            s.app.refresh_creature_meta(cards);
+        }
+        s.tap(EVOLVE_BUTTON);
+        s.tap(specialize_row(0));
+        assert!(partial_matches_full(&mut s, cards, 30) > 10, "stars, meta {meta}");
+        // an unwell one
+        let mut u = Rig::start_hatched(0);
+        if meta {
+            u.app.refresh_creature_meta(cards);
+        }
+        u.game_mut().needs.food = 10;
+        assert!(partial_matches_full(&mut u, cards, 25) > 10, "unwell, meta {meta}");
+    }
+}
+
+/// A fight whose first round, played with `choice`, has a blow that `wanted` accepts: the rig,
+/// set `into` milliseconds into that blow, and the blow. Searches over the dice of the rig.
+fn fight_with_blow(choice: usize, wanted: impl Fn(&murlocgotchi_core::Strike) -> bool, into: u64) -> (Rig, murlocgotchi_core::Strike) {
+    for seed in 1..3000 {
+        let mut r = Rig::start_hatched(0);
+        r.rng = XorShift32::new(seed);
+        r.game_mut().needs = Needs { food: 90, joy: 90, energy: 90, hygiene: 90 };
+        r.start_fight();
+        r.tap(fight_choice(choice));
+        let view = r.app.fight().unwrap();
+        let strikes: Vec<_> = view.last().unwrap().strikes.iter().flatten().copied().collect();
+        let each = crate::fight::SHOW_MS / strikes.len() as u64;
+        if let Some(i) = strikes.iter().position(&wanted) {
+            r.now_ms += i as u64 * each + into;
+            assert_eq!(r.app.fight().unwrap().current_strike(r.now_ms).map(|(_, s, _)| s), Some(strikes[i]));
+            return (r, strikes[i]);
+        }
+    }
+    panic!("no such blow in 3000 fights");
+}
+
+#[test]
+fn a_murloc_that_defends_holds_up_a_shield_and_one_that_does_not_has_none() {
+    let edge = |r: &Rig, cards: &MemAssets| count_color(&r.render_at(0, cards), SHIELD_EDGE);
+    for cards in [assets(), &MemAssets::new()] {
+        let (r, strike) = fight_with_blow(1, |s| s.defended, 600);
+        assert!(strike.defended && edge(&r, cards) > 100, "the shield of a defended blow");
+        // the attack of the murloc and the plain blows of the enemy have none
+        let (r, strike) = fight_with_blow(0, |s| s.attacker == murlocgotchi_core::Side::Enemy, 600);
+        assert!(!strike.defended && edge(&r, cards) == 0);
+        let (r, strike) = fight_with_blow(0, |s| s.attacker == murlocgotchi_core::Side::Player, 600);
+        assert!(strike.damage > 0 && edge(&r, cards) == 0);
+    }
+    // the shield goes when the blow is over
+    let (mut r, _) = fight_with_blow(1, |s| s.defended, 600);
+    r.now_ms += crate::fight::SHOW_MS;
+    assert_eq!(edge(&r, assets()), 0);
+}
+
+#[test]
+fn a_critical_hit_bursts_for_a_moment_and_an_ordinary_one_does_not() {
+    let burst = |r: &Rig| count_color(&r.render_at(0, assets()), BURST_YELLOW);
+    let (r, strike) = fight_with_blow(0, |s| s.critical, 100);
+    assert!(strike.critical && burst(&r) > 20, "the burst of a critical hit");
+    let (r, strike) = fight_with_blow(0, |s| s.critical, 500);
+    assert!(strike.critical && burst(&r) == 0, "it is over after a moment");
+    let (r, strike) = fight_with_blow(0, |s| !s.critical, 100);
+    assert!(!strike.critical && burst(&r) == 0, "an ordinary blow has none");
+}
