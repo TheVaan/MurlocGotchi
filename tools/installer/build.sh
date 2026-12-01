@@ -107,7 +107,7 @@ EOF
 cd "$REPO"
 CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
-cp "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$DIST/"
+cp "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/import-measure.js" "$DIST/"
 # the language helper and the texts of the pages (English and German, see installer/i18n.js)
 cp "$REPO/installer/i18n.js" "$REPO/installer/text-common.js" "$REPO/installer/text-index.js" "$REPO/installer/text-import.js" "$REPO/installer/text-guide.js" "$DIST/"
 # The developer console is for the person who builds the game. A public build (MG_PUBLIC=1) has neither the page nor the
