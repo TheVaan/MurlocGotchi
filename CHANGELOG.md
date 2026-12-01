@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.2...v0.1.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ci:** copy measure file to deployment ([52300d9](https://github.com/TheVaan/MurlocGotchi/commit/52300d968e9be447e6f2bfa2f7593882e3c8c609))
+
 ## [0.1.2](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.1...v0.1.2) (2026-11-30)
 
 
