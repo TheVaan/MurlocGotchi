@@ -95,7 +95,7 @@ jobs:
           # espup asks the GitHub API for the versions of its parts; the token avoids the rate limit
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL -o "$HOME/.cargo/bin/espup" "https://github.com/esp-rs/espup/releases/download/${ESPUP_VERSION}/espup-x86_64-unknown-linux-gnu"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$HOME/.cargo/bin/espup" "https://github.com/esp-rs/espup/releases/download/${ESPUP_VERSION}/espup-x86_64-unknown-linux-gnu"
           chmod +x "$HOME/.cargo/bin/espup"
           espup --version
           # writes ~/export-esp.sh (LIBCLANG_PATH and the PATH of the Xtensa GCC), which build.sh sources like on the dev machine
@@ -104,7 +104,7 @@ jobs:
 
       - name: Install espflash and the WebAssembly target
         run: |
-          curl -fsSL -o espflash.zip "https://github.com/esp-rs/espflash/releases/download/${ESPFLASH_VERSION}/espflash-x86_64-unknown-linux-gnu.zip"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o espflash.zip "https://github.com/esp-rs/espflash/releases/download/${ESPFLASH_VERSION}/espflash-x86_64-unknown-linux-gnu.zip"
           unzip -o espflash.zip espflash -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/espflash"
           espflash --version
