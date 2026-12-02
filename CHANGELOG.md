@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.4](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.3...v0.1.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **assets-format:** harden the asset format parsers and the importer interface against damaged input ([#44](https://github.com/TheVaan/MurlocGotchi/issues/44)) ([4e2ca0e](https://github.com/TheVaan/MurlocGotchi/commit/4e2ca0eb7d0e4d22b2c7961250ed06f23ec156d2))
+* **installer:** harden the installer, importer and console pages ([#43](https://github.com/TheVaan/MurlocGotchi/issues/43)) ([7cb6204](https://github.com/TheVaan/MurlocGotchi/commit/7cb62040496bd5960db2d3f527c4a38aa3c97434))
+* **transfer:** four bugs in the USB transfer from the review ([#42](https://github.com/TheVaan/MurlocGotchi/issues/42)) ([69f7c41](https://github.com/TheVaan/MurlocGotchi/commit/69f7c410d5dee31e4fc1e7429dfcdf57b36f81a5))
+
 ## [0.1.3](https://github.com/TheVaan/MurlocGotchi/compare/v0.1.2...v0.1.3) (2026-12-01)
 
 
