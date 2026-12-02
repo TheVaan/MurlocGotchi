@@ -63,13 +63,29 @@ pub const MAX_TOTAL: u32 = 64 * 1024 * 1024;
 pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
     let mut c = !crc;
     for &b in data {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-        }
+        c = CRC_TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
     }
     !c
 }
+
+/// The CRC of every byte value (polynomial 0xEDB88320), made at compile time: 1 KiB of flash, and one
+/// table lookup per byte instead of eight rounds of shifting (every byte is summed twice on its way to
+/// the card: while it arrives and when it is read back).
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut n = 0;
+    while n < 256 {
+        let mut c = n as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            k += 1;
+        }
+        table[n] = c;
+        n += 1;
+    }
+    table
+};
 
 /// Whether `path` is a file name the board accepts: `folder/name.ext`, the folder one of
 /// [`FOLDERS`], the name 1 to 8 characters of `a-z 0-9 _`, the extension 1 to 3 of `a-z 0-9`.

@@ -261,6 +261,45 @@ fn the_crc_is_the_one_the_save_format_uses_and_can_be_computed_in_pieces() {
     assert_eq!(crc32_update(0, b"123456789"), 0xCBF4_3926); // the standard check value
 }
 
+/// The bit by bit CRC-32 that the board used until the table version replaced it (the reference).
+fn crc32_bitwise(crc: u32, data: &[u8]) -> u32 {
+    let mut c = !crc;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+#[test]
+fn the_table_crc_gives_the_same_results_as_the_bit_by_bit_one_on_random_data() {
+    // a small generator (xorshift), so no crate is needed and the data is the same on every run
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for round in 0..300 {
+        let len = if round < 10 { round } else { (next() % 5000) as usize };
+        let data: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        assert_eq!(crc32_update(0, &data), crc32_bitwise(0, &data), "{len} bytes");
+        // in pieces, starting from a crc that is not 0
+        let start = next() as u32;
+        let cut = if len == 0 { 0 } else { (next() as usize) % len };
+        let (a, b) = data.split_at(cut);
+        assert_eq!(crc32_update(crc32_update(start, a), b), crc32_bitwise(crc32_bitwise(start, a), b), "{len} bytes cut at {cut}");
+    }
+    for byte in 0..=255u8 {
+        assert_eq!(crc32_update(0, &[byte]), crc32_bitwise(0, &[byte]), "the single byte {byte}");
+    }
+    assert_eq!(crc32_update(0, &[0u8; 100_000]), crc32_bitwise(0, &[0u8; 100_000]));
+    assert_eq!(crc32_update(0, &vec![0xFFu8; 100_000]), crc32_bitwise(0, &vec![0xFFu8; 100_000]));
+}
+
 #[test]
 fn the_parser_reports_its_crc_and_whether_it_is_inside_a_file() {
     let mut p = Parser::new();
