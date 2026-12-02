@@ -3,7 +3,7 @@
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
-#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, importer.js, fontimport.js)
+#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, import-measure.js, importer.js, fontimport.js)
 #                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
 #   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js);
 #                               NOT in a public build (MG_PUBLIC=1), which also has no link to it on the start page
@@ -12,6 +12,8 @@
 #   export-guide.html           the guide to exporting from wow.export, both languages (made from docs/EXPORT-GUIDE.en.md and docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 #   .nojekyll           so a static host that runs Jekyll leaves the files alone
+# The static files come from tools/installer/copy-pages.sh; at its end the build runs check-dist.sh (only our own files) and
+# check-refs.mjs (every file a page asks for is in the folder).
 # Usage: tools/installer/build.sh
 # The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
 # The same script runs locally (WSL) and in the GitHub Actions workflow .github/workflows/pages.yml (called by release.yml for a release).
