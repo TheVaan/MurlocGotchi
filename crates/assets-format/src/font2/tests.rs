@@ -301,3 +301,42 @@ fn opening_still_refuses_a_wrong_header_or_length_and_shredded_bitmaps_are_drawn
         }
     }
 }
+
+/// A font with one glyph, 2 x 2 pixels, whose bitmap bytes are `bitmaps` whatever they say: bytes that did not go
+/// through `parse` (the header is right, so `open` takes them).
+fn two_by_two(encoding: Encoding, bitmaps: &[u8]) -> Vec<u8> {
+    let alpha = [255u8; 4];
+    let glyph = GlyphInput { ch: 'a', advance: 3, bearing_x: 0, bearing_y: 2, width: 2, height: 2, alpha: &alpha };
+    let mut bytes = encode(8, 10, 8, encoding, &[glyph]).unwrap();
+    bytes.truncate(HEADER_LEN + ENTRY_LEN);
+    bytes.extend_from_slice(bitmaps);
+    bytes[12..16].copy_from_slice(&(bitmaps.len() as u32).to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_bitmap_that_covers_more_than_its_glyph_is_cut_off_instead_of_panicking() {
+    let cases: [(Encoding, &[u8]); 5] = [
+        // five solid runs of 64: the example of the review
+        (Encoding::Rle, &[0xFF; 5]),
+        // a literal run of seven pixels in a glyph of four
+        (Encoding::Rle, &[0x06, 255, 255, 255, 255, 9, 9, 9]),
+        // a run that ends inside the glyph is followed by one that starts outside it
+        (Encoding::Rle, &[0xC1, 0xC3, 0xC3]),
+        // a raw bitmap with more bytes than pixels
+        (Encoding::Raw, &[255, 255, 255, 255, 255, 255, 255]),
+        (Encoding::Raw, &[255; 70]),
+    ];
+    for (encoding, bitmaps) in cases {
+        let bytes = two_by_two(encoding, bitmaps);
+        assert!(Font2::parse(&bytes).is_err(), "{bitmaps:?} is no good file");
+        let g = Font2::open(&bytes).unwrap().glyph('a').unwrap();
+        let mut seen = Vec::new();
+        g.for_each_pixel(|x, y, a| seen.push((x, y, a)));
+        assert_eq!(seen.len(), 4, "{bitmaps:?}");
+        assert_eq!(seen, [(0, 0, 255), (1, 0, 255), (0, 1, 255), (1, 1, 255)], "{bitmaps:?}");
+        let mut out = [0u8; 4];
+        g.decode(&mut out).unwrap();
+        assert_eq!(out, [255; 4]);
+    }
+}

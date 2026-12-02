@@ -295,26 +295,30 @@ impl<'a> Glyph<'a> {
     }
 
     /// Call `f(x, y, alpha)` for every pixel with an alpha above 0, in reading order. Empty parts
-    /// of a run-length bitmap are skipped without looking at them.
+    /// of a run-length bitmap are skipped without looking at them. The walk stops after the last
+    /// pixel of the glyph (`width * height`): a bitmap that covers more (bytes that were never
+    /// through [`Font2::parse`]) is cut off there, so `x` is always below `width` and `y` below `height`.
     pub fn for_each_pixel(&self, mut f: impl FnMut(u8, u8, u8)) {
         let w = usize::from(self.width);
-        if w == 0 {
+        let total = w * usize::from(self.height);
+        if total == 0 {
             return;
         }
         let mut emit = |pos: usize, a: u8| {
-            if a != 0 {
+            if a != 0 && pos < total {
                 f((pos % w) as u8, (pos / w) as u8, a);
             }
         };
         match self.encoding {
             Encoding::Raw => {
-                for (pos, &a) in self.data.iter().enumerate() {
+                for (pos, &a) in self.data.iter().enumerate().take(total) {
                     emit(pos, a);
                 }
             }
             Encoding::Rle => {
                 let (mut at, mut pos) = (0usize, 0usize);
-                while let Some(&token) = self.data.get(at) {
+                while pos < total {
+                    let Some(&token) = self.data.get(at) else { return };
                     at += 1;
                     if token & 0x80 == 0 {
                         let n = usize::from(token & 0x7F) + 1;
