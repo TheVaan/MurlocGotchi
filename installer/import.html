@@ -151,66 +151,96 @@
 
   let plan = null;
   let result = null;
-  // what the page does now (reading a folder, converting, copying): one state, it locks every input
+  // what the page does now (reading a folder, converting, copying, saving): ONE state, it locks every input
+  // (applyLock), and only the job that holds the current token may set what the page shows (import-state.js)
   const busy = makeBusy(() => applyLock());
-  let lastFiles = null; // what was chosen last, to read it again when the language changes (names and reasons come from the rules)
   const options = defaultOptions();
   // what a picture really costs on this computer (measured after each model; the first guess is a constant)
   const calibration = { perFrameMs: PRIOR_MS_PER_FRAME };
   const rows = new Map(); // item id -> { tr, estimate cell, status cell }
 
-  // a change of the language: the texts that come from the rules are made when the files are read, so read them again
+  // The lines of text of the page are kept as a text key with its values (a function that makes them, when they
+  // depend on something that changes), so a change of the language writes them again.
+  const lines = { found: null, status: null };
+  const fill = (v) => (typeof v === "function" ? v() : v ?? {});
+  function setLine(id, key, vars) {
+    lines[id] = key ? { key, vars } : null;
+    $(id).textContent = lines[id] ? t(key, fill(vars)) : "";
+  }
+  // the state of each item in the table: the same, kept as data (`{ cls, key, vars }` or `{ cls, text }`)
+  const states = new Map();
+  function paintState(item) {
+    const row = rows.get(item.id);
+    if (!row) return;
+    const s = states.get(item.id) ?? { cls: "muted", key: "st_ready" };
+    row.status.className = s.cls ?? "";
+    row.status.textContent = s.key ? t(s.key, fill(s.vars)) : s.text;
+  }
+  function setState(item, state) {
+    states.set(item.id, state);
+    paintState(item);
+  }
+
+  // A change of the language: the files are NOT read again. The plan keeps its data (names, counts, ticks) and only
+  // writes its texts again (`plan.relabel()`), then the page is drawn from it once more.
   document.addEventListener("mg-language", () => {
-    if (busy.busy) return;
-    if (lastFiles && plan) take(lastFiles, true);
-    else if (result) show();
+    if (plan) { plan.relabel(); renderPlan(); }
+    if (result) show();
+    for (const id of Object.keys(lines)) if (lines[id]) setLine(id, lines[id].key, lines[id].vars);
     renderUsbNote();
   });
 
   // ---- 1. choose ----
 
-  /** Read the chosen files and show the report. `again`: the same files once more (the language changed): keep the ticks and the result. */
-  async function take(fileList, again = false) {
-    if (busy.busy) return;
-    lastFiles = fileList;
-    const ticks = again && plan ? new Map(plan.items.map((i) => [i.id, i.checked])) : null;
-    const kept = again ? result : null;
-    result = null;
-    if (!again) {
+  /**
+   * Read what was chosen and show the report. `getFiles()` gives the files (a drop of a folder has to read it first). The
+   * page is busy meanwhile: nothing else can be chosen or started, and a read that is not the current one sets nothing.
+   */
+  async function read(getFiles) {
+    const job = busy.enter("reading");
+    if (job === null) return;
+    try {
+      setLine("found", "folder_reading");
+      const files = await getFiles();
+      if (!busy.isCurrent(job)) return;
+      const entries = entriesFromFiles(files);
+      plan = null;
+      result = null;
+      states.clear();
       $("result").hidden = true;
       $("plan").hidden = true;
-    }
-    const entries = entriesFromFiles(fileList);
-    $("found").textContent = t("files_looking", { count: entries.length });
-    try {
-      plan = await planImport(entries, {
+      setLine("status", null);
+      setLine("found", "files_looking", { count: entries.length });
+      const made = await planImport(entries, {
         options,
-        onProgress: (text) => { $("found").textContent = t("files_progress", { count: entries.length, text }); },
+        onProgress: (text) => { if (busy.isCurrent(job)) setLine("found", "files_progress", { count: entries.length, text }); },
         yieldNow: breathe,
       });
+      if (!busy.isCurrent(job)) return;
+      made.relabel(); // in the language of now: it may have been changed while the files were read
+      for (const item of made.items) item.defaultChecked = item.checked;
+      plan = made;
+      window.mgPlan = plan;
+      renderPlan();
+      setLine("found", "files_read", { files: plan.stats.files, folders: plan.stats.folders });
     } catch (e) {
-      $("found").textContent = t("folder_error", { message: e.message || e });
+      // a file that cannot be read (a drop of something that is gone, a folder that is too deep...): say so and unlock
       console.error(e);
-      return;
+      if (busy.isCurrent(job)) setLine("found", "folder_error", { message: e?.message || String(e) });
+    } finally {
+      busy.leave(job);
     }
-    for (const item of plan.items) {
-      item.defaultChecked = item.checked;
-      if (ticks?.has(item.id)) item.checked = ticks.get(item.id);
-    }
-    window.mgPlan = plan;
-    renderPlan();
-    if (kept) { result = kept; show(); }
   }
-  $("folder").addEventListener("change", (e) => take(e.target.files));
-  $("pick").addEventListener("change", (e) => take(e.target.files));
+  $("folder").addEventListener("change", (e) => read(() => e.target.files));
+  $("pick").addEventListener("change", (e) => read(() => e.target.files));
   document.addEventListener("dragover", (e) => e.preventDefault());
-  document.addEventListener("drop", async (e) => {
+  document.addEventListener("drop", (e) => {
     e.preventDefault();
+    if (busy.busy) return; // the page is working: a drop is not an input it takes now
     // the entries must be taken before anything is awaited
     const dropped = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
-    if (!dropped.length) { take(e.dataTransfer.files); return; }
-    $("found").textContent = t("folder_reading");
-    take(droppedFiles((await Promise.all(dropped.map((d) => readEntryTree(d)))).flat()));
+    if (!dropped.length) { const files = e.dataTransfer.files; read(() => files); return; }
+    read(async () => droppedFiles((await Promise.all(dropped.map((d) => readEntryTree(d)))).flat()));
   });
 
   // ---- 2. the report ----
@@ -252,9 +282,10 @@
       for (const w of item.warnings) hints.push(el("div", { className: "warn", textContent: w }));
       const estimateCell = el("td", { className: "num" });
       const filesCell = el("td", { className: "num" });
-      const status = el("td", { textContent: t("st_ready"), className: "muted" });
+      const status = el("td");
       const tr = el("tr", {}, el("td", {}, box), el("td", {}, describe(item), el("div", { className: "path", textContent: item.entry.path }), ...hints), el("td", { className: "muted", textContent: item.title }), filesCell, estimateCell, status);
       rows.set(item.id, { tr, box, filesCell, estimateCell, status });
+      paintState(item);
       return tr;
     }));
     if (!plan.items.length) $("items").replaceChildren(el("tr", {}, el("td", { textContent: t("none_usable") })));
@@ -268,9 +299,7 @@
       ...(plan.ignored.length > shown.length ? [el("tr", {}, el("td", { colSpan: 3, className: "muted", textContent: t("ignored_more", { count: plan.ignored.length - shown.length }) }))] : []),
     );
     refreshNumbers();
-    $("found").textContent = t("files_read", { files: plan.stats.files, folders: plan.stats.folders });
-    $("status").textContent = "";
-    $("convert").disabled = false;
+    applyLock();
   }
 
   /** The numbers of the report: per item and in total (they change with the ticks and the options). */
@@ -302,7 +331,7 @@
   $("convert").addEventListener("click", async () => {
     if (!plan) return;
     const chosen = plan.items.filter((i) => i.checked);
-    if (!chosen.length) { $("status").textContent = t("nothing_chosen"); return; }
+    if (!chosen.length) { setLine("status", "nothing_chosen"); return; }
     const job = busy.enter("converting");
     if (job === null) return; // something else runs: the buttons are locked, this is only a click that was already on its way
     $("bar").hidden = false;
@@ -313,32 +342,33 @@
     const totalWeight = [...weights.values()].reduce((a, b) => a + b, 0);
     let doneWeight = 0;
     let remainingFrames = totalWeight;
-    for (const i of chosen) rows.get(i.id).status.replaceChildren(el("span", { className: "muted", textContent: t("st_waiting") }));
+    for (const i of chosen) setState(i, { cls: "muted", key: "st_waiting" });
     try {
       result = await runItems(plan.items, {
         options: { ...options },
         hooks: {
           start: (item, n, count) => {
-            rows.get(item.id).status.replaceChildren(el("span", { textContent: t("st_running") }));
-            $("status").textContent = t("element_running", { n: n + 1, count, label: item.label });
+            setState(item, { key: "st_running" });
+            setLine("status", "element_running", () => ({ n: n + 1, count, label: item.label }));
           },
           progress: (item, text, done, total) => {
-            rows.get(item.id).status.textContent = text;
+            setState(item, { text });
             if (total > 1) $("bar").value = (doneWeight + weights.get(item) * (done / total)) / totalWeight;
           },
           done: async (item, out, ms) => {
             const e = estimateItem(item, options);
             const bytes = [...out.files.values()].reduce((s, b) => s + b.length, 0);
-            rows.get(item.id).status.replaceChildren(el("span", { className: "good", textContent: t("st_done", { files: out.files.size, size: kb(bytes), secs: (ms / 1000).toFixed(1) }) }));
+            setState(item, { cls: "good", key: "st_done", vars: { files: out.files.size, size: kb(bytes), secs: (ms / 1000).toFixed(1) } });
             doneWeight += weights.get(item);
             remainingFrames -= weights.get(item);
             if (e.frames > 8) calibration.perFrameMs = Math.max(1, ms / e.frames);
             $("bar").value = doneWeight / totalWeight;
-            $("status").textContent = t("element_done", { label: item.label, time: seconds(Math.max(1, Math.round((remainingFrames * calibration.perFrameMs) / 1000))) });
+            const wait = Math.max(1, Math.round((remainingFrames * calibration.perFrameMs) / 1000));
+            setLine("status", "element_done", () => ({ label: item.label, time: seconds(wait) }));
             await breathe();
           },
           fail: async (item, error, ms) => {
-            rows.get(item.id).status.replaceChildren(el("span", { className: "bad", textContent: t("st_error", { message: error?.message ?? error }) }));
+            setState(item, { cls: "bad", key: "st_error", vars: { message: error?.message ?? error } });
             doneWeight += weights.get(item);
             remainingFrames -= weights.get(item);
             await breathe();
@@ -347,10 +377,10 @@
       });
       const failed = result.items.filter((i) => !i.ok).length;
       const counts = { ok: result.items.length - failed, total: result.items.length, failed };
-      $("status").textContent = t(failed ? "finished_failed" : "finished", counts);
+      setLine("status", failed ? "finished_failed" : "finished", counts);
       show();
     } catch (e) {
-      $("status").textContent = t("run_error", { message: e.message });
+      setLine("status", "run_error", { message: e?.message || String(e) });
       console.error(e);
     } finally {
       $("bar").hidden = true;
