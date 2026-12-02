@@ -24,6 +24,13 @@
 //! transfer can never write anywhere else on the card. Everything is bounded: a line has at most
 //! [`MAX_LINE`] bytes, a file at most [`MAX_FILE`], and garbage never gets the parser stuck: a bad
 //! line gives [`Event::BadLine`] and the next good one is understood again.
+//!
+//! A `PUT` that is refused (a path or a size that is not allowed, or a line that is too long) still
+//! comes with its data and CRC, because the senders send header, data and CRC in one go and read the
+//! answer afterwards. So when the size can be read and is at most [`MAX_DISCARD`], the parser swallows
+//! `size + 4` bytes and then gives one [`Event::BadLine`]: one answer for the one file. Without a
+//! readable size it is a plain bad line, and the data would be read as lines (the senders check path and
+//! sizes beforehand, so this is only left for a sender that does not).
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -42,6 +49,11 @@ pub const FOLDERS: [&str; 5] = ["bg", "spr", "icons", "snd", "font"];
 pub const MAX_LINE: usize = 80;
 /// Largest file the board takes (the biggest placeholder file is 0.43 MB).
 pub const MAX_FILE: u32 = 4 * 1024 * 1024;
+/// The most data of a rejected `PUT` that the parser swallows. A sender that does not know about the
+/// rejection has sent header, data and CRC in one go, so the data has to be thrown away, not read as
+/// commands; but an absurd size (`PUT x 4000000000`) must not make the board deaf, so beyond this it is
+/// a plain bad line. Twice [`MAX_FILE`]: a file that is a little too big is a plausible mistake.
+pub const MAX_DISCARD: u32 = 2 * MAX_FILE;
 /// Limits of the numbers in the hello line.
 pub const MAX_FILES: u32 = 1000;
 pub const MAX_TOTAL: u32 = 64 * 1024 * 1024;
@@ -99,6 +111,9 @@ enum Mode {
     Line,
     /// Throwing away the rest of a line that was too long.
     Skip,
+    /// The data and the CRC of a `PUT` that was rejected: `remaining` bytes to throw away, then one
+    /// [`Event::BadLine`] (the one answer the sender is waiting for).
+    Discard,
     /// File data, `remaining` bytes to come.
     Data,
     /// The four bytes of the CRC after the data.
@@ -112,6 +127,10 @@ pub struct Parser {
     crc: u32,
     trailer: [u8; 4],
     trailer_len: usize,
+    /// In [`Mode::Skip`]: the line that was too long began with `PUT `, and its last word so far (a
+    /// size, if it is one: then the file that follows can still be swallowed).
+    skip_put: bool,
+    skip_tail: Vec<u8>,
 }
 
 impl Default for Parser {
@@ -122,7 +141,7 @@ impl Default for Parser {
 
 impl Parser {
     pub fn new() -> Self {
-        Self { mode: Mode::Line, line: Vec::new(), remaining: 0, crc: 0, trailer: [0; 4], trailer_len: 0 }
+        Self { mode: Mode::Line, line: Vec::new(), remaining: 0, crc: 0, trailer: [0; 4], trailer_len: 0, skip_put: false, skip_tail: Vec::new() }
     }
 
     /// Process `input` from its start until an event happens or the input is used up. Returns the
@@ -137,21 +156,44 @@ impl Parser {
                     let b = input[i];
                     i += 1;
                     if b == b'\n' {
-                        let event = if self.mode == Mode::Skip { Event::BadLine } else { self.command() };
+                        let event = if self.mode == Mode::Skip { self.end_of_long_line() } else { self.command() };
                         self.line.clear();
                         if self.mode == Mode::Skip {
                             self.mode = Mode::Line;
                         }
-                        return (i, Some(event));
+                        // a rejected PUT: its data is next, and the one answer comes when that is swallowed
+                        return (i, if self.mode == Mode::Discard { None } else { Some(event) });
                     }
-                    if b == b'\r' || self.mode == Mode::Skip {
+                    if b == b'\r' {
+                        continue;
+                    }
+                    if self.mode == Mode::Skip {
+                        if b == b' ' {
+                            self.skip_tail.clear();
+                        } else if self.skip_tail.len() < 11 {
+                            self.skip_tail.push(b); // (11 is more than a size has digits: a longer word is no size)
+                        }
                         continue;
                     }
                     if self.line.len() >= MAX_LINE {
+                        self.skip_put = self.line.starts_with(b"PUT ");
+                        self.skip_tail.clear();
+                        if let Some(at) = self.line.iter().rposition(|&c| c == b' ') {
+                            self.skip_tail.extend_from_slice(&self.line[at + 1..]);
+                        }
                         self.line.clear();
                         self.mode = Mode::Skip;
                     } else {
                         self.line.push(b);
+                    }
+                }
+                Mode::Discard => {
+                    let n = (input.len() - i).min(self.remaining as usize);
+                    self.remaining -= n as u32;
+                    i += n;
+                    if self.remaining == 0 {
+                        self.mode = Mode::Line;
+                        return (i, Some(Event::BadLine));
                     }
                 }
                 Mode::Data => {
@@ -188,7 +230,29 @@ impl Parser {
 
     /// Whether the parser is in the middle of a file (data or the CRC after it).
     pub fn in_file(&self) -> bool {
-        matches!(self.mode, Mode::Data | Mode::Trailer)
+        matches!(self.mode, Mode::Data | Mode::Trailer | Mode::Discard)
+    }
+
+    /// Start swallowing the data of a rejected `PUT` of `size` bytes (and its CRC). Nothing happens when
+    /// the size is beyond [`MAX_DISCARD`]: then it stays a plain bad line.
+    fn discard(&mut self, size: u32) {
+        if size <= MAX_DISCARD {
+            self.mode = Mode::Discard;
+            self.remaining = size + 4;
+        }
+    }
+
+    /// The end of a line that was too long: a bad line, and if it was a `PUT` whose last word is a size,
+    /// the file behind it is swallowed (a line cannot be too long for the path alone to be wrong).
+    fn end_of_long_line(&mut self) -> Event {
+        let tail = core::mem::take(&mut self.skip_tail);
+        if self.skip_put && !tail.is_empty() && tail.len() <= 10 && tail.iter().all(u8::is_ascii_digit) {
+            if let Some(size) = core::str::from_utf8(&tail).ok().and_then(|s| s.parse::<u32>().ok()) {
+                self.discard(size);
+            }
+        }
+        self.skip_put = false;
+        Event::BadLine
     }
 
     fn command(&mut self) -> Event {
@@ -210,7 +274,13 @@ impl Parser {
                     self.trailer_len = 0;
                     Event::Put { path, size }
                 }
-                _ => Event::BadLine,
+                // a PUT whose size can be read but whose path or size is not allowed: the sender has sent
+                // the data already, so swallow it and answer once (instead of reading it as commands)
+                Some(size) => {
+                    self.discard(size);
+                    Event::BadLine
+                }
+                None => Event::BadLine,
             },
             ("DONE", None, None, None) => Event::Done,
             ("ABORT", None, None, None) => Event::Abort,

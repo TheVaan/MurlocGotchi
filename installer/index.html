@@ -181,7 +181,7 @@
 
   function failure(e) {
     if (e instanceof TransferError) {
-      const known = ["no_answer", "no_card", "board", "lost", "fetch"];
+      const known = ["no_answer", "no_card", "board", "lost", "fetch", "bad_path", "file_too_big", "total_too_big", "too_many_files"];
       return { kind: "failed", code: known.includes(e.code) ? e.code : "other", details: { ...e.details, message: e.message } };
     }
     return { kind: "failed", code: "other", details: { message: e.message || String(e) } };

@@ -35,6 +35,15 @@ export function frameFile(path, data) {
   return [encoder.encode(`PUT ${path} ${data.length}\n`), data, trailer];
 }
 
+// The limits of the board (crates/transfer: MAX_FILE, MAX_TOTAL, MAX_FILES, valid_path). A list that breaks them
+// is refused here, before one byte is sent: the board would refuse the PUT, and a firmware without the
+// swallowing of a refused file (0.1.2) would read the data as commands.
+export const MAX_FILE = 4 * 1024 * 1024;
+export const MAX_TOTAL = 64 * 1024 * 1024;
+export const MAX_FILES = 1000;
+/** folder/name.ext: the folder one of the asset folders, 1 to 8 of a-z 0-9 _ for the name, 1 to 3 of a-z 0-9 for the extension. */
+const PATH = /^(?:bg|spr|icons|snd|font)\/[a-z0-9_]{1,8}\.[a-z0-9]{1,3}$/;
+
 /** Something went wrong; `code` says what (the page has a text for each). */
 export class TransferError extends Error {
   constructor(code, details = {}) {
@@ -42,6 +51,21 @@ export class TransferError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+/**
+ * Checks `files` ([{ path, size }]) against the rules of the board. Throws a [`TransferError`]: `too_many_files`
+ * ({ count, max }), `bad_path` ({ path }), `file_too_big` ({ path, size, max }), `total_too_big` ({ total, max }).
+ */
+export function checkFiles(files) {
+  if (files.length > MAX_FILES) throw new TransferError("too_many_files", { count: files.length, max: MAX_FILES });
+  let total = 0;
+  for (const f of files) {
+    if (!PATH.test(f.path)) throw new TransferError("bad_path", { path: f.path });
+    if (f.size > MAX_FILE) throw new TransferError("file_too_big", { path: f.path, size: f.size, max: MAX_FILE });
+    total += f.size;
+  }
+  if (total > MAX_TOTAL) throw new TransferError("total_too_big", { total, max: MAX_TOTAL });
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -120,11 +144,13 @@ export class Link {
  * Copy `files` ([{ path, size, load: async () => Uint8Array }]) over `port` (already open).
  * `hooks.waiting()` is called while the board is asked to answer, `hooks.progress({ index, count,
  * path, bytesDone, bytesTotal })` after every file and while data is sent. Throws a
- * [`TransferError`]: `no_answer`, `no_card`, `board` ({ path, reason }), `lost`.
+ * [`TransferError`]: `no_answer`, `no_card`, `board` ({ path, reason }), `lost`, and before anything is sent the
+ * ones of [`checkFiles`].
  */
 export async function copyFiles(port, files, hooks = {}, timing = {}) {
   const helloWaitMs = timing.helloWaitMs ?? 25000;
   const fileWaitMs = timing.fileWaitMs ?? 90000;
+  checkFiles(files);
   const total = files.reduce((n, f) => n + f.size, 0);
   const link = new Link(port);
   try {
@@ -144,6 +170,8 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
     for (let index = 0; index < files.length; index++) {
       const f = files[index];
       const data = await f.load();
+      // the size is what the page announced; the data is what goes out: a file bigger than the board takes stops here
+      if (data.length > MAX_FILE) throw new TransferError("file_too_big", { path: f.path, size: data.length, max: MAX_FILE });
       const [header, body, trailer] = frameFile(f.path, data);
       await link.write(header);
       // the data in pieces, so the progress moves while a big file is on its way
