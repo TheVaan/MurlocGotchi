@@ -111,6 +111,11 @@ impl<'a> Image<'a> {
             return Err(FormatError::TooShort);
         }
         let img = Image { data, width, height, frames, fps: data[7], has_alpha, encoding };
+        // (a raw frame that is longer than the 32 bits of an offset can not be in any file)
+        let raw_len = match encoding {
+            Encoding::Raw => Some(img.raw_frame_len().ok_or(FormatError::BadHeader)?),
+            Encoding::Rle => None,
+        };
         let mut prev = table_end;
         for i in 0..=usize::from(frames) {
             let off = img.offset(i);
@@ -118,7 +123,7 @@ impl<'a> Image<'a> {
             if !ok || off > data.len() {
                 return Err(FormatError::BadOffset);
             }
-            if i > 0 && encoding == Encoding::Raw && off - prev != img.raw_frame_len() {
+            if i > 0 && raw_len.is_some_and(|len| off - prev != len) {
                 return Err(FormatError::BadData);
             }
             prev = off;
@@ -130,9 +135,15 @@ impl<'a> Image<'a> {
         u32_at(self.data, HEADER_LEN + 4 * i) as usize
     }
 
-    fn raw_frame_len(&self) -> usize {
-        let n = self.pixels();
-        n * 2 + if self.has_alpha { n } else { 0 }
+    /// The size of a raw frame in bytes; `None` if that is more than a file can hold (the offsets
+    /// are 32 bits). Calculated in 64 bits, so a big header can not wrap around on a 32-bit target.
+    fn raw_frame_len(&self) -> Option<usize> {
+        let n = u64::from(self.width) * u64::from(self.height);
+        let len = n * if self.has_alpha { 3 } else { 2 };
+        if len > u64::from(u32::MAX) {
+            return None;
+        }
+        usize::try_from(len).ok()
     }
 
     pub fn width(&self) -> u16 {
@@ -188,7 +199,7 @@ impl<'a> Image<'a> {
 
     fn decode_raw(&self, bytes: &[u8], pixels: &mut [u16], alpha: &mut [u8]) -> Result<(), FormatError> {
         let n = pixels.len();
-        if bytes.len() != self.raw_frame_len() {
+        if Some(bytes.len()) != self.raw_frame_len() {
             return Err(FormatError::BadData);
         }
         for (p, b) in pixels.iter_mut().zip(bytes.chunks_exact(2)) {
