@@ -210,9 +210,19 @@ export async function convert(files, gltfName, encoder, options = {}) {
     parts.push({ mesh: o, vertices: Uint32Array.from(used) });
   });
   const vertex = new THREE.Vector3();
+  // widen an extent by a point (the hottest loop of the import: every vertex of every picture, so nothing is allocated here)
+  const include = (q, p) => {
+    if (p.x < q.minX) q.minX = p.x;
+    if (p.x > q.maxX) q.maxX = p.x;
+    if (p.y < q.minY) q.minY = p.y;
+    if (p.y > q.maxY) q.maxY = p.y;
+  };
   const perSlot = {};
   for (const s of slots) {
-    perSlot[s.slot] = emptyExtent();
+    const own = (perSlot[s.slot] = emptyExtent());
+    // the common section follows the standing animations; a lying creature and a growing
+    // one get their place from those (the growing one ends as the standing one)
+    const shared = s.kind === "lying" || s.kind === "grow" || s.option || s.apart ? null : extent;
     for (let i = 0; i < s.count; i++) {
       onProgress(t("p_section", { slot: s.slot, index: i + 1, count: s.count }), ++done, total);
       await breathe();
@@ -222,14 +232,8 @@ export async function convert(files, gltfName, encoder, options = {}) {
           // the real, animated position of the vertex, seen from the camera
           (mesh.isSkinnedMesh ? mesh.getVertexPosition(v, vertex) : vertex.fromBufferAttribute(mesh.geometry.attributes.position, v))
             .applyMatrix4(mesh.matrixWorld).applyMatrix4(view);
-          // the common section follows the standing animations; a lying creature and a growing
-          // one get their place from those (the growing one ends as the standing one)
-          for (const q of s.kind === "lying" || s.kind === "grow" || s.option || s.apart ? [perSlot[s.slot]] : [extent, perSlot[s.slot]]) {
-            if (vertex.x < q.minX) q.minX = vertex.x;
-            if (vertex.x > q.maxX) q.maxX = vertex.x;
-            if (vertex.y < q.minY) q.minY = vertex.y;
-            if (vertex.y > q.maxY) q.maxY = vertex.y;
-          }
+          if (shared) include(shared, vertex);
+          include(own, vertex);
         }
       }
     }
