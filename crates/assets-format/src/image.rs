@@ -274,8 +274,10 @@ impl<'a> Image<'a> {
                     alpha[pos..pos + count].fill(0);
                 }
                 1 => {
-                    for k in 0..count {
-                        pixels[pos + k] = color(at + 2 * k)?;
+                    // (all the bytes of the run are looked up once, not two for every pixel)
+                    let chunk = bytes.get(at..at + 2 * count).ok_or(FormatError::BadData)?;
+                    for (p, c) in pixels[pos..pos + count].iter_mut().zip(chunk.chunks_exact(2)) {
+                        *p = u16::from_be_bytes([c[0], c[1]]);
                     }
                     at += 2 * count;
                     if self.has_alpha {
@@ -337,18 +339,9 @@ pub fn encode(
         return Err(FormatError::BadData);
     }
     let table_end = HEADER_LEN + 4 * (frames.len() + 1);
-    let mut body: Vec<u8> = Vec::new();
-    let mut offsets: Vec<u32> = Vec::new();
-    for f in frames {
-        offsets.push((table_end + body.len()) as u32);
-        match encoding {
-            Encoding::Raw => encode_raw(f, n, has_alpha, &mut body),
-            Encoding::Rle => encode_rle(f, n, has_alpha, &mut body),
-        }
-    }
-    offsets.push((table_end + body.len()) as u32);
-
-    let mut out = Vec::with_capacity(table_end + body.len());
+    // The frames are written straight behind the table (its place is kept, the offsets are put in
+    // when they are known): no second buffer that holds the whole file once more.
+    let mut out: Vec<u8> = Vec::with_capacity(table_end);
     out.extend_from_slice(&MAGIC);
     out.push(VERSION);
     out.push(u8::from(has_alpha));
@@ -361,10 +354,19 @@ pub fn encode(
     out.extend_from_slice(&height.to_le_bytes());
     out.extend_from_slice(&(frames.len() as u16).to_le_bytes());
     out.extend_from_slice(&[0, 0]);
-    for o in offsets {
-        out.extend_from_slice(&o.to_le_bytes());
+    out.resize(table_end, 0);
+    for (i, f) in frames.iter().enumerate() {
+        let at = HEADER_LEN + 4 * i;
+        let here = (out.len() as u32).to_le_bytes();
+        out[at..at + 4].copy_from_slice(&here);
+        match encoding {
+            Encoding::Raw => encode_raw(f, n, has_alpha, &mut out),
+            Encoding::Rle => encode_rle(f, n, has_alpha, &mut out),
+        }
     }
-    out.extend_from_slice(&body);
+    let end = HEADER_LEN + 4 * frames.len();
+    let last = (out.len() as u32).to_le_bytes();
+    out[end..end + 4].copy_from_slice(&last);
     Ok(out)
 }
 

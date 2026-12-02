@@ -328,3 +328,24 @@ fn a_raw_frame_that_no_file_can_hold_is_a_bad_header_on_every_target() {
     let b = tiny_file(46341, 46341, true, Encoding::Rle);
     assert!(Image::parse(&b).is_ok());
 }
+
+/// FNV-1a over the bytes of a file.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[test]
+fn the_encoder_writes_the_same_bytes_as_always() {
+    // the files of every kind, as made before the encoder stopped building the frames in a second buffer: (length, hash)
+    let frames: Vec<_> = (0..3).map(|s| test_frame(37, 23, s)).collect();
+    let mut got = Vec::new();
+    for (has_alpha, encoding) in [(true, Encoding::Raw), (false, Encoding::Raw), (true, Encoding::Rle), (false, Encoding::Rle)] {
+        let b = encode(37, 23, 6, has_alpha, encoding, &frames_of(&frames)).unwrap();
+        got.push((b.len(), fnv(&b)));
+    }
+    let one = encode(37, 23, 0, true, Encoding::Rle, &frames_of(&frames[..1])).unwrap();
+    got.push((one.len(), fnv(&one)));
+    assert_eq!(got, GOLDEN, "{got:?}");
+}
+
+const GOLDEN: [(usize, u64); 5] = [(7691, 5016301092024762879), (5138, 3125411493376704299), (3755, 7476310371554794758), (3250, 1844439571550619755), (1167, 8852620535538399025)];
