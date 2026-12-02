@@ -198,7 +198,15 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
             let (used, event) = parser.feed(rest);
             match event {
                 None => {}
-                Some(Event::Hello { .. }) => reply(&format!("MGOK {VERSION}")),
+                // A hello that is asked again (the sender repeats it until it gets an answer) is answered while
+                // no file is open; a stray MGOK in the middle of a file would be taken for its answer. (The parser
+                // gives a Hello only between two files, so this is a second line of defence: the senders skip
+                // MGOK while they wait for the answer to a file, which also works with firmware without this.)
+                Some(Event::Hello { .. }) => {
+                    if writer.is_none() {
+                        reply(&format!("MGOK {VERSION}"));
+                    }
+                }
                 Some(Event::Put { path, size: s }) => {
                     failed = None;
                     view.status = TransferStatus::Working;

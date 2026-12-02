@@ -102,6 +102,16 @@ class Link:
                     pass
         return None
 
+    def answer(self, timeout):
+        """The answer to a file (or to DONE). MGOK lines are skipped: a hello that was asked again while the
+        board was slow is answered once for each time, and the extra MGOK come in between (same as
+        Link.answer in installer/usb-copy.js)."""
+        end = time.time() + timeout
+        while True:
+            line = self.line(max(0.0, end - time.time()))
+            if line is None or not line.startswith("MGOK"):
+                return line
+
     def close(self):
         os.close(self.fd)
 
@@ -153,7 +163,7 @@ def main():
             link.write(f"PUT {path} {len(data)}\n".encode())
             link.write(data)
             link.write(zlib.crc32(data).to_bytes(4, "little"))
-            answer = link.line(30.0)
+            answer = link.answer(30.0)
             if not (answer or "").startswith("OK"):
                 link.write(b"ABORT\n")
                 sys.exit(f"{path}: the board said {answer!r}")
@@ -161,7 +171,7 @@ def main():
             rate = done / max(time.time() - t0, 0.001) / 1024
             print(f"[{index:2d}/{len(files)}] {path:22s} {len(data):7d} bytes {answer}  ({rate:5.0f} KB/s)", flush=True)
         link.write(b"DONE\n")
-        if link.line(10.0) != "OK":
+        if link.answer(10.0) != "OK":
             sys.exit("the board did not confirm the end (the files may still be fine)")
         print(f"done: {len(files)} files, {total} bytes in {time.time() - t0:.1f} s; the board restarts", flush=True)
     finally:

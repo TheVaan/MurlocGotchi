@@ -124,6 +124,19 @@ export class Link {
     }
   }
 
+  /**
+   * The answer to a file (or to DONE), or null after `timeoutMs`. MGOK lines are skipped: a hello that was asked
+   * again while the board was slow is answered by the board once for each time, and the extra MGOK come
+   * in between (the board has answered the hello long ago, this is not the answer to what was sent after it).
+   */
+  async answer(timeoutMs) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      const line = await this.line(Math.max(0, end - Date.now()));
+      if (line === null || !line.startsWith("MGOK")) return line;
+    }
+  }
+
   async write(bytes) {
     try {
       for (let at = 0; at < bytes.length; at += 16384) await this.writer.write(bytes.subarray(at, at + 16384));
@@ -150,6 +163,7 @@ export class Link {
 export async function copyFiles(port, files, hooks = {}, timing = {}) {
   const helloWaitMs = timing.helloWaitMs ?? 25000;
   const fileWaitMs = timing.fileWaitMs ?? 90000;
+  const helloRetryMs = timing.helloRetryMs ?? 1500;
   checkFiles(files);
   const total = files.reduce((n, f) => n + f.size, 0);
   const link = new Link(port);
@@ -161,7 +175,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
     const until = Date.now() + helloWaitMs;
     while (!answer && Date.now() < until) {
       await link.write(helloLine(files.length, total));
-      answer = await link.line(1500);
+      answer = await link.line(helloRetryMs);
     }
     if (!answer) throw new TransferError("no_answer");
     if (answer.startsWith("MGNOCARD")) throw new TransferError("no_card");
@@ -181,7 +195,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
         if (hooks.progress) hooks.progress({ index, count: files.length, path: f.path, bytesDone: done + at + piece.length, bytesTotal: total });
       }
       await link.write(trailer);
-      const reply = await link.line(fileWaitMs);
+      const reply = await link.answer(fileWaitMs);
       if (!reply || !reply.startsWith("OK")) {
         try { await link.write(encoder.encode("ABORT\n")); } catch (e) { /* ignore */ }
         throw new TransferError("board", { path: f.path, reason: reply ? reply.replace(/^ERR\s*/, "") : "timeout" });
@@ -190,7 +204,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
       if (hooks.progress) hooks.progress({ index: index + 1, count: files.length, path: f.path, bytesDone: done, bytesTotal: total });
     }
     await link.write(encoder.encode("DONE\n"));
-    await link.line(10000); // the board restarts after this, the answer may not come
+    await link.answer(10000); // the board restarts after this, the answer may not come
   } finally {
     await link.close();
   }

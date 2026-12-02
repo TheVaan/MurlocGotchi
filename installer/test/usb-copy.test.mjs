@@ -30,7 +30,9 @@ test("a file goes on the wire as a header line, the data and the CRC little endi
  * does and answers like it. `options` change its behaviour:
  *   noise: lines of log text it sends first, `dropHellos`: how many hellos it ignores,
  *   noCard: answer the hello with MGNOCARD, `failFile`: the n-th file (1-based) gets `ERR crc`,
- *   `dieAfterFiles`: the port goes away after that many files.
+ *   `dieAfterFiles`: the port goes away after that many files,
+ *   `helloAnswerDelayMs` / `fileAnswerDelayMs`: the answers come that long after the line they answer
+ *   (a board that is slow or still starting: the sender asks the hello again and gets several MGOK).
  */
 function fakeBoard(options = {}) {
   const received = { hellos: 0, files: [], lines: [], done: false, aborted: false, bytesWritten: 0 };
@@ -41,6 +43,7 @@ function fakeBoard(options = {}) {
     queue.push(new TextEncoder().encode(s));
     if (waiting) { const w = waiting; waiting = null; w(); }
   };
+  const pushAfter = (ms, s) => (ms ? setTimeout(() => push(s), ms).unref() : push(s));
   let buffer = [];
   let file = null; // { path, size, got: [] }
   let dropped = options.dropHellos ?? 0;
@@ -63,7 +66,7 @@ function fakeBoard(options = {}) {
         const ok = sent === crc32(data) && !(options.failFile === received.files.length + 1);
         received.files.push({ path: file.path, data, crcOk: sent === crc32(data) });
         file = null;
-        push(ok ? "OK total=1 sd=1 draw=1 verify=1\n" : "ERR crc\n");
+        pushAfter(options.fileAnswerDelayMs ?? 0, ok ? "OK total=1 sd=1 draw=1 verify=1\n" : "ERR crc\n");
         if (options.dieAfterFiles === received.files.length) { closed = true; push(""); }
         continue;
       }
@@ -74,7 +77,7 @@ function fakeBoard(options = {}) {
       if (words[0] === "MGXFER1") {
         received.hellos++;
         if (dropped > 0) { dropped--; continue; }
-        push(options.noCard ? "MGNOCARD\n" : "MGOK 1\n");
+        pushAfter(options.helloAnswerDelayMs ?? 0, options.noCard ? "MGNOCARD\n" : "MGOK 1\n");
       } else if (words[0] === "PUT") {
         file = { path: words[1], size: Number(words[2]) };
       } else if (words[0] === "DONE") {
@@ -210,4 +213,32 @@ test("a file whose data is bigger than announced is refused before its header go
   await assert.rejects(copyFiles(port, [sample("spr/egg.mgi", 100, 3), lie], {}, quick), (e) => e.code === "file_too_big" && e.details.path === "bg/a0d.mgi");
   assert.deepEqual(received.files.map((f) => f.path), ["spr/egg.mgi"]);
   assert.ok(!received.lines.some((l) => l.startsWith("PUT bg/a0d.mgi")), "no header of the refused file");
+});
+
+// --- a hello that is asked again and answered late ---
+
+const slowBoard = { helloAnswerDelayMs: 250, fileAnswerDelayMs: 600 };
+const slowTiming = { helloWaitMs: 3000, fileWaitMs: 5000, helloRetryMs: 100 };
+
+test("a late and doubled MGOK is not taken for the answer to a file (a slow board that was asked the hello several times)", async () => {
+  // the hello goes out at 0, 100 and 200 ms; the answers come at 250, 350 and 450 ms; the answer to the file 600 ms after the file
+  const { port, received } = fakeBoard(slowBoard);
+  const progress = [];
+  await copyFiles(port, [sample("bg/a0d.mgi", 1000, 7), sample("spr/egg.mgi", 500, 11)], { progress: (p) => progress.push(p) }, slowTiming);
+  assert.ok(received.hellos >= 2, "the hello was asked again");
+  assert.deepEqual(received.files.map((f) => f.path), ["bg/a0d.mgi", "spr/egg.mgi"]);
+  assert.ok(received.done);
+  assert.ok(!received.aborted, "no ABORT because of an MGOK");
+  assert.equal(progress.at(-1).index, 2);
+});
+
+test("stray MGOK lines do not hide the real answer: an error for a file is still reported with its reason", async () => {
+  const { port, received } = fakeBoard({ ...slowBoard, failFile: 1 });
+  await assert.rejects(copyFiles(port, [sample("bg/a0d.mgi", 1000, 7)], {}, slowTiming), (e) => e.code === "board" && e.details.reason === "crc");
+  assert.ok(received.aborted);
+});
+
+test("while it waits for the answer to a file, a board that says nothing but MGOK is a timeout, not a hang", async () => {
+  const { port } = fakeBoard({ helloAnswerDelayMs: 0, fileAnswerDelayMs: 100000 });
+  await assert.rejects(copyFiles(port, [sample("bg/a0d.mgi", 10, 7)], {}, { helloWaitMs: 2000, fileWaitMs: 400, helloRetryMs: 100 }), (e) => e.code === "board" && e.details.reason === "timeout");
 });
