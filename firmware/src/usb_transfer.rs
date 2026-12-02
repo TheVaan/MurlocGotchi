@@ -178,6 +178,14 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
         let now = now_ms();
         if n == 0 {
             if now.saturating_sub(last_rx) > IDLE_MS {
+                // The computer is gone, perhaps in the middle of a file. The card library has emptied the file
+                // when it was created, so a file that is left open would be there as an empty file after the
+                // restart (it counts as present and cannot be read): close it and delete it, like every
+                // other failed file. (embedded-sdmmc 0.10 has no rename, so the file is not written under
+                // a temporary name and renamed after the check; see docs/HANDOVER.md.)
+                if let Some(w) = writer.take() {
+                    sd.discard(w, &current);
+                }
                 view.status = TransferStatus::Failed;
                 text.clear();
                 text.push_str("timeout");
