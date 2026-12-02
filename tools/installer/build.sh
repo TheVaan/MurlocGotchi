@@ -107,21 +107,20 @@ EOF
 cd "$REPO"
 CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
-cp "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/import-measure.js" "$DIST/"
-# the language helper and the texts of the pages (English and German, see installer/i18n.js)
-cp "$REPO/installer/i18n.js" "$REPO/installer/text-common.js" "$REPO/installer/text-index.js" "$REPO/installer/text-import.js" "$REPO/installer/text-guide.js" "$DIST/"
-# The developer console is for the person who builds the game. A public build (MG_PUBLIC=1) has neither the page nor the
-# link to it on the start page (the lines between the local-only markers); env.js keeps the page itself closed on any
-# non-local host as a second layer.
-if [ "${MG_PUBLIC:-}" = "1" ]; then
-  sed '/local-only:begin/,/local-only:end/d' "$REPO/installer/index.html" > "$DIST/index.html"
-else
-  cp "$REPO/installer/index.html" "$REPO/installer/console.html" "$DIST/"
-fi
-# the shared look, the check for a local instance (the console page) and the export guide (generated from the two guide documents by tools/installer/make-guide.mjs)
-cp "$REPO/installer/site.css" "$REPO/installer/env.js" "$REPO/installer/export-guide.html" "$DIST/"
+# The static files of the site: pages, scripts, styles (the copy list is in copy-pages.sh, which the light CI job runs on its own).
+bash "$REPO/tools/installer/copy-pages.sh" "$DIST"
 touch "$DIST/.nojekyll"
 # Nothing of the game's files may be in what gets published: only code and the generated placeholders.
 bash "$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
+# And everything a page asks for must be in it (a script or the encoder that was not copied kills the page in the browser).
+# node is not on every dev machine: a local build only warns, a release build (MG_VERSION) and CI (CI=true) fail without it.
+if command -v node >/dev/null 2>&1; then
+  node "$REPO/tools/installer/check-refs.mjs" "$DIST"
+elif [ -n "${MG_VERSION:-}" ] || [ -n "${CI:-}" ]; then
+  echo "ERROR: node is needed for tools/installer/check-refs.mjs (the completeness check of the site)" >&2
+  exit 1
+else
+  echo "WARNING: node not found, tools/installer/check-refs.mjs skipped (the completeness check of the site)" >&2
+fi
 ls -la "$DIST"
 echo "Serve it with: tools/installer/serve.sh"

@@ -134,6 +134,10 @@ jobs:
       - name: Check that the site holds no game files
         run: bash tools/installer/check-dist.sh installer/dist assets/build
 
+      # Every file a page asks for (scripts, modules, importer.wasm, manifest.json, assets/files.json ...) must be in the site.
+      - name: Check that the site is complete (every reference of every page has its file)
+        run: node tools/installer/check-refs.mjs installer/dist
+
       - name: Check the firmware image and the manifest
         run: |
           size=$(stat -c %s installer/dist/murlocgotchi-firmware.bin)
