@@ -6,7 +6,8 @@ release-please bumps these files in the release pull request (release-please-con
   firmware/Cargo.toml [package] version
   Cargo.lock          version of every murlocgotchi-* crate
   firmware/Cargo.lock version of every murlocgotchi-* crate (the firmware itself and the workspace crates it uses)
-  version.txt         only when it exists (the "simple" release type writes it with the first release)
+  version.txt         only when it exists (the "simple" release type updates it when it is there, but never creates it:
+                      there is none in this repository and none is expected)
 Run by the verify-release-pr job of release.yml and by CI. Nobody edits these versions by hand.
 
 Usage: tools/release/check-versions.py [--root DIR] [--manifest | VERSION]
