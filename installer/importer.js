@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { COLORS, SHEETS, STAGES, SLOTS_BY_STAGE, pickClip, sampleAt, slotFrames, slotPath, slotsFor, speedOf, metaPath } from "./import-slots.js";
 import { alphaBox, unionBox, mouthFromPicture, feetFromPictures, headTopNear, headFromTopRows, lyingHeadFromPicture, meanPoint, shieldFromBody, boxRect, creatureMeta } from "./import-measure.js";
-import { describeModel } from "./import-rules.js";
+import { describeModel, plainKey, urlKey } from "./import-rules.js";
 import { t } from "./i18n.js";
 import "./text-import.js";
 
@@ -22,8 +22,6 @@ export const FEET_ROW = SHEETS.creature.feetRow;
 
 /** How long the pose of the evolution lasts in the game (`EVOLVE_MS` in crates/ui/src/app.rs): what is longer is cut off. */
 export const EVOLVE_SECONDS = 2.4;
-
-const baseName = (path) => decodeURIComponent(path.split("?")[0].split("/").pop()).toLowerCase();
 
 /** The encoder as WebAssembly: `encode(rgba, width, height, frames, fps)` returns the .mgi bytes. */
 export async function loadEncoder(url) {
@@ -84,9 +82,9 @@ async function breathe() {
 
 async function loadGltf(files, gltfName, greyFor = []) {
   const urls = new Map([...files].map(([name, blob]) => [name.toLowerCase(), URL.createObjectURL(blob)]));
-  for (const name of greyFor) if (!urls.has(name.toLowerCase())) urls.set(baseName(name), grey());
+  for (const name of greyFor) if (!urls.has(name.toLowerCase())) urls.set(plainKey(name), grey());
   const manager = new THREE.LoadingManager();
-  manager.setURLModifier((u) => urls.get(baseName(u)) ?? u);
+  manager.setURLModifier((u) => urls.get(urlKey(u)) ?? u);
   try {
     return await new GLTFLoader(manager).parseAsync(await files.get(gltfName).text(), "");
   } finally {

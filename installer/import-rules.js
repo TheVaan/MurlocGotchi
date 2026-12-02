@@ -237,10 +237,30 @@ export function summarizeGltf(json) {
   return { animations, buffers: uris(json.buffers), images: uris(json.images), unusedImages: [...notUsed].filter((u) => !inUse.has(u)) };
 }
 
+/**
+ * A name from a URI of a glTF, decoded once (`50%25.png` is `50%.png`). An export may also write a name without encoding
+ * (`50%.png`), which `decodeURIComponent` refuses with an error that made the whole model "not readable": what is no valid
+ * encoding is taken as it is. The query (`?v=1`) is not part of the name.
+ */
+export function decodeName(uri) {
+  const name = uri.split("?")[0];
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/** The key a file is found under when the loader asks for a URL: the last part of the path, decoded once, lowercase. */
+export const urlKey = (url) => decodeName(url.split("?")[0].split("/").pop()).toLowerCase();
+
+/** The same for a name that was decoded already (`item.missingTextures`): it is not decoded a second time. */
+export const plainKey = (name) => name.split("/").pop().toLowerCase();
+
 /** The entry a `uri` of a glTF in `dir` points to (URL-decoded, relative), or undefined. */
 function resolveRef(index, dir, uri) {
   const parts = [];
-  for (const p of ((dir ? dir + "/" : "") + decodeURIComponent(uri.split("?")[0])).split("/")) {
+  for (const p of ((dir ? dir + "/" : "") + decodeName(uri)).split("/")) {
     if (p === "..") parts.pop();
     else if (p && p !== ".") parts.push(p);
   }
@@ -271,7 +291,7 @@ function checkModel(item, summary, index, later) {
   for (const uri of summary.images) {
     if (item.skipUnusedTextures && summary.unusedImages.includes(uri)) continue;
     const e = resolveRef(index, item.entry.dir, uri);
-    if (e) item.files.push(e); else item.missingTextures.push(decodeURIComponent(uri));
+    if (e) item.files.push(e); else item.missingTextures.push(decodeName(uri));
   }
   if (item.missingTextures.length) {
     const warning = () => t("warn_texture_missing", { names: item.missingTextures.join(", ") });

@@ -9,7 +9,7 @@ import test from "node:test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  RULES, describeModel, entriesFromFiles, estimateItem, makeEntry, parseEnemyName, parseMurlocName, planImport, summarizeGltf, totals,
+  RULES, decodeName, describeModel, entriesFromFiles, estimateItem, makeEntry, parseEnemyName, parseMurlocName, planImport, plainKey, summarizeGltf, totals, urlKey,
 } from "../../installer/import-rules.js";
 import { useLang } from "../../installer/i18n.js";
 import { COLORS, SKIN_NAMES, ENEMY_KINDS, OPTIONS, STAGES, clipMatches, defaultOptions, metaPath, pickClip, slotFrames, slotPath, slotsFor } from "../../installer/import-slots.js";
@@ -278,6 +278,38 @@ test("a change of the language writes the texts of a plan again from its data, w
   p.relabel();
   assert.deepEqual(texts(p), english, "and back to the English texts");
   assert.equal(reads, readsBefore);
+});
+
+test("a literal % in a file name is no error: names of a glTF are decoded once, and what is no valid encoding stays as it is", async () => {
+  assert.equal(decodeName("a%20b.png"), "a b.png");
+  assert.equal(decodeName("50%25.png"), "50%.png");
+  assert.equal(decodeName("50%.png"), "50%.png"); // written without encoding: decodeURIComponent throws on it
+  assert.equal(decodeName("100%zz"), "100%zz");
+  // the key a file is found under when the loader asks for a URL: the last part, decoded once, lowercase
+  assert.equal(urlKey("blob:x/Models/50%.PNG?v=1"), "50%.png");
+  assert.equal(urlKey("tex/a%20B.png"), "a b.png");
+  assert.equal(urlKey("tex/a%2541.png"), "a%41.png");
+  assert.equal(urlKey("50%.png"), "50%.png");
+  // a name that was decoded already (the missing textures) gets no second decoding: "a%41.png" is not "aA.png"
+  assert.equal(plainKey("tex/a%41.png"), "a%41.png");
+  assert.equal(plainKey("Tex/50%.PNG"), "50%.png");
+  assert.equal(plainKey("a?b.png"), "a?b.png");
+  // the plan: a texture called 50%.png is found and the model stays importable (it was "glTF not readable")
+  const stem = "murloc_sahauginskinwhite";
+  const withImage = (image, extra = {}) => plan({ ...model("creature/m", stem, standard(stem, MURLOC_CLIPS, image)), ...extra });
+  const found = await withImage("50%.png", { "creature/m/50%.png": "" });
+  assert.equal(found.items.length, 1);
+  assert.deepEqual(found.ignored, []);
+  assert.deepEqual(found.items[0].missingTextures, []);
+  assert.ok(found.items[0].files.some((f) => f.name === "50%.png"));
+  // missing: the name once decoded, the warning shows it
+  const lost = await withImage("a%2541.png");
+  assert.deepEqual(lost.items[0].missingTextures, ["a%41.png"]);
+  assert.match(lost.items[0].warnings[0], /a%41\.png/);
+  const literal = await withImage("50%.png");
+  assert.deepEqual(literal.items[0].missingTextures, ["50%.png"]);
+  const queried = await withImage("tex/b%20c.png?v=2");
+  assert.deepEqual(queried.items[0].missingTextures, ["tex/b c.png"], "the query of a URI is not part of the name");
 });
 
 test("the picked folder's own name is dropped from the paths, loose files stay in the root", () => {
