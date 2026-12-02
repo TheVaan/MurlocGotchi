@@ -22,7 +22,7 @@ cp "$SRC/i18n.js" "$SRC/text-common.js" "$SRC/text-index.js" "$SRC/text-import.j
 if [ "${MG_PUBLIC:-}" = "1" ]; then
   sed '/local-only:begin/,/local-only:end/d' "$SRC/index.html" > "$DIST/index.html"
 else
-  cp "$SRC/index.html" "$SRC/console.html" "$DIST/"
+  cp "$SRC/index.html" "$SRC/console.html" "$SRC/console-session.js" "$DIST/"
 fi
 # the shared look, the check for a local instance (the console page) and the export guide (generated from the two guide documents by tools/installer/make-guide.mjs)
 cp "$SRC/site.css" "$SRC/env.js" "$SRC/export-guide.html" "$DIST/"
