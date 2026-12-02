@@ -28,11 +28,15 @@
 #   MG_COMMIT            the commit name when git cannot read the repository (git in WSL and a Windows worktree)
 #   MG_PUBLIC            1 for the build that gets published (pages.yml): leaves out the developer console and the link to it;
 #                        check-dist.sh fails when a public dist still holds them. Without it (a local build) the console stays.
-set -e
+# -u: a variable that is not set is an error. The optional ones (MG_*) are read as ${NAME:-default} below.
+set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Locally the toolchains come from rustup and espup in the home folder; in CI the actions have put them on the PATH already.
+# (the two files are not ours: they may read variables that are not set, so -u is off while they are sourced)
+set +u
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 [ -f "$HOME/export-esp.sh" ] && . "$HOME/export-esp.sh"
+set -u
 export CARGO_TARGET_DIR="${MG_TARGET_DIR:-$HOME/murlocgotchi-target}"
 WASM_TARGET_DIR="${MG_WASM_TARGET_DIR:-$HOME/mg-importer-target}"
 DIST="${MG_DIST:-$REPO/installer/dist}"

@@ -6,6 +6,7 @@
 // The folder holds game files of someone else: make it outside the repository.
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export function makeSynthetic(src, dest) {
   fs.rmSync(dest, { recursive: true, force: true });
@@ -72,7 +73,8 @@ export function makeSynthetic(src, dest) {
   put("creature/egg/.DS_Store", Buffer.alloc(8));
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, "/")}`) {
+// a direct call (not an import): compare file URLs, which works for C:\... on Windows and for /home/... on POSIX
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [src, dest] = process.argv.slice(2);
   if (!src || !dest) {
     console.error("usage: node make-synthetic.mjs <real-export-folder> <new-folder>");
