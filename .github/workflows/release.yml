@@ -45,7 +45,7 @@ jobs:
         uses: googleapis/release-please-action@v5.0.0
 
   # A release pull request has no CI run (its token cannot start one). This job looks at what only a release
-  # changes: all files that carry the version, lock files included, must say the same, and the lock files must
+  # changes: all files that carry the version, lock files included, must say the version of the manifest, and the lock files must
   # be what cargo would write (`--locked` fails when they are not). A red run here means: do not merge yet.
   verify-release-pr:
     needs: release-please
@@ -56,8 +56,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
-      - name: The version is the same in Cargo.toml, firmware/Cargo.toml and both lock files
-        run: python3 tools/release/check-versions.py
+      # The expected version is the one in .release-please-manifest.json, which release-please has bumped in this same
+      # pull request: if it left one of the extra-files alone, that file says the old version and the check is red.
+      - name: Cargo.toml, firmware/Cargo.toml and both lock files say the version of the manifest
+        run: python3 tools/release/check-versions.py --manifest
       - name: The lock files are up to date for that version
         run: |
           cargo +stable metadata --locked --format-version 1 --manifest-path Cargo.toml > /dev/null

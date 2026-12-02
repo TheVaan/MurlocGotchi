@@ -9,10 +9,17 @@ release-please bumps these files in the release pull request (release-please-con
   version.txt         only when it exists (the "simple" release type writes it with the first release)
 Run by the verify-release-pr job of release.yml and by CI. Nobody edits these versions by hand.
 
-Usage: tools/release/check-versions.py [--root DIR] [VERSION]
+Usage: tools/release/check-versions.py [--root DIR] [--manifest | VERSION]
   With VERSION every file must say exactly that; without, they must only agree with each other.
-Exit code 0 = all the same, 1 = a difference (printed), 2 = a file could not be read.
+  With --manifest the version is the one release-please has written to .release-please-manifest.json (key "."):
+  every file must say that. The release pull request uses it: it is the one place where release-please
+  names the version it is making, so a file that release-please did not bump (a wrong or missing entry
+  in "extra-files") is found there and not only after the merge, when the tag exists already.
+  In a normal pull request the manifest is no reference: it is the last RELEASED version and equals the
+  files between two releases (true since v0.1.0), but not in the commits before the first release.
+Exit code 0 = all the same, 1 = a difference (printed), 2 = a file could not be read or the arguments are wrong.
 """
+import json
 import pathlib
 import sys
 import tomllib
@@ -39,17 +46,38 @@ def versions(root: pathlib.Path) -> dict[str, set[str]]:
     return found
 
 
+def manifest_version(root: pathlib.Path) -> str:
+    """The version release-please has written to .release-please-manifest.json (the package ".")."""
+    with open(root / ".release-please-manifest.json", encoding="utf-8") as f:
+        version = json.load(f)["."]
+    if not isinstance(version, str) or not version:
+        raise ValueError(f".release-please-manifest.json has no version for \".\" (got {version!r})")
+    return version
+
+
 def main(argv: list[str]) -> int:
     root = pathlib.Path(__file__).resolve().parents[2]
     expected = None
+    from_manifest = False
     args = list(argv)
     while args:
         a = args.pop(0)
-        if a == "--root":
+        if a == "--root" and args:
             root = pathlib.Path(args.pop(0))
+        elif a == "--manifest":
+            from_manifest = True
+        elif a.startswith("--"):
+            print(f"check-versions: unknown option {a}", file=sys.stderr)
+            return 2
         else:
             expected = a.removeprefix("v")
+    if from_manifest and expected is not None:
+        print("check-versions: give either --manifest or a VERSION, not both", file=sys.stderr)
+        return 2
     try:
+        if from_manifest:
+            expected = manifest_version(root)
+            print(f".release-please-manifest.json: {expected}")
         found = versions(root)
     except (OSError, KeyError, ValueError, tomllib.TOMLDecodeError) as e:
         print(f"check-versions: cannot read the versions: {e!r}", file=sys.stderr)
@@ -58,7 +86,8 @@ def main(argv: list[str]) -> int:
     for place, vs in found.items():
         print(f"{place}: {', '.join(sorted(vs))}")
     if len(every) != 1 or (expected is not None and every != {expected}):
-        print(f"check-versions: the files do not all say {expected or 'the same version'}", file=sys.stderr)
+        what = f"{expected} (the manifest)" if from_manifest else expected or "the same version"
+        print(f"check-versions: the files do not all say {what}", file=sys.stderr)
         return 1
     print(f"check-versions: ok ({next(iter(every))})")
     return 0
