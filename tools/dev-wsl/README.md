@@ -4,7 +4,7 @@ Diese kleinen Skripte baue, flashe und lese ich unter Windows mit WSL2 (Ubuntu) 
 
 | Skript | Zweck |
 |---|---|
-| `mg-flash.sh [--no-flash]` | Firmware bauen (Release) und mit Watchdog-Reset flashen, mit der Partitionstabelle `firmware/partitions.csv`. Bricht bei einem Build-Fehler ab, **ohne** das alte Programm zu flashen |
+| `mg-flash.sh [--no-flash]` | Firmware bauen (Release) und mit Watchdog-Reset flashen, mit der Partitionstabelle `firmware/partitions.csv`. Bricht bei einem Build-Fehler ab, **ohne** das alte Programm zu flashen; endet mit Fehler (Exit-Code von `espflash`), wenn das Flashen scheitert, und ebenso, wenn `/dev/ttyACM0` nach 30 s nicht da ist |
 | `mg-cargo.sh <cargo-Argumente>` | beliebigen Cargo-Befehl im Ordner `firmware/` mit der ESP-Umgebung ausführen |
 | `mg-read.py [Sekunden] [Regex]` | das USB-Log des Boards mitlesen (Port direkt lesen; `espflash monitor` startet über usbipd nicht). Als `sudo python3 -I ~/bin/mg-read.py 20 'game'` aufrufen |
 

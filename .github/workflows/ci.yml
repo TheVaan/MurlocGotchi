@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install clippy on the stable toolchain
         run: rustup component add clippy --toolchain stable
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -46,8 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       # No npm install: the tests need no packages (playwright-core is only for the browser checks).
@@ -55,3 +55,17 @@ jobs:
         run: npm test --prefix tools/importer
       - name: Tests of the USB copy
         run: node --test "installer/test/*.test.mjs"
+
+  # The installer site is built by pages.yml (with the firmware toolchain) only at a release. This job is the part of that
+  # build that needs no toolchain: the copy list of build.sh against everything the pages ask for, so a file that the
+  # build forgets to copy fails in the pull request (it once reached a release: 0.1.2, import-measure.js).
+  installer-pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Every page of the site finds the files it asks for (public and local build)
+        run: bash tools/installer/check-pages.sh

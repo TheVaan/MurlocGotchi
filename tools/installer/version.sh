@@ -11,12 +11,12 @@
 #   checkouts share it; the file keeps its old name so the counter goes on); MG_DEV_BUILD=<N>
 #   (or the old name MG_ALPHA) sets it without touching the file. MG_DEV_COUNTER_FILE names another file.
 # The repository and the commit name default to this script's repository and "unknown".
-set -e
+set -euo pipefail
 REPO="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 COMMIT="${2:-unknown}"
 
 # the workspace version: the first `version =` line of [workspace.package] in Cargo.toml (CRLF-safe)
-CARGO="$(tr -d '\r' < "$REPO/Cargo.toml" | awk -F'"' '/^\[/{s=$0} s=="[workspace.package]" && /^version[ \t]*=/{print $2; exit}')"
+CARGO="$(tr -d '\r' < "$REPO/Cargo.toml" | awk -F'"' '/^\[/{s=$0} s=="[workspace.package]" && /^version[ \t]*=/{print $2; exit}')" || CARGO=""   # (a missing Cargo.toml gets the message below, not only the exit of tr)
 if ! [[ "$CARGO" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "version: cannot read the workspace version from $REPO/Cargo.toml (got '$CARGO')" >&2
   exit 1

@@ -8,9 +8,9 @@
 # 2. Typical game formats fail with a clearer message (the list is also in .gitignore).
 # 3. With the second argument: every file under assets/ must be byte for byte one that gen-assets wrote.
 # 4. With MG_PUBLIC=1 (the build that gets published): no developer console and no link to it.
-set -e
+set -euo pipefail
 DIST="${1:?usage: check-dist.sh <dist folder> [<gen-assets output folder>]}"
-GENERATED="$2"
+GENERATED="${2:-}"   # optional: without it the assets are not compared with what gen-assets wrote
 [ -d "$DIST" ] || { echo "check-dist: $DIST is not a folder" >&2; exit 1; }
 FAIL=0
 

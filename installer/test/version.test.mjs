@@ -146,6 +146,36 @@ test("check-versions: a lock file that was not bumped is found", { skip: !havePy
   }
 });
 
+test("check-versions --manifest: every file must say the version of the manifest", { skip: !havePython }, () => {
+  const manifest = (v) => ({ ".release-please-manifest.json": JSON.stringify({ ".": v }) });
+  // what a good release pull request looks like: the manifest and the four files all bumped
+  withRepo({ ...files("0.2.0"), ...manifest("0.2.0") }, (dir) => {
+    const r = checkVersions(dir, "--manifest");
+    assert.equal(r.status, 0, r.out + r.err);
+    assert.match(r.out, /manifest\.json: 0\.2\.0/);
+  });
+  // release-please bumped the manifest but not one of the extra-files: the files agree with each other, and still it is red
+  for (const stale of ["Cargo.lock", "firmware/Cargo.lock", "firmware/Cargo.toml", "Cargo.toml"]) {
+    withRepo({ ...files("0.1.0"), [stale]: files("0.1.0")[stale], ...manifest("0.2.0") }, (dir) => {
+      assert.equal(checkVersions(dir).status, 0, "without --manifest the old files agree with each other");
+      const r = checkVersions(dir, "--manifest");
+      assert.equal(r.status, 1, `${stale} without the bump was not found`);
+      assert.match(r.err, /do not all say 0\.2\.0 \(the manifest\)/);
+    });
+  }
+  // the manifest unreadable or the arguments wrong: exit 2, not a pass
+  withRepo(files("0.2.0"), (dir) => assert.equal(checkVersions(dir, "--manifest").status, 2));
+  withRepo({ ...files("0.2.0"), ...manifest("0.2.0") }, (dir) => {
+    assert.equal(checkVersions(dir, "--manifest", "0.2.0").status, 2);
+    assert.equal(checkVersions(dir, "--nonsense").status, 2);
+  });
+});
+
+test("check-versions --manifest: the real repository (between two releases the manifest is the version of the files)", { skip: !havePython }, () => {
+  const r = checkVersions(root, "--manifest");
+  assert.equal(r.status, 0, r.out + r.err);
+});
+
 test("check-versions: a version.txt is checked when it is there", { skip: !havePython }, () => {
   withRepo({ ...files("0.2.0"), "version.txt": "0.2.0\n" }, (dir) => assert.equal(checkVersions(dir).status, 0));
   withRepo({ ...files("0.2.0"), "version.txt": "0.1.0\n" }, (dir) => assert.equal(checkVersions(dir).status, 1));
@@ -188,7 +218,7 @@ test("workflows: Pages is published for a release only, no longer on a push", ()
   assert.doesNotMatch(pages, /run_number|MG_ALPHA/, "the run number is no version any more");
   assert.match(pages, /MG_VERSION/);
   const release = read(".github/workflows/release.yml");
-  assert.match(release, /googleapis\/release-please-action@v\d+\.\d+\.\d+\s*$/m, "the action is pinned to an exact version");
+  assert.match(release, /googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$/m, "the action is pinned to a commit, with its version as a comment");
   assert.match(release, /uses: \.\/\.github\/workflows\/pages\.yml/);
   assert.match(release, /release_created == 'true'/);
 });

@@ -3,7 +3,7 @@
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   manifest.json               what esp-web-tools flashes
 #   index.html, usb-copy.js     the page and its code for the copy over USB
-#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, importer.js, fontimport.js)
+#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, import-measure.js, importer.js, fontimport.js)
 #                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
 #   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js);
 #                               NOT in a public build (MG_PUBLIC=1), which also has no link to it on the start page
@@ -12,6 +12,8 @@
 #   export-guide.html           the guide to exporting from wow.export, both languages (made from docs/EXPORT-GUIDE.en.md and docs/EXPORT-ANLEITUNG.md by tools/installer/make-guide.mjs)
 #   assets/                     the asset files one by one, with files.json, for the copy over USB
 #   .nojekyll           so a static host that runs Jekyll leaves the files alone
+# The static files come from tools/installer/copy-pages.sh; at its end the build runs check-dist.sh (only our own files) and
+# check-refs.mjs (every file a page asks for is in the folder).
 # Usage: tools/installer/build.sh
 # The repository is where this script lives (also a git worktree); on the Windows disk that is the WSL view of it.
 # The same script runs locally (WSL) and in the GitHub Actions workflow .github/workflows/pages.yml (called by release.yml for a release).
@@ -26,11 +28,15 @@
 #   MG_COMMIT            the commit name when git cannot read the repository (git in WSL and a Windows worktree)
 #   MG_PUBLIC            1 for the build that gets published (pages.yml): leaves out the developer console and the link to it;
 #                        check-dist.sh fails when a public dist still holds them. Without it (a local build) the console stays.
-set -e
+# -u: a variable that is not set is an error. The optional ones (MG_*) are read as ${NAME:-default} below.
+set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Locally the toolchains come from rustup and espup in the home folder; in CI the actions have put them on the PATH already.
+# (the two files are not ours: they may read variables that are not set, so -u is off while they are sourced)
+set +u
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 [ -f "$HOME/export-esp.sh" ] && . "$HOME/export-esp.sh"
+set -u
 export CARGO_TARGET_DIR="${MG_TARGET_DIR:-$HOME/murlocgotchi-target}"
 WASM_TARGET_DIR="${MG_WASM_TARGET_DIR:-$HOME/mg-importer-target}"
 DIST="${MG_DIST:-$REPO/installer/dist}"
@@ -107,21 +113,20 @@ EOF
 cd "$REPO"
 CARGO_TARGET_DIR="$WASM_TARGET_DIR" cargo +stable build --release --target wasm32-unknown-unknown -p murlocgotchi-importer-wasm
 cp "$WASM_TARGET_DIR/wasm32-unknown-unknown/release/murlocgotchi_importer_wasm.wasm" "$DIST/importer.wasm"
-cp "$REPO/installer/usb-copy.js" "$REPO/installer/import.html" "$REPO/installer/importer.js" "$REPO/installer/fontimport.js" "$REPO/installer/import-slots.js" "$REPO/installer/import-rules.js" "$REPO/installer/import-run.js" "$REPO/installer/import-files.js" "$REPO/installer/import-measure.js" "$DIST/"
-# the language helper and the texts of the pages (English and German, see installer/i18n.js)
-cp "$REPO/installer/i18n.js" "$REPO/installer/text-common.js" "$REPO/installer/text-index.js" "$REPO/installer/text-import.js" "$REPO/installer/text-guide.js" "$DIST/"
-# The developer console is for the person who builds the game. A public build (MG_PUBLIC=1) has neither the page nor the
-# link to it on the start page (the lines between the local-only markers); env.js keeps the page itself closed on any
-# non-local host as a second layer.
-if [ "${MG_PUBLIC:-}" = "1" ]; then
-  sed '/local-only:begin/,/local-only:end/d' "$REPO/installer/index.html" > "$DIST/index.html"
-else
-  cp "$REPO/installer/index.html" "$REPO/installer/console.html" "$DIST/"
-fi
-# the shared look, the check for a local instance (the console page) and the export guide (generated from the two guide documents by tools/installer/make-guide.mjs)
-cp "$REPO/installer/site.css" "$REPO/installer/env.js" "$REPO/installer/export-guide.html" "$DIST/"
+# The static files of the site: pages, scripts, styles (the copy list is in copy-pages.sh, which the light CI job runs on its own).
+bash "$REPO/tools/installer/copy-pages.sh" "$DIST"
 touch "$DIST/.nojekyll"
 # Nothing of the game's files may be in what gets published: only code and the generated placeholders.
 bash "$REPO/tools/installer/check-dist.sh" "$DIST" "$REPO/assets/build"
+# And everything a page asks for must be in it (a script or the encoder that was not copied kills the page in the browser).
+# node is not on every dev machine: a local build only warns, a release build (MG_VERSION) and CI (CI=true) fail without it.
+if command -v node >/dev/null 2>&1; then
+  node "$REPO/tools/installer/check-refs.mjs" "$DIST"
+elif [ -n "${MG_VERSION:-}" ] || [ -n "${CI:-}" ]; then
+  echo "ERROR: node is needed for tools/installer/check-refs.mjs (the completeness check of the site)" >&2
+  exit 1
+else
+  echo "WARNING: node not found, tools/installer/check-refs.mjs skipped (the completeness check of the site)" >&2
+fi
 ls -la "$DIST"
 echo "Serve it with: tools/installer/serve.sh"

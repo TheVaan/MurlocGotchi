@@ -42,10 +42,10 @@ jobs:
     steps:
       # Settings are in release-please-config.json and .release-please-manifest.json (the last released version).
       - id: rp
-        uses: googleapis/release-please-action@v5.0.0
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
 
   # A release pull request has no CI run (its token cannot start one). This job looks at what only a release
-  # changes: all files that carry the version, lock files included, must say the same, and the lock files must
+  # changes: all files that carry the version, lock files included, must say the version of the manifest, and the lock files must
   # be what cargo would write (`--locked` fails when they are not). A red run here means: do not merge yet.
   verify-release-pr:
     needs: release-please
@@ -53,11 +53,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
-      - name: The version is the same in Cargo.toml, firmware/Cargo.toml and both lock files
-        run: python3 tools/release/check-versions.py
+      # The expected version is the one in .release-please-manifest.json, which release-please has bumped in this same
+      # pull request: if it left one of the extra-files alone, that file says the old version and the check is red.
+      - name: Cargo.toml, firmware/Cargo.toml and both lock files say the version of the manifest
+        run: python3 tools/release/check-versions.py --manifest
       - name: The lock files are up to date for that version
         run: |
           cargo +stable metadata --locked --format-version 1 --manifest-path Cargo.toml > /dev/null
@@ -86,23 +88,62 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: release-files
       # The release is a DRAFT until here (release-please-config.json: "draft") because the repository has
       # immutable releases switched on: a published release can never get another file. So the files go on the
       # draft first and the last step publishes it. The upload goes by release id (a draft has no page by tag).
+      # The step can be run again ("Re-run failed jobs") after a partly failed upload: it asks the draft what it has
+      # already. A file that is there with the same size (and fully uploaded) is skipped; any other file of the same
+      # name (cut short, another size) is deleted and uploaded again; a plain second POST would get 422 already_exists.
+      # Deleting is fine because the release is still a draft here (only a published release is immutable).
       - name: Attach the files to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.release-please.outputs.release_id }}
         run: |
+          set -euo pipefail
           ls -l release-files
+          # the assets of the draft, one per line: id, name, size, state (tab separated)
+          list_assets() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --jq '.[] | [.id, .name, .size, .state] | @tsv' > "$RUNNER_TEMP/assets.tsv"
+          }
+          # id, size and state of the asset with the name $1; nothing when there is none
+          asset_named() {
+            NAME="$1" awk -F '\t' '$2 == ENVIRON["NAME"] { print $1 "\t" $3 "\t" $4; exit }' "$RUNNER_TEMP/assets.tsv"
+          }
+          list_assets
           for f in release-files/*; do
-            gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$(basename "$f")" \
+            name="$(basename "$f")"
+            size="$(stat -c %s "$f")"
+            asset="$(asset_named "$name")"
+            if [ -n "$asset" ]; then
+              IFS=$'\t' read -r asset_id asset_size asset_state <<< "$asset"
+              if [ "$asset_state" = "uploaded" ] && [ "$asset_size" = "$size" ]; then
+                echo "$name is on the draft already ($size bytes): skipped"
+                continue
+              fi
+              echo "$name is on the draft as $asset_state with $asset_size bytes, not $size bytes: deleted, uploaded again"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" --silent
+            fi
+            echo "$name: uploading $size bytes"
+            gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name" \
               -H "Content-Type: application/octet-stream" --input "$f" --silent
           done
+          # Nothing is published before every file is on the draft, complete and of the right size.
+          list_assets
+          for f in release-files/*; do
+            name="$(basename "$f")"
+            asset="$(asset_named "$name")"
+            IFS=$'\t' read -r asset_id asset_size asset_state <<< "$asset" || true
+            if [ -z "$asset" ] || [ "$asset_state" != "uploaded" ] || [ "$asset_size" != "$(stat -c %s "$f")" ]; then
+              echo "::error::$name is not complete on the draft release"
+              exit 1
+            fi
+          done
+          echo "all files are on the draft"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
