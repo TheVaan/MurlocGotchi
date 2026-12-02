@@ -40,6 +40,12 @@ env:
   ESPUP_VERSION: v0.19.0
   ESP_RUST_VERSION: 1.97.0.0
   ESPFLASH_VERSION: v4.7.0
+  # SHA-256 of the files that are downloaded below: espup-x86_64-unknown-linux-gnu of ESPUP_VERSION and
+  # espflash-x86_64-unknown-linux-gnu.zip of ESPFLASH_VERSION. Change them together with the versions:
+  # `sha256sum` of the file from the release page (GitHub shows the same value as the "digest" of the asset).
+  # A file with another hash stops the build before anything of it runs.
+  ESPUP_SHA256: f31411c64dffff4da0f0e23c432b9a5fda48942ff8695b8b21009ceb7007bcc0
+  ESPFLASH_SHA256: 8ab3bafeb212ccb1d7a9c422936b9bc86f8b00fe2731053ed8ab875c8d2f0c4d
   # Where tools/installer/build.sh puts its cargo output (cached below) and the site.
   MG_TARGET_DIR: /home/runner/mg-target
   MG_WASM_TARGET_DIR: /home/runner/mg-wasm-target
@@ -79,7 +85,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # the tag, so the site and the firmware are exactly the released code; empty = the ref of this run
           ref: ${{ needs.resolve.outputs.tag }}
@@ -95,8 +101,9 @@ jobs:
           # espup asks the GitHub API for the versions of its parts; the token avoids the rate limit
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$HOME/.cargo/bin/espup" "https://github.com/esp-rs/espup/releases/download/${ESPUP_VERSION}/espup-x86_64-unknown-linux-gnu"
-          chmod +x "$HOME/.cargo/bin/espup"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/espup" "https://github.com/esp-rs/espup/releases/download/${ESPUP_VERSION}/espup-x86_64-unknown-linux-gnu"
+          echo "${ESPUP_SHA256}  $RUNNER_TEMP/espup" | sha256sum --check --strict -
+          install -m 755 "$RUNNER_TEMP/espup" "$HOME/.cargo/bin/espup"
           espup --version
           # writes ~/export-esp.sh (LIBCLANG_PATH and the PATH of the Xtensa GCC), which build.sh sources like on the dev machine
           espup install --targets esp32s3 --toolchain-version "$ESP_RUST_VERSION" --export-file "$HOME/export-esp.sh"
@@ -104,8 +111,9 @@ jobs:
 
       - name: Install espflash and the WebAssembly target
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o espflash.zip "https://github.com/esp-rs/espflash/releases/download/${ESPFLASH_VERSION}/espflash-x86_64-unknown-linux-gnu.zip"
-          unzip -o espflash.zip espflash -d "$HOME/.cargo/bin"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/espflash.zip" "https://github.com/esp-rs/espflash/releases/download/${ESPFLASH_VERSION}/espflash-x86_64-unknown-linux-gnu.zip"
+          echo "${ESPFLASH_SHA256}  $RUNNER_TEMP/espflash.zip" | sha256sum --check --strict -
+          unzip -o "$RUNNER_TEMP/espflash.zip" espflash -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/espflash"
           espflash --version
           rustup target add wasm32-unknown-unknown --toolchain stable
@@ -114,7 +122,7 @@ jobs:
       # biggest part of the build time. The key follows the lock files, so a change of the code only
       # recompiles the workspace crates; the toolchain version is part of the key.
       - name: Cache cargo downloads and build output
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -160,7 +168,7 @@ jobs:
           (cd installer/dist && zip -qr "../../release-files/murlocgotchi-installer-$RELEASE_TAG.zip" .)
           ls -l release-files
 
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.RELEASE_TAG != ''
         with:
           name: release-files
@@ -168,7 +176,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: installer/dist
 
@@ -183,4 +191,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5.0.1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

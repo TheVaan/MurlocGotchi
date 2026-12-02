@@ -218,7 +218,7 @@ test("workflows: Pages is published for a release only, no longer on a push", ()
   assert.doesNotMatch(pages, /run_number|MG_ALPHA/, "the run number is no version any more");
   assert.match(pages, /MG_VERSION/);
   const release = read(".github/workflows/release.yml");
-  assert.match(release, /googleapis\/release-please-action@v\d+\.\d+\.\d+\s*$/m, "the action is pinned to an exact version");
+  assert.match(release, /googleapis\/release-please-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$/m, "the action is pinned to a commit, with its version as a comment");
   assert.match(release, /uses: \.\/\.github\/workflows\/pages\.yml/);
   assert.match(release, /release_created == 'true'/);
 });

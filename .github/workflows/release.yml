@@ -42,7 +42,7 @@ jobs:
     steps:
       # Settings are in release-please-config.json and .release-please-manifest.json (the last released version).
       - id: rp
-        uses: googleapis/release-please-action@v5.0.0
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
 
   # A release pull request has no CI run (its token cannot start one). This job looks at what only a release
   # changes: all files that carry the version, lock files included, must say the version of the manifest, and the lock files must
@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
       # The expected version is the one in .release-please-manifest.json, which release-please has bumped in this same
@@ -88,7 +88,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: release-files
