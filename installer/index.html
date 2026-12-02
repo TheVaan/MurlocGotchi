@@ -127,7 +127,7 @@
   </p>
 </main>
 <script type="module">
-  import { copyFiles, TransferError } from "./usb-copy.js";
+  import { copyOverUsb, failureOf, loadFileList, progressView, serialProblem } from "./usb-flow.js";
   import { isLocalInstance } from "./env.js";
   import { applyDom, initI18n, t } from "./i18n.js";
   import "./text-common.js";
@@ -148,10 +148,10 @@
   const consoleLink = $("console-link");
   if (consoleLink) consoleLink.hidden = !isLocalInstance();
   const button = $("usb-copy");
-  const canUse = "serial" in navigator && window.isSecureContext;
-  button.hidden = !canUse;
-  $("usb-cannot").hidden = canUse;
-  $("usb-cannot").dataset.i18nHtml = "serial" in navigator ? "not_allowed" : "unsupported";
+  const problem = serialProblem(navigator, window.isSecureContext);
+  button.hidden = problem !== null;
+  $("usb-cannot").hidden = problem === null;
+  $("usb-cannot").dataset.i18nHtml = problem === "not_allowed" ? "not_allowed" : "unsupported";
   applyDom();
 
   // what the status line says now; kept so it follows a change of the language
@@ -167,7 +167,7 @@
     } else if (state.kind === "waiting") {
       status.textContent = t("usb_waiting");
     } else if (state.kind === "copying") {
-      status.textContent = t("usb_copying", { index: Math.min(state.index + 1, state.count), count: state.count, path: state.path });
+      status.textContent = t("usb_copying", state);
       bar.value = state.pct;
     } else if (state.kind === "done") {
       status.textContent = t("usb_done", { count: state.count });
@@ -179,53 +179,22 @@
   }
   document.addEventListener("mg-language", render);
 
-  function failure(e) {
-    if (e instanceof TransferError) {
-      const known = ["no_answer", "no_card", "board", "lost", "fetch", "bad_path", "file_too_big", "total_too_big", "too_many_files"];
-      return { kind: "failed", code: known.includes(e.code) ? e.code : "other", details: { ...e.details, message: e.message } };
-    }
-    return { kind: "failed", code: "other", details: { message: e.message || String(e) } };
-  }
-
   button.addEventListener("click", async () => {
     button.disabled = true;
+    state = { kind: "idle" };
+    render();
     try {
-      let port;
-      try {
-        port = await navigator.serial.requestPort();
-      } catch (e) {
-        if (e.name === "NotFoundError") { state = { kind: "idle" }; render(); return; } // nothing picked
-        throw e;
-      }
-      try {
-        await port.open({ baudRate: 115200, bufferSize: 65536 });
-      } catch (e) {
-        state = { kind: "failed", code: "open", details: { message: e.message } };
-        render();
-        return;
-      }
-      const list = await (await fetch("assets/files.json")).json();
-      const files = list.map(f => ({
-        path: f.path,
-        size: f.size,
-        load: async () => {
-          const response = await fetch("assets/" + f.path);
-          if (!response.ok) throw new TransferError("fetch", { message: `${f.path}: ${response.status}` });
-          return new Uint8Array(await response.arrayBuffer());
-        },
-      }));
-      state = { kind: "waiting" };
-      render();
-      await copyFiles(port, files, {
-        waiting: () => { state = { kind: "waiting" }; render(); },
-        progress: p => {
-          state = { kind: "copying", index: p.index, count: p.count, path: p.path, pct: Math.round(100 * p.bytesDone / p.bytesTotal) };
-          render();
+      // the dialog, the list of files, the port opened and (whatever happens) closed again: usb-flow.js
+      const outcome = await copyOverUsb({
+        files: () => loadFileList(),
+        hooks: {
+          waiting: () => { state = { kind: "waiting" }; render(); },
+          progress: p => { state = { kind: "copying", ...progressView(p) }; render(); },
         },
       });
-      state = { kind: "done", count: files.length };
+      state = outcome.cancelled ? { kind: "idle" } : { kind: "done", count: outcome.count };
     } catch (e) {
-      state = failure(e);
+      state = { kind: "failed", ...failureOf(e) };
     } finally {
       button.disabled = false;
       render();

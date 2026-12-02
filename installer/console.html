@@ -51,6 +51,7 @@
 
 <script type="module">
   import { isLocalInstance } from "./env.js";
+  import { openConsole } from "./console-session.js";
 
   const $ = (id) => document.getElementById(id);
   // not a local instance: show the note and do not even set up the serial connection
@@ -62,10 +63,9 @@
   }
 
   function start() {
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
-  let port = null;
-  let writer = null;
+  // the open line (console-session.js: opening, reading, sending and letting go in the order Web Serial wants)
+  let session = null;
+  let connecting = false;
 
   const QUICK = [["status", "status"], ["level 5", "level 5"], ["level 10", "level 10"], ["+100 XP", "addxp 100"], ["Bedürfnisse voll", "needs full"], ["Erwachsener", "stage murloc"], ["help", "help"]];
 
@@ -75,12 +75,8 @@
     pre.scrollTop = pre.scrollHeight;
   }
 
-  async function send(line) {
-    if (!writer || !line.trim()) return;
-    log(`> ${line}\n`);
-    // one write per line: a fragmented write can lose bytes
-    await writer.write(encoder.encode(line.trim() + "\n"));
-  }
+  // a failed send is handled in the session (it says so in the log and the line counts as lost)
+  const send = (line) => session?.send(line);
 
   for (const [label, command] of QUICK) {
     const b = Object.assign(document.createElement("button"), { type: "button", textContent: label, disabled: true });
@@ -94,41 +90,45 @@
     $("connect").textContent = on ? "Trennen" : "Mit dem Board verbinden";
   };
 
-  async function readLoop(reader) {
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        // what the board prints: answers to commands (and, in a development build, its status log)
-        log(decoder.decode(value, { stream: true }));
-      }
-    } catch (e) {
-      log(`\n[Verbindung verloren: ${e.message}]\n`);
-    }
-  }
-
-  async function disconnect() {
-    try { writer?.releaseLock(); } catch (e) { /* ignore */ }
-    try { await port?.close(); } catch (e) { /* ignore */ }
-    port = writer = null;
-    setConnected(false);
-  }
-
   $("connect").addEventListener("click", async () => {
-    if (port) { await disconnect(); return; }
+    if (connecting) return;
+    if (session) {
+      // "disconnect": the reading is cancelled, both locks are released and the port is closed before the page says so
+      const old = session;
+      session = null;
+      $("connect").disabled = true;
+      await old.close();
+      $("connect").disabled = false;
+      setConnected(false);
+      log("[getrennt]\n");
+      return;
+    }
+    connecting = true;
+    $("connect").disabled = true;
     try {
-      port = await navigator.serial.requestPort();
-      await port.open({ baudRate: 115200, bufferSize: 65536 });
-      writer = port.writable.getWriter();
+      const port = await navigator.serial.requestPort();
+      let opened = null; // (named before the session exists, for `lost`)
+      opened = await openConsole(port, {
+        text: log,
+        // the board went away (unplugged, restarted by the USB host): the session has let go of the port already
+        lost: (why) => {
+          if (session === opened) session = null;
+          log(`\n[Verbindung verloren${why ? `: ${why}` : ""}]\n`);
+          setConnected(false);
+        },
+      });
+      session = opened;
       setConnected(true);
-      readLoop(port.readable.getReader());
       log("[verbunden]\n");
       // opening the port can restart the board: ask for help a bit later, that shows it listens
-      setTimeout(() => send("help"), 2500);
+      setTimeout(() => opened.send("help"), 2500);
     } catch (e) {
       if (e.name !== "NotFoundError") log(`[Fehler: ${e.message}]\n`);
-      port = writer = null;
+      session = null;
       setConnected(false);
+    } finally {
+      connecting = false;
+      $("connect").disabled = !("serial" in navigator);
     }
   });
 

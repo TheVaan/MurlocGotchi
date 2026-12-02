@@ -13,7 +13,7 @@ mkdir -p "$DIST"
 
 # The importer page and the modules it loads. When a module is added to installer/, it must be added here
 # (tools/installer/check-refs.mjs fails the build and the CI when a page asks for a file that is not copied).
-cp "$SRC/usb-copy.js" "$SRC/import.html" "$SRC/importer.js" "$SRC/fontimport.js" "$SRC/import-slots.js" "$SRC/import-rules.js" "$SRC/import-run.js" "$SRC/import-files.js" "$SRC/import-measure.js" "$DIST/"
+cp "$SRC/usb-copy.js" "$SRC/usb-flow.js" "$SRC/import-state.js" "$SRC/import.html" "$SRC/importer.js" "$SRC/fontimport.js" "$SRC/import-slots.js" "$SRC/import-rules.js" "$SRC/import-run.js" "$SRC/import-files.js" "$SRC/import-measure.js" "$DIST/"
 # the language helper and the texts of the pages (English and German, see installer/i18n.js)
 cp "$SRC/i18n.js" "$SRC/text-common.js" "$SRC/text-index.js" "$SRC/text-import.js" "$SRC/text-guide.js" "$DIST/"
 # The developer console is for the person who builds the game. A public build (MG_PUBLIC=1) has neither the page nor the
@@ -22,7 +22,7 @@ cp "$SRC/i18n.js" "$SRC/text-common.js" "$SRC/text-index.js" "$SRC/text-import.j
 if [ "${MG_PUBLIC:-}" = "1" ]; then
   sed '/local-only:begin/,/local-only:end/d' "$SRC/index.html" > "$DIST/index.html"
 else
-  cp "$SRC/index.html" "$SRC/console.html" "$DIST/"
+  cp "$SRC/index.html" "$SRC/console.html" "$SRC/console-session.js" "$DIST/"
 fi
 # the shared look, the check for a local instance (the console page) and the export guide (generated from the two guide documents by tools/installer/make-guide.mjs)
 cp "$SRC/site.css" "$SRC/env.js" "$SRC/export-guide.html" "$DIST/"

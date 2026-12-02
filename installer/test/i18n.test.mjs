@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { COLORS, ENEMY_KINDS } from "../import-slots.js";
 import { DEFAULT_LANG, LANGS, pickLang, t, tIn, useLang } from "../i18n.js";
+import { KNOWN_FAILURES } from "../usb-flow.js";
 import { TEXTS as COMMON } from "../text-common.js";
 import { TEXTS as GUIDE } from "../text-guide.js";
 import { TEXTS as IMPORT } from "../text-import.js";
@@ -95,13 +96,14 @@ test("the keys that are built at run time exist: colors, enemies, stages, the re
   for (const k of ENEMY_KINDS) assert.ok(en[`enemy_${k.name}`], `enemy_${k.name}`);
   for (const stage of ["a", "b"]) assert.ok(en[`label_stage_${stage}`], `label_stage_${stage}`);
   for (const m of read("import-rules.js").matchAll(/"(ext_\w+)"/g)) assert.ok(en[m[1]], m[1]);
-  for (const code of ["no_answer", "no_card", "board", "lost", "fetch", "open", "other", "bad_path", "file_too_big", "total_too_big", "too_many_files"]) assert.ok(INDEX.en[`usb_fail_${code}`], `usb_fail_${code}`);
-  for (const code of ["bad_path", "file_too_big", "total_too_big", "too_many_files"]) assert.ok(IMPORT.en[`copy_fail_${code}`], `copy_fail_${code}`);
+  // the errors of the copy are shared by the start page and the importer (usb-flow.js): one text each, in text-common.js
+  for (const code of KNOWN_FAILURES) assert.ok(COMMON.en[`usb_fail_${code}`], `usb_fail_${code}`);
+  for (const code of Object.keys(COMMON.en).filter((k) => k.startsWith("usb_fail_")).map((k) => k.slice(9))) assert.ok(KNOWN_FAILURES.includes(code) || code === "other", `usb_fail_${code} is never asked for`);
 });
 
 test("a text that no markup and no script uses is a leftover", () => {
   const sources = fs.readdirSync(root).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith("text-")).map(read).join("\n");
-  const dynamic = /^(usb_fail_|copy_fail_|color_|enemy_|label_stage_|ext_)/;
+  const dynamic = /^(usb_fail_|color_|enemy_|label_stage_|ext_)/;
   for (const [file, texts] of Object.entries(MODULES)) {
     for (const key of Object.keys(texts.en)) {
       if (dynamic.test(key) || key === "page_title") continue; // (page_title is read by applyDom)

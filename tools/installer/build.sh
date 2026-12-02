@@ -2,8 +2,8 @@
 # Build everything the web installer serves into installer/dist/ (run in WSL):
 #   murlocgotchi-firmware.bin   bootloader + partition table + program as one image for offset 0
 #   manifest.json               what esp-web-tools flashes
-#   index.html, usb-copy.js     the page and its code for the copy over USB
-#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, import-measure.js, importer.js, fontimport.js)
+#   index.html, usb-copy.js, usb-flow.js     the page and its code for the copy over USB
+#   import.html, importer.wasm and its modules (import-slots.js, import-rules.js, import-run.js, import-files.js, import-state.js, import-measure.js, importer.js, fontimport.js)
 #                               the importer for a whole wow.export folder: creatures, the egg, enemies and a font from a TrueType file
 #   console.html                the developer console (commands like level 5 for the game on the board; it refuses to run unless the page is a local instance, see env.js);
 #                               NOT in a public build (MG_PUBLIC=1), which also has no link to it on the start page

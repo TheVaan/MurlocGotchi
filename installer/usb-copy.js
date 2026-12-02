@@ -76,7 +76,14 @@ export class Link {
   constructor(port) {
     this.port = port;
     this.reader = port.readable.getReader();
-    this.writer = port.writable.getWriter();
+    try {
+      this.writer = port.writable.getWriter();
+    } catch (e) {
+      // a port that cannot be written to (its stream is missing or locked): do not keep the reader locked, or
+      // the port can not be closed afterwards
+      this.reader.releaseLock();
+      throw e;
+    }
     this.text = "";
     this.wake = null;
     this.ended = false;

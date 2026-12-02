@@ -34,9 +34,9 @@ export function findFonts(files) {
   return [...files.keys()].filter((n) => n.toLowerCase().endsWith(".ttf"));
 }
 
-/** The encoder as WebAssembly (the same importer.wasm as the creatures): `encode(...)` returns the .mgf bytes. */
-export async function loadFontEncoder(url) {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(url));
+/** The encoder as WebAssembly (the same importer.wasm as the creatures, an address or an instance as for `loadEncoder`): `encodeFont(...)` returns the .mgf bytes. */
+export async function loadFontEncoder(source) {
+  const instance = typeof source === "string" ? (await WebAssembly.instantiateStreaming(fetch(source))).instance : source;
   const x = instance.exports;
   return {
     /**
@@ -244,7 +244,7 @@ export async function loadFont(blob) {
  */
 export function renderSize(canvas, family, size, codes, have = () => true) {
   const cssFont = `${size}px "${family}"`;
-  const probe = canvas.getContext("2d");
+  const probe = canvas.getContext("2d", { willReadFrequently: true }); // the same options as drawGlyph: they count from the first call
   probe.font = cssFont;
   const m = probe.measureText("Mg");
   const glyphs = [];
