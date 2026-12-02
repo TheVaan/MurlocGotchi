@@ -299,43 +299,34 @@ impl<'a> Glyph<'a> {
     /// pixel of the glyph (`width * height`): a bitmap that covers more (bytes that were never
     /// through [`Font2::parse`]) is cut off there, so `x` is always below `width` and `y` below `height`.
     pub fn for_each_pixel(&self, mut f: impl FnMut(u8, u8, u8)) {
-        let w = usize::from(self.width);
-        let total = w * usize::from(self.height);
-        if total == 0 {
-            return;
-        }
-        let mut emit = |pos: usize, a: u8| {
-            if a != 0 && pos < total {
-                f((pos % w) as u8, (pos / w) as u8, a);
-            }
-        };
+        let mut at = Cursor::new(self.width, self.height);
         match self.encoding {
             Encoding::Raw => {
-                for (pos, &a) in self.data.iter().enumerate().take(total) {
-                    emit(pos, a);
+                for &a in self.data.iter().take(at.left) {
+                    at.put(a, &mut f);
                 }
             }
             Encoding::Rle => {
-                let (mut at, mut pos) = (0usize, 0usize);
-                while pos < total {
-                    let Some(&token) = self.data.get(at) else { return };
-                    at += 1;
+                let mut i = 0usize;
+                while at.left > 0 {
+                    let Some(&token) = self.data.get(i) else { return };
+                    i += 1;
                     if token & 0x80 == 0 {
                         let n = usize::from(token & 0x7F) + 1;
-                        let Some(run) = self.data.get(at..at + n) else { return };
-                        for (k, &a) in run.iter().enumerate() {
-                            emit(pos + k, a);
+                        let Some(run) = self.data.get(i..i + n) else { return };
+                        for &a in run {
+                            at.put(a, &mut f);
                         }
-                        at += n;
-                        pos += n;
+                        i += n;
                     } else {
                         let n = usize::from(token & 0x3F) + 1;
                         if token & 0x40 != 0 {
-                            for k in 0..n {
-                                emit(pos + k, 255);
+                            for _ in 0..n {
+                                at.put(255, &mut f);
                             }
+                        } else {
+                            at.skip(n);
                         }
-                        pos += n;
                     }
                 }
             }
@@ -352,6 +343,56 @@ impl<'a> Glyph<'a> {
         let w = usize::from(self.width);
         self.for_each_pixel(|x, y, a| out[usize::from(y) * w + usize::from(x)] = a);
         Ok(())
+    }
+}
+
+/// The position of the next pixel of a glyph while its bitmap is walked: x and y run along (one
+/// compare per pixel instead of a `%` and a `/`, this is the inner loop of every text).
+struct Cursor {
+    x: u8,
+    y: u8,
+    width: u8,
+    /// Pixels still to come.
+    left: usize,
+}
+
+impl Cursor {
+    fn new(width: u8, height: u8) -> Self {
+        Cursor { x: 0, y: 0, width, left: usize::from(width) * usize::from(height) }
+    }
+
+    /// The pixel at the cursor has `alpha`: report it if it is not clear, and move on. Does nothing
+    /// after the last pixel.
+    #[inline]
+    fn put(&mut self, alpha: u8, f: &mut impl FnMut(u8, u8, u8)) {
+        if self.left == 0 {
+            return;
+        }
+        if alpha != 0 {
+            f(self.x, self.y, alpha);
+        }
+        self.left -= 1;
+        self.x += 1;
+        if self.x == self.width {
+            self.x = 0;
+            self.y = self.y.wrapping_add(1);
+        }
+    }
+
+    /// Move over `n` clear pixels (as many as are left at most).
+    fn skip(&mut self, n: usize) {
+        let n = n.min(self.left);
+        self.left -= n;
+        let at = usize::from(self.x) + n;
+        let w = usize::from(self.width);
+        // (n is at most 64, so a few rows at the most; and no `%` or `/` in the loop for a row)
+        let (mut x, mut rows) = (at, 0usize);
+        while x >= w {
+            x -= w;
+            rows += 1;
+        }
+        self.x = x as u8;
+        self.y = self.y.wrapping_add(rows as u8);
     }
 }
 

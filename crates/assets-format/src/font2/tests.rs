@@ -340,3 +340,82 @@ fn a_bitmap_that_covers_more_than_its_glyph_is_cut_off_instead_of_panicking() {
         assert_eq!(out, [255; 4]);
     }
 }
+
+/// The walk over the pixels as it was before it counted x and y along (a `%` and a `/` for every pixel). For every
+/// glyph of a good file the new one has to call back exactly the same.
+fn reference_walk(g: &Glyph, mut f: impl FnMut(u8, u8, u8)) {
+    let w = usize::from(g.width);
+    if w == 0 {
+        return;
+    }
+    let mut emit = |pos: usize, a: u8| {
+        if a != 0 {
+            f((pos % w) as u8, (pos / w) as u8, a);
+        }
+    };
+    match g.encoding {
+        Encoding::Raw => {
+            for (pos, &a) in g.data.iter().enumerate() {
+                emit(pos, a);
+            }
+        }
+        Encoding::Rle => {
+            let (mut at, mut pos) = (0usize, 0usize);
+            while let Some(&token) = g.data.get(at) {
+                at += 1;
+                if token & 0x80 == 0 {
+                    let n = usize::from(token & 0x7F) + 1;
+                    let Some(run) = g.data.get(at..at + n) else { return };
+                    for (k, &a) in run.iter().enumerate() {
+                        emit(pos + k, a);
+                    }
+                    at += n;
+                    pos += n;
+                } else {
+                    let n = usize::from(token & 0x3F) + 1;
+                    if token & 0x40 != 0 {
+                        for k in 0..n {
+                            emit(pos + k, 255);
+                        }
+                    }
+                    pos += n;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pixel_walk_gives_the_same_pixels_in_the_same_order_as_the_one_with_a_division_per_pixel() {
+    let mut state = 7u32;
+    let mut next = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as u8
+    };
+    // widths and heights around the borders of the runs (64 and 128) and of a row, and the biggest glyph
+    let sizes = [(1, 1), (1, 70), (70, 1), (2, 2), (3, 5), (7, 9), (13, 17), (63, 3), (64, 3), (65, 3), (127, 2), (128, 2), (129, 2), (255, 255)];
+    let mut list = Vec::new();
+    for (i, &(w, h)) in sizes.iter().enumerate() {
+        // a third clear, a third solid, the rest soft: runs of every kind, long and short
+        let alpha: Vec<u8> = (0..usize::from(w) * usize::from(h)).map(|k| match (k / 5 + usize::from(next() % 3)) % 3 { 0 => 0, 1 => 255, _ => next() | 1 }).collect();
+        list.push((char::from_u32(0x3B1 + i as u32).unwrap(), w, h, alpha));
+    }
+    // and the glyphs of the test font and a glyph without a picture
+    let mut owned_list = sample();
+    owned_list.push(owned('!', 3, 0, 0, 0));
+    for encoding in [Encoding::Raw, Encoding::Rle] {
+        let mut glyphs: Vec<GlyphInput> = list.iter().map(|(ch, w, h, alpha)| GlyphInput { ch: *ch, advance: 5, bearing_x: 0, bearing_y: 1, width: *w, height: *h, alpha }).collect();
+        glyphs.extend(inputs(&owned_list));
+        let bytes = encode(16, 19, 14, encoding, &glyphs).unwrap();
+        let font = Font2::parse(&bytes).unwrap();
+        let mut checked = 0;
+        for g in font.iter() {
+            let (mut new, mut old) = (Vec::new(), Vec::new());
+            g.for_each_pixel(|x, y, a| new.push((x, y, a)));
+            reference_walk(&g, |x, y, a| old.push((x, y, a)));
+            assert_eq!(new, old, "{:?} as {encoding:?}", g.ch);
+            checked += new.len();
+        }
+        assert!(checked > 10_000, "the glyphs hold pixels: {checked}");
+    }
+}
