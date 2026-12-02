@@ -19,6 +19,28 @@ import zlib
 
 FOLDERS = ["bg", "spr", "icons", "snd", "font"]
 NAME = re.compile(r"^[a-z0-9_]{1,8}\.[a-z0-9]{1,3}$")
+# The limits of the board (crates/transfer: MAX_FILE, MAX_TOTAL, MAX_FILES, valid_path); the same as in
+# installer/usb-copy.js. A list that breaks them is refused before one byte is sent: the board would refuse
+# the PUT, and a firmware that does not swallow a refused file (0.1.2) would read its data as commands.
+MAX_FILE = 4 * 1024 * 1024
+MAX_TOTAL = 64 * 1024 * 1024
+MAX_FILES = 1000
+PATH = re.compile(r"(?:bg|spr|icons|snd|font)/[a-z0-9_]{1,8}\.[a-z0-9]{1,3}")
+
+
+def check_files(files):
+    """Exit with a clear message when the board would refuse the list (files: [(path, data)])."""
+    if len(files) > MAX_FILES:
+        sys.exit(f"too many files for one copy: {len(files)}, at most {MAX_FILES}. Nothing was sent.")
+    total = 0
+    for path, data in files:
+        if not PATH.fullmatch(path):
+            sys.exit(f"{path}: not a name the board can store (lowercase a-z 0-9 _, at most 8 characters, extension of at most 3). Nothing was sent.")
+        if len(data) > MAX_FILE:
+            sys.exit(f"{path}: too big for the board ({len(data)} bytes, at most {MAX_FILE}). Nothing was sent.")
+        total += len(data)
+    if total > MAX_TOTAL:
+        sys.exit(f"together the files are too big for one copy ({total} bytes, at most {MAX_TOTAL}). Nothing was sent.")
 
 
 def collect(root):
@@ -80,6 +102,16 @@ class Link:
                     pass
         return None
 
+    def answer(self, timeout):
+        """The answer to a file (or to DONE). MGOK lines are skipped: a hello that was asked again while the
+        board was slow is answered once for each time, and the extra MGOK come in between (same as
+        Link.answer in installer/usb-copy.js)."""
+        end = time.time() + timeout
+        while True:
+            line = self.line(max(0.0, end - time.time()))
+            if line is None or not line.startswith("MGOK"):
+                return line
+
     def close(self):
         os.close(self.fd)
 
@@ -107,6 +139,7 @@ def main():
         files = [f for f in files if f[0].startswith(only)]
         if not files:
             sys.exit(f"no file starts with {only}")
+    check_files(files)
     total = sum(len(d) for _, d in files)
     print(f"{len(files)} files, {total} bytes from {root}", flush=True)
 
@@ -130,7 +163,7 @@ def main():
             link.write(f"PUT {path} {len(data)}\n".encode())
             link.write(data)
             link.write(zlib.crc32(data).to_bytes(4, "little"))
-            answer = link.line(30.0)
+            answer = link.answer(30.0)
             if not (answer or "").startswith("OK"):
                 link.write(b"ABORT\n")
                 sys.exit(f"{path}: the board said {answer!r}")
@@ -138,7 +171,7 @@ def main():
             rate = done / max(time.time() - t0, 0.001) / 1024
             print(f"[{index:2d}/{len(files)}] {path:22s} {len(data):7d} bytes {answer}  ({rate:5.0f} KB/s)", flush=True)
         link.write(b"DONE\n")
-        if link.line(10.0) != "OK":
+        if link.answer(10.0) != "OK":
             sys.exit("the board did not confirm the end (the files may still be fine)")
         print(f"done: {len(files)} files, {total} bytes in {time.time() - t0:.1f} s; the board restarts", flush=True)
     finally:

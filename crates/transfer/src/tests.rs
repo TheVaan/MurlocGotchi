@@ -130,11 +130,78 @@ fn only_plain_lowercase_83_names_in_the_known_folders_are_accepted() {
 }
 
 #[test]
-fn a_bad_path_or_size_is_a_bad_line_and_no_data_is_expected() {
-    for line in ["PUT ../x.mgi 5", "PUT bg/a0d.mgi", "PUT bg/a0d.mgi -1", "PUT bg/a0d.mgi 4194305", "PUT bg/a0d.mgi 5 6", "PUT bg/A0D.mgi 5", "PUT  bg/a0d.mgi 5"] {
+fn a_put_line_without_a_readable_size_is_a_bad_line_and_no_data_is_expected() {
+    for line in ["PUT bg/a0d.mgi", "PUT bg/a0d.mgi -1", "PUT bg/a0d.mgi 5 6", "PUT  bg/a0d.mgi 5", "PUT bg/a0d.mgi 99999999999", "PUT bg/a0d.mgi 5x"] {
         let mut bytes = alloc::format!("{line}\n").into_bytes();
         bytes.extend(b"DONE\n"); // would be taken as data if the bad PUT had been accepted
         assert_eq!(run(&bytes, &[3]), vec![Seen::Bad, Seen::Done], "{line}");
+    }
+}
+
+/// A transfer file as the senders put it on the wire: the header line, the data, the CRC.
+fn wire(header: &str, data: &[u8]) -> Vec<u8> {
+    let mut v = alloc::format!("{header}\n").into_bytes();
+    v.extend_from_slice(data);
+    v.extend_from_slice(&crc32_update(0, data).to_le_bytes());
+    v
+}
+
+#[test]
+fn a_rejected_put_swallows_its_data_and_gives_exactly_one_error() {
+    // The case of the review: a name that is too long, and a content that looks like commands. Both senders
+    // send the header, the data and the CRC in one go and read the answer afterwards.
+    let content = b"DONE\nPUT bg/a.mgi 0\n";
+    assert_eq!(content.len(), 20);
+    for header in ["PUT bg/TOOLONGNAME.mgi 20", "PUT bg/toolongname.mgi 20", "PUT ../x.mgi 20", "PUT bg/A0D.mgi 20", "PUT other/a0d.mgi 20", "PUT bg/a0d.mgif 20"] {
+        let mut bytes = wire(header, content);
+        bytes.extend(b"DONE\n"); // the real one that follows
+        for pieces in [&[1usize][..], &[3, 7], &[64], &[1000]] {
+            assert_eq!(run(&bytes, pieces), vec![Seen::Bad, Seen::Done], "{header} in pieces of {pieces:?}");
+        }
+    }
+    // no data at all: the four bytes of the CRC are still swallowed
+    let mut bytes = wire("PUT bg/TOOLONGNAME.mgi 0", b"");
+    bytes.extend(b"DONE\n");
+    assert_eq!(run(&bytes, &[2]), vec![Seen::Bad, Seen::Done]);
+}
+
+#[test]
+fn a_file_that_is_too_big_but_not_absurd_is_swallowed_too() {
+    let data = vec![b'D'; MAX_FILE as usize + 1];
+    let mut bytes = wire(&alloc::format!("PUT bg/a0d.mgi {}", data.len()), &data);
+    bytes.extend(b"DONE\n");
+    assert_eq!(run(&bytes, &[4096]), vec![Seen::Bad, Seen::Done]);
+}
+
+#[test]
+fn an_absurd_size_does_not_make_the_parser_deaf() {
+    // up to MAX_DISCARD the data is swallowed (the parser is "in a file"), beyond that it is a plain bad line
+    let mut p = Parser::new();
+    let header = alloc::format!("PUT bg/toolongname.mgi {MAX_DISCARD}\n");
+    assert_eq!(p.feed(header.as_bytes()), (header.len(), None));
+    assert!(p.in_file());
+    let mut p = Parser::new();
+    let header = alloc::format!("PUT bg/toolongname.mgi {}\n", MAX_DISCARD + 1);
+    assert_eq!(p.feed(header.as_bytes()), (header.len(), Some(Event::BadLine)));
+    assert!(!p.in_file());
+    for size in [MAX_DISCARD + 1, u32::MAX, 4_000_000_000] {
+        let bytes = alloc::format!("PUT bg/a0d.mgi {size}\nDONE\n").into_bytes();
+        assert_eq!(run(&bytes, &[5]), vec![Seen::Bad, Seen::Done], "{size}");
+    }
+}
+
+#[test]
+fn a_put_line_that_is_too_long_is_swallowed_with_its_data_when_the_size_can_be_read() {
+    let mut header = alloc::string::String::from("PUT bg/");
+    header.push_str(&"a".repeat(100));
+    header.push_str(".mgi 20");
+    let mut bytes = wire(&header, b"DONE\nPUT bg/a.mgi 0\n");
+    bytes.extend(b"DONE\n");
+    assert_eq!(run(&bytes, &[10]), vec![Seen::Bad, Seen::Done]);
+    // the size is not at the end, or not a number: only a bad line, and the rest is read as lines (as before)
+    for tail in [" 20 x", " x20", "", " 123456789012"] {
+        let line = alloc::format!("PUT bg/{}.mgi{tail}\nDONE\n", "a".repeat(100));
+        assert_eq!(run(line.as_bytes(), &[10]), vec![Seen::Bad, Seen::Done], "{tail:?}");
     }
 }
 
@@ -192,6 +259,45 @@ fn the_crc_is_the_one_the_save_format_uses_and_can_be_computed_in_pieces() {
     let (a, b) = data.split_at(1234);
     assert_eq!(crc32_update(crc32_update(0, a), b), murlocgotchi_core::save::crc32(&data));
     assert_eq!(crc32_update(0, b"123456789"), 0xCBF4_3926); // the standard check value
+}
+
+/// The bit by bit CRC-32 that the board used until the table version replaced it (the reference).
+fn crc32_bitwise(crc: u32, data: &[u8]) -> u32 {
+    let mut c = !crc;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+#[test]
+fn the_table_crc_gives_the_same_results_as_the_bit_by_bit_one_on_random_data() {
+    // a small generator (xorshift), so no crate is needed and the data is the same on every run
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for round in 0..300 {
+        let len = if round < 10 { round } else { (next() % 5000) as usize };
+        let data: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        assert_eq!(crc32_update(0, &data), crc32_bitwise(0, &data), "{len} bytes");
+        // in pieces, starting from a crc that is not 0
+        let start = next() as u32;
+        let cut = if len == 0 { 0 } else { (next() as usize) % len };
+        let (a, b) = data.split_at(cut);
+        assert_eq!(crc32_update(crc32_update(start, a), b), crc32_bitwise(crc32_bitwise(start, a), b), "{len} bytes cut at {cut}");
+    }
+    for byte in 0..=255u8 {
+        assert_eq!(crc32_update(0, &[byte]), crc32_bitwise(0, &[byte]), "the single byte {byte}");
+    }
+    assert_eq!(crc32_update(0, &[0u8; 100_000]), crc32_bitwise(0, &[0u8; 100_000]));
+    assert_eq!(crc32_update(0, &vec![0xFFu8; 100_000]), crc32_bitwise(0, &vec![0xFFu8; 100_000]));
 }
 
 #[test]

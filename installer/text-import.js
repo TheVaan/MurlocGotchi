@@ -73,6 +73,10 @@ export const TEXTS = addTexts({
     copy_progress: "Copying {path} ({index}/{count})",
     copy_done: "Done: {count} files are on the card. The board restarts.",
     copy_error: "Error: {message}",
+    copy_fail_bad_path: "The file {path} has a name the board cannot store (lowercase letters, digits and _, at most 8 characters, and an extension of at most 3). Nothing was sent.",
+    copy_fail_file_too_big: "{path} is too big for the board ({size} bytes, at most {max}). Nothing was sent.",
+    copy_fail_total_too_big: "Together the files are too big for one copy ({total} bytes, at most {max}). Nothing was sent.",
+    copy_fail_too_many_files: "There are too many files for one copy ({count}, at most {max}). Nothing was sent.",
     zip_saved: "ZIP with {count} files saved.",
     dir_written: "{count} files written to the folder “{name}”.",
 
@@ -222,6 +226,10 @@ export const TEXTS = addTexts({
     copy_progress: "Kopiere {path} ({index}/{count})",
     copy_done: "Fertig: {count} Dateien liegen auf der Karte. Das Board startet neu.",
     copy_error: "Fehler: {message}",
+    copy_fail_bad_path: "Die Datei {path} hat einen Namen, den das Board nicht speichern kann (Kleinbuchstaben, Ziffern und _, höchstens 8 Zeichen, dazu eine Endung mit höchstens 3). Es wurde nichts gesendet.",
+    copy_fail_file_too_big: "{path} ist zu groß für das Board ({size} Bytes, höchstens {max}). Es wurde nichts gesendet.",
+    copy_fail_total_too_big: "Zusammen sind die Dateien zu groß für ein Kopieren ({total} Bytes, höchstens {max}). Es wurde nichts gesendet.",
+    copy_fail_too_many_files: "Es sind zu viele Dateien für ein Kopieren ({count}, höchstens {max}). Es wurde nichts gesendet.",
     zip_saved: "ZIP mit {count} Dateien gespeichert.",
     dir_written: "{count} Dateien in den Ordner „{name}“ geschrieben.",
 

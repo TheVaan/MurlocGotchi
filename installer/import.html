@@ -127,7 +127,7 @@
   import { PRIOR_MS_PER_FRAME, entriesFromFiles, estimateItem, planImport, totals } from "./import-rules.js";
   import { OPTIONS, defaultOptions, reversibleSlots } from "./import-slots.js";
   import { droppedFiles, makeZip, readEntryTree, writeFilesToDirectory } from "./import-files.js";
-  import { copyFiles } from "./usb-copy.js";
+  import { copyFiles, TransferError } from "./usb-copy.js";
   import { initI18n, t } from "./i18n.js";
   import "./text-common.js";
   import "./text-import.js";
@@ -434,7 +434,9 @@
       });
       say(t("copy_done", { count: list.length }));
     } catch (e) {
-      say(t("copy_error", { message: e.message || e }));
+      // the list was refused before anything was sent: say which rule it broke
+      const refused = e instanceof TransferError && ["bad_path", "file_too_big", "total_too_big", "too_many_files"].includes(e.code);
+      say(refused ? t("copy_fail_" + e.code, e.details) : t("copy_error", { message: e.message || e }));
     }
   });
 

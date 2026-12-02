@@ -95,12 +95,13 @@ test("the keys that are built at run time exist: colors, enemies, stages, the re
   for (const k of ENEMY_KINDS) assert.ok(en[`enemy_${k.name}`], `enemy_${k.name}`);
   for (const stage of ["a", "b"]) assert.ok(en[`label_stage_${stage}`], `label_stage_${stage}`);
   for (const m of read("import-rules.js").matchAll(/"(ext_\w+)"/g)) assert.ok(en[m[1]], m[1]);
-  for (const code of ["no_answer", "no_card", "board", "lost", "fetch", "open", "other"]) assert.ok(INDEX.en[`usb_fail_${code}`], `usb_fail_${code}`);
+  for (const code of ["no_answer", "no_card", "board", "lost", "fetch", "open", "other", "bad_path", "file_too_big", "total_too_big", "too_many_files"]) assert.ok(INDEX.en[`usb_fail_${code}`], `usb_fail_${code}`);
+  for (const code of ["bad_path", "file_too_big", "total_too_big", "too_many_files"]) assert.ok(IMPORT.en[`copy_fail_${code}`], `copy_fail_${code}`);
 });
 
 test("a text that no markup and no script uses is a leftover", () => {
   const sources = fs.readdirSync(root).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith("text-")).map(read).join("\n");
-  const dynamic = /^(usb_fail_|color_|enemy_|label_stage_|ext_)/;
+  const dynamic = /^(usb_fail_|copy_fail_|color_|enemy_|label_stage_|ext_)/;
   for (const [file, texts] of Object.entries(MODULES)) {
     for (const key of Object.keys(texts.en)) {
       if (dynamic.test(key) || key === "page_title") continue; // (page_title is read by applyDom)

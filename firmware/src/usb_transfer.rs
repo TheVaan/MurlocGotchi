@@ -178,6 +178,14 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
         let now = now_ms();
         if n == 0 {
             if now.saturating_sub(last_rx) > IDLE_MS {
+                // The computer is gone, perhaps in the middle of a file. The card library has emptied the file
+                // when it was created, so a file that is left open would be there as an empty file after the
+                // restart (it counts as present and cannot be read): close it and delete it, like every
+                // other failed file. (embedded-sdmmc 0.10 has no rename, so the file is not written under
+                // a temporary name and renamed after the check; see docs/HANDOVER.md.)
+                if let Some(w) = writer.take() {
+                    sd.discard(w, &current);
+                }
                 view.status = TransferStatus::Failed;
                 text.clear();
                 text.push_str("timeout");
@@ -198,7 +206,15 @@ pub fn run(link: &mut UsbLink, sd: &mut Option<SdFiles>, files: u32, bytes: u32,
             let (used, event) = parser.feed(rest);
             match event {
                 None => {}
-                Some(Event::Hello { .. }) => reply(&format!("MGOK {VERSION}")),
+                // A hello that is asked again (the sender repeats it until it gets an answer) is answered while
+                // no file is open; a stray MGOK in the middle of a file would be taken for its answer. (The parser
+                // gives a Hello only between two files, so this is a second line of defence: the senders skip
+                // MGOK while they wait for the answer to a file, which also works with firmware without this.)
+                Some(Event::Hello { .. }) => {
+                    if writer.is_none() {
+                        reply(&format!("MGOK {VERSION}"));
+                    }
+                }
                 Some(Event::Put { path, size: s }) => {
                     failed = None;
                     view.status = TransferStatus::Working;

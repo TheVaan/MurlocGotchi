@@ -35,6 +35,15 @@ export function frameFile(path, data) {
   return [encoder.encode(`PUT ${path} ${data.length}\n`), data, trailer];
 }
 
+// The limits of the board (crates/transfer: MAX_FILE, MAX_TOTAL, MAX_FILES, valid_path). A list that breaks them
+// is refused here, before one byte is sent: the board would refuse the PUT, and a firmware without the
+// swallowing of a refused file (0.1.2) would read the data as commands.
+export const MAX_FILE = 4 * 1024 * 1024;
+export const MAX_TOTAL = 64 * 1024 * 1024;
+export const MAX_FILES = 1000;
+/** folder/name.ext: the folder one of the asset folders, 1 to 8 of a-z 0-9 _ for the name, 1 to 3 of a-z 0-9 for the extension. */
+const PATH = /^(?:bg|spr|icons|snd|font)\/[a-z0-9_]{1,8}\.[a-z0-9]{1,3}$/;
+
 /** Something went wrong; `code` says what (the page has a text for each). */
 export class TransferError extends Error {
   constructor(code, details = {}) {
@@ -42,6 +51,21 @@ export class TransferError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+/**
+ * Checks `files` ([{ path, size }]) against the rules of the board. Throws a [`TransferError`]: `too_many_files`
+ * ({ count, max }), `bad_path` ({ path }), `file_too_big` ({ path, size, max }), `total_too_big` ({ total, max }).
+ */
+export function checkFiles(files) {
+  if (files.length > MAX_FILES) throw new TransferError("too_many_files", { count: files.length, max: MAX_FILES });
+  let total = 0;
+  for (const f of files) {
+    if (!PATH.test(f.path)) throw new TransferError("bad_path", { path: f.path });
+    if (f.size > MAX_FILE) throw new TransferError("file_too_big", { path: f.path, size: f.size, max: MAX_FILE });
+    total += f.size;
+  }
+  if (total > MAX_TOTAL) throw new TransferError("total_too_big", { total, max: MAX_TOTAL });
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -100,6 +124,19 @@ export class Link {
     }
   }
 
+  /**
+   * The answer to a file (or to DONE), or null after `timeoutMs`. MGOK lines are skipped: a hello that was asked
+   * again while the board was slow is answered by the board once for each time, and the extra MGOK come
+   * in between (the board has answered the hello long ago, this is not the answer to what was sent after it).
+   */
+  async answer(timeoutMs) {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      const line = await this.line(Math.max(0, end - Date.now()));
+      if (line === null || !line.startsWith("MGOK")) return line;
+    }
+  }
+
   async write(bytes) {
     try {
       for (let at = 0; at < bytes.length; at += 16384) await this.writer.write(bytes.subarray(at, at + 16384));
@@ -120,11 +157,14 @@ export class Link {
  * Copy `files` ([{ path, size, load: async () => Uint8Array }]) over `port` (already open).
  * `hooks.waiting()` is called while the board is asked to answer, `hooks.progress({ index, count,
  * path, bytesDone, bytesTotal })` after every file and while data is sent. Throws a
- * [`TransferError`]: `no_answer`, `no_card`, `board` ({ path, reason }), `lost`.
+ * [`TransferError`]: `no_answer`, `no_card`, `board` ({ path, reason }), `lost`, and before anything is sent the
+ * ones of [`checkFiles`].
  */
 export async function copyFiles(port, files, hooks = {}, timing = {}) {
   const helloWaitMs = timing.helloWaitMs ?? 25000;
   const fileWaitMs = timing.fileWaitMs ?? 90000;
+  const helloRetryMs = timing.helloRetryMs ?? 1500;
+  checkFiles(files);
   const total = files.reduce((n, f) => n + f.size, 0);
   const link = new Link(port);
   try {
@@ -135,7 +175,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
     const until = Date.now() + helloWaitMs;
     while (!answer && Date.now() < until) {
       await link.write(helloLine(files.length, total));
-      answer = await link.line(1500);
+      answer = await link.line(helloRetryMs);
     }
     if (!answer) throw new TransferError("no_answer");
     if (answer.startsWith("MGNOCARD")) throw new TransferError("no_card");
@@ -144,6 +184,8 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
     for (let index = 0; index < files.length; index++) {
       const f = files[index];
       const data = await f.load();
+      // the size is what the page announced; the data is what goes out: a file bigger than the board takes stops here
+      if (data.length > MAX_FILE) throw new TransferError("file_too_big", { path: f.path, size: data.length, max: MAX_FILE });
       const [header, body, trailer] = frameFile(f.path, data);
       await link.write(header);
       // the data in pieces, so the progress moves while a big file is on its way
@@ -153,7 +195,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
         if (hooks.progress) hooks.progress({ index, count: files.length, path: f.path, bytesDone: done + at + piece.length, bytesTotal: total });
       }
       await link.write(trailer);
-      const reply = await link.line(fileWaitMs);
+      const reply = await link.answer(fileWaitMs);
       if (!reply || !reply.startsWith("OK")) {
         try { await link.write(encoder.encode("ABORT\n")); } catch (e) { /* ignore */ }
         throw new TransferError("board", { path: f.path, reason: reply ? reply.replace(/^ERR\s*/, "") : "timeout" });
@@ -162,7 +204,7 @@ export async function copyFiles(port, files, hooks = {}, timing = {}) {
       if (hooks.progress) hooks.progress({ index: index + 1, count: files.length, path: f.path, bytesDone: done, bytesTotal: total });
     }
     await link.write(encoder.encode("DONE\n"));
-    await link.line(10000); // the board restarts after this, the answer may not come
+    await link.answer(10000); // the board restarts after this, the answer may not come
   } finally {
     await link.close();
   }
