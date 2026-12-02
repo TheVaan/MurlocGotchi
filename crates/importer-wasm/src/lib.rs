@@ -30,11 +30,26 @@ fn unpremultiply(c: u8, a: u8) -> u8 {
     ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8
 }
 
+/// Bytes of `frames` RGBA frames of `width` x `height`; `None` if that does not fit the 32 bits of
+/// the memory of the module. Calculated in 32 bits on every target (that is what `usize` is in the
+/// module), so a host test sees what the page would get: 32768 x 32768 x 1 would wrap to 0 and
+/// 2048 x 2048 x 257 to the size of one picture.
+pub fn rgba_len(width: u16, height: u16, frames: u16) -> Option<usize> {
+    let pixels = u32::from(width) * u32::from(height); // (at most 65535 * 65535, that fits)
+    let len = pixels.checked_mul(4)?.checked_mul(u32::from(frames))?;
+    usize::try_from(len).ok()
+}
+
+/// Bytes of `count` glyph records, `None` if that does not fit 32 bits (see [`rgba_len`]).
+pub fn records_len(count: u32) -> Option<usize> {
+    usize::try_from(count.checked_mul(GLYPH_RECORD_LEN as u32)?).ok()
+}
+
 /// RGBA frames (8 bits a channel, rows from the top, all frames after each other) to a `.mgi`
 /// file with alpha, run-length coded. `premultiplied` says the colors were multiplied with alpha.
 pub fn encode_rgba_animation(rgba: &[u8], width: u16, height: u16, frames: u16, fps: u8, premultiplied: bool) -> Result<Vec<u8>, FormatError> {
     let n = usize::from(width) * usize::from(height);
-    if n == 0 || frames == 0 || rgba.len() != n * 4 * usize::from(frames) {
+    if n == 0 || frames == 0 || Some(rgba.len()) != rgba_len(width, height, frames) {
         return Err(FormatError::BadData);
     }
     let mut pixels: Vec<Vec<u16>> = Vec::with_capacity(usize::from(frames));
@@ -104,7 +119,7 @@ pub fn encode_font_glyphs(size: u8, line_height: u8, ascent: u8, rle: bool, snap
         let ch = char::from_u32(u32::from_le_bytes([r[0], r[1], r[2], r[3]])).ok_or(FormatError::BadData)?;
         let (width, height) = (r[7], r[8]);
         let n = usize::from(width) * usize::from(height);
-        let bitmap = alpha.get(at..at + n).ok_or(FormatError::BadData)?;
+        let bitmap = alpha.get(at..at.checked_add(n).ok_or(FormatError::BadData)?).ok_or(FormatError::BadData)?;
         at += n;
         glyphs.push(font2::GlyphInput { ch, advance: r[4], bearing_x: r[5] as i8, bearing_y: r[6] as i8, width, height, alpha: bitmap });
     }
@@ -146,7 +161,9 @@ pub unsafe extern "C" fn mg_encode_animation(rgba: *const u8, width: u32, height
     let (Ok(w), Ok(h), Ok(f), Ok(fps)) = (u16::try_from(width), u16::try_from(height), u16::try_from(frames), u8::try_from(fps)) else {
         return std::ptr::null_mut();
     };
-    let len = usize::from(w) * usize::from(h) * 4 * usize::from(f);
+    let Some(len) = rgba_len(w, h, f) else {
+        return std::ptr::null_mut();
+    };
     let data = std::slice::from_raw_parts(rgba, len);
     match encode_rgba_animation(data, w, h, f, fps, premultiplied != 0) {
         Ok(mut out) => {
@@ -174,7 +191,10 @@ pub unsafe extern "C" fn mg_encode_font(size: u32, line_height: u32, ascent: u32
     let (Ok(size), Ok(line_height), Ok(ascent)) = (u8::try_from(size), u8::try_from(line_height), u8::try_from(ascent)) else {
         return std::ptr::null_mut();
     };
-    let records = if count == 0 { &[][..] } else { std::slice::from_raw_parts(records, count as usize * GLYPH_RECORD_LEN) };
+    let Some(records_bytes) = records_len(count) else {
+        return std::ptr::null_mut();
+    };
+    let records = if count == 0 { &[][..] } else { std::slice::from_raw_parts(records, records_bytes) };
     let alpha = if alpha_len == 0 { &[][..] } else { std::slice::from_raw_parts(alpha, alpha_len) };
     match encode_font_glyphs(size, line_height, ascent, flags & 1 != 0, flags & 2 != 0, records, alpha) {
         Ok(mut out) => {
@@ -364,5 +384,40 @@ mod tests {
             mg_free(r, records.len());
             mg_free(a, alpha.len());
         }
+    }
+
+    #[test]
+    fn sizes_that_wrap_around_in_32_bits_are_refused() {
+        assert_eq!(rgba_len(100, 100, 3), Some(120_000));
+        assert_eq!(rgba_len(1, 1, 1), Some(4));
+        // 2^30 pixels of 4 bytes are 2^32: 0 in 32 bits
+        assert_eq!(rgba_len(32768, 32768, 1), None);
+        // 2^24 bytes a frame, 257 frames: the size of one picture (2^24) plus 2^32
+        assert_eq!(rgba_len(2048, 2048, 257), None);
+        assert_eq!(rgba_len(u16::MAX, u16::MAX, u16::MAX), None);
+        // the biggest that still fits: 65535 * 16384 pixels are 2^30 - 16384, times 4 is 2^32 - 65536
+        assert_eq!(rgba_len(u16::MAX, 16384, 1), Some(4_294_901_760));
+        assert_eq!(rgba_len(2048, 2048, 255), Some(4_278_190_080));
+        assert_eq!(records_len(3), Some(27));
+        assert_eq!(records_len(477_218_588), Some(4_294_967_292));
+        // 477218589 * 9 is 2^32 + 5
+        assert_eq!(records_len(477_218_589), None);
+        assert_eq!(records_len(u32::MAX), None);
+        // the encoder itself never sees a buffer that does not match
+        assert_eq!(encode_rgba_animation(&[0u8; 4], 32768, 32768, 1, 0, false), Err(FormatError::BadData));
+    }
+
+    #[test]
+    fn the_c_interface_answers_null_for_sizes_that_wrap_around_without_reading_anything() {
+        // the pointers point nowhere: the answer comes before the first byte is looked at
+        let nowhere = std::ptr::NonNull::<u8>::dangling().as_ptr();
+        let mut len = 0usize;
+        unsafe {
+            assert!(mg_encode_animation(nowhere, 32768, 32768, 1, 0, 0, &mut len).is_null());
+            assert!(mg_encode_animation(nowhere, 2048, 2048, 257, 0, 0, &mut len).is_null());
+            assert!(mg_encode_font(16, 20, 15, 0, 477_218_589, nowhere, nowhere, 0, &mut len).is_null());
+            assert!(mg_encode_font(16, 20, 15, 0, u32::MAX, nowhere, nowhere, 0, &mut len).is_null());
+        }
+        assert_eq!(len, 0, "nothing was written");
     }
 }

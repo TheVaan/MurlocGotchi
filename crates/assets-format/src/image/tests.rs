@@ -294,3 +294,58 @@ fn the_encoder_refuses_bad_input() {
     let no_alpha = [Frame { pixels: &p, alpha: &[] }];
     assert_eq!(encode(2, 2, 0, true, Encoding::Raw, &no_alpha).err(), Some(FormatError::BadData));
 }
+
+/// The header of a file with one frame and no frame data at all (the offset table points at the end of the table).
+fn tiny_file(w: u16, h: u16, has_alpha: bool, encoding: Encoding) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&[VERSION, u8::from(has_alpha), if encoding == Encoding::Raw { 0 } else { 1 }, 0]);
+    b.extend_from_slice(&w.to_le_bytes());
+    b.extend_from_slice(&h.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&[0, 0]);
+    let table_end = (HEADER_LEN + 8) as u32;
+    b.extend_from_slice(&table_end.to_le_bytes());
+    b.extend_from_slice(&table_end.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_raw_frame_that_no_file_can_hold_is_a_bad_header_on_every_target() {
+    // 46341 * 46341 pixels are 2^31 and a bit: two bytes each do not fit the 32 bits of an offset, and on a 32-bit
+    // target the product of the old check overflowed (a panic in debug, a small wrong number in release, which a
+    // tiny file could satisfy). Calculated in 64 bits, the answer is the same on every target.
+    for has_alpha in [false, true] {
+        let b = tiny_file(46341, 46341, has_alpha, Encoding::Raw);
+        assert_eq!(Image::parse(&b).err(), Some(FormatError::BadHeader), "alpha {has_alpha}");
+    }
+    let b = tiny_file(u16::MAX, u16::MAX, true, Encoding::Raw);
+    assert_eq!(Image::parse(&b).err(), Some(FormatError::BadHeader));
+    // just below the limit it is the wrong size of the frame, as before (65535 * 32768 pixels of 2 bytes are 4294901760)
+    let b = tiny_file(u16::MAX, 32768, false, Encoding::Raw);
+    assert_eq!(Image::parse(&b).err(), Some(FormatError::BadData));
+    // a run-length file of that size is still read (its frames are not as long as their pixels say)
+    let b = tiny_file(46341, 46341, true, Encoding::Rle);
+    assert!(Image::parse(&b).is_ok());
+}
+
+/// FNV-1a over the bytes of a file.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[test]
+fn the_encoder_writes_the_same_bytes_as_always() {
+    // the files of every kind, as made before the encoder stopped building the frames in a second buffer: (length, hash)
+    let frames: Vec<_> = (0..3).map(|s| test_frame(37, 23, s)).collect();
+    let mut got = Vec::new();
+    for (has_alpha, encoding) in [(true, Encoding::Raw), (false, Encoding::Raw), (true, Encoding::Rle), (false, Encoding::Rle)] {
+        let b = encode(37, 23, 6, has_alpha, encoding, &frames_of(&frames)).unwrap();
+        got.push((b.len(), fnv(&b)));
+    }
+    let one = encode(37, 23, 0, true, Encoding::Rle, &frames_of(&frames[..1])).unwrap();
+    got.push((one.len(), fnv(&one)));
+    assert_eq!(got, GOLDEN, "{got:?}");
+}
+
+const GOLDEN: [(usize, u64); 5] = [(7691, 5016301092024762879), (5138, 3125411493376704299), (3755, 7476310371554794758), (3250, 1844439571550619755), (1167, 8852620535538399025)];
