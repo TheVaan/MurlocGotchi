@@ -23,9 +23,12 @@ export const FEET_ROW = SHEETS.creature.feetRow;
 /** How long the pose of the evolution lasts in the game (`EVOLVE_MS` in crates/ui/src/app.rs): what is longer is cut off. */
 export const EVOLVE_SECONDS = 2.4;
 
-/** The encoder as WebAssembly: `encode(rgba, width, height, frames, fps)` returns the .mgi bytes. */
-export async function loadEncoder(url) {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(url));
+/**
+ * The encoder as WebAssembly: `encode(rgba, width, height, frames, fps)` returns the .mgi bytes. `source` is the address of
+ * importer.wasm or an instance of it that is made already (the font encoder can share it).
+ */
+export async function loadEncoder(source) {
+  const instance = typeof source === "string" ? (await WebAssembly.instantiateStreaming(fetch(source))).instance : source;
   const x = instance.exports;
   return {
     encode(rgba, width, height, frames, fps) {

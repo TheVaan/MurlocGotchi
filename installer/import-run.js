@@ -56,8 +56,10 @@ const once = (make) => {
  * A failing item adds nothing to `files`; the others are not touched.
  */
 export async function runItems(items, { options, wasmUrl = "importer.wasm", hooks = {}, handlers = HANDLERS } = {}) {
-  const encoder = once(() => loadEncoder(wasmUrl));
-  const fontEncoder = once(() => loadFontEncoder(wasmUrl));
+  // one module for both encoders: it is fetched and compiled once
+  const instance = once(async () => (await WebAssembly.instantiateStreaming(fetch(wasmUrl))).instance);
+  const encoder = once(async () => loadEncoder(await instance()));
+  const fontEncoder = once(async () => loadFontEncoder(await instance()));
   const result = { files: new Map(), report: [], models: [], font: null, items: [] };
   const todo = items.filter((i) => i.checked);
   for (const [n, item] of todo.entries()) {
