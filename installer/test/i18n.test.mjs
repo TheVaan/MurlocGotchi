@@ -98,13 +98,12 @@ test("the keys that are built at run time exist: colors, enemies, stages, the re
   for (const m of read("import-rules.js").matchAll(/"(ext_\w+)"/g)) assert.ok(en[m[1]], m[1]);
   // the errors of the copy are shared by the start page and the importer (usb-flow.js): one text each, in text-common.js
   for (const code of KNOWN_FAILURES) assert.ok(COMMON.en[`usb_fail_${code}`], `usb_fail_${code}`);
-  for (const code of ["bad_path", "file_too_big", "total_too_big", "too_many_files"]) assert.ok(IMPORT.en[`copy_fail_${code}`], `copy_fail_${code}`);
   for (const code of Object.keys(COMMON.en).filter((k) => k.startsWith("usb_fail_")).map((k) => k.slice(9))) assert.ok(KNOWN_FAILURES.includes(code) || code === "other", `usb_fail_${code} is never asked for`);
 });
 
 test("a text that no markup and no script uses is a leftover", () => {
   const sources = fs.readdirSync(root).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith("text-")).map(read).join("\n");
-  const dynamic = /^(usb_fail_|copy_fail_|color_|enemy_|label_stage_|ext_)/;
+  const dynamic = /^(usb_fail_|color_|enemy_|label_stage_|ext_)/;
   for (const [file, texts] of Object.entries(MODULES)) {
     for (const key of Object.keys(texts.en)) {
       if (dynamic.test(key) || key === "page_title") continue; // (page_title is read by applyDom)

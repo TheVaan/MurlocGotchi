@@ -11,7 +11,7 @@
   section { padding: 1rem 1.25rem; margin: 1rem 0; }
   button, .button { font: inherit; padding: .5rem 1rem; min-height: 2.5rem; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; }
   button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-  button:disabled { opacity: .5; cursor: default; }
+  button:disabled, label.button:has(input:disabled) { opacity: .5; cursor: default; }
   .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
   label.button:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
   .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .5rem 0; }
@@ -127,7 +127,8 @@
   import { PRIOR_MS_PER_FRAME, entriesFromFiles, estimateItem, planImport, totals } from "./import-rules.js";
   import { OPTIONS, defaultOptions, reversibleSlots } from "./import-slots.js";
   import { droppedFiles, makeZip, readEntryTree, writeFilesToDirectory } from "./import-files.js";
-  import { copyFiles, TransferError } from "./usb-copy.js";
+  import { copyOverUsb, failureOf, progressView } from "./usb-flow.js";
+  import { makeBusy } from "./import-state.js";
   import { initI18n, t } from "./i18n.js";
   import "./text-common.js";
   import "./text-import.js";
@@ -150,7 +151,8 @@
 
   let plan = null;
   let result = null;
-  let running = false;
+  // what the page does now (reading a folder, converting, copying): one state, it locks every input
+  const busy = makeBusy(() => applyLock());
   let lastFiles = null; // what was chosen last, to read it again when the language changes (names and reasons come from the rules)
   const options = defaultOptions();
   // what a picture really costs on this computer (measured after each model; the first guess is a constant)
@@ -159,16 +161,17 @@
 
   // a change of the language: the texts that come from the rules are made when the files are read, so read them again
   document.addEventListener("mg-language", () => {
-    if (running) return;
+    if (busy.busy) return;
     if (lastFiles && plan) take(lastFiles, true);
     else if (result) show();
+    renderUsbNote();
   });
 
   // ---- 1. choose ----
 
   /** Read the chosen files and show the report. `again`: the same files once more (the language changed): keep the ticks and the result. */
   async function take(fileList, again = false) {
-    if (running) return;
+    if (busy.busy) return;
     lastFiles = fileList;
     const ticks = again && plan ? new Map(plan.items.map((i) => [i.id, i.checked])) : null;
     const kept = again ? result : null;
@@ -297,10 +300,11 @@
   // ---- the run ----
 
   $("convert").addEventListener("click", async () => {
+    if (!plan) return;
     const chosen = plan.items.filter((i) => i.checked);
     if (!chosen.length) { $("status").textContent = t("nothing_chosen"); return; }
-    running = true;
-    for (const b of document.querySelectorAll("#plan input, #plan button, #folder, #pick")) b.disabled = true;
+    const job = busy.enter("converting");
+    if (job === null) return; // something else runs: the buttons are locked, this is only a click that was already on its way
     $("bar").hidden = false;
     $("bar").value = 0;
     $("result").hidden = true;
@@ -349,9 +353,8 @@
       $("status").textContent = t("run_error", { message: e.message });
       console.error(e);
     } finally {
-      running = false;
-      for (const b of document.querySelectorAll("#plan input, #plan button, #folder, #pick")) b.disabled = false;
       $("bar").hidden = true;
+      busy.leave(job);
     }
   });
 
@@ -418,25 +421,53 @@
     $("missing").textContent = t("result_line", { count: result.files.size, total: kb(total), guess: kb(guess), secs: Math.round(total / 1024 / 42) }) +
       (missing.length ? t("result_missing", { slots: missing.join(", ") }) : "") +
       (result.font?.skipped.length ? t("result_font_skipped", { count: result.font.skipped.length }) : "");
-    $("usb").disabled = $("zip").disabled = result.files.size === 0;
+    applyLock();
     window.mgResult = result;
   }
 
+  /** Lock or unlock every input of the page: all of them while something runs, else what the state of the page allows. */
+  function applyLock() {
+    const locked = busy.busy;
+    for (const b of document.querySelectorAll("#plan input, #plan button, #folder, #pick")) b.disabled = locked;
+    const nothingToSave = !result || result.files.size === 0;
+    for (const id of ["usb", "zip", "savedir"]) $(id).disabled = locked || nothingToSave;
+    document.querySelector("main").toggleAttribute("aria-busy", locked);
+  }
+
+  // the line under the result buttons: a text key with its values, so it follows a change of the language
+  let usbNote = null;
+  function renderUsbNote() {
+    const note = $("usbstatus");
+    note.className = usbNote?.bad ? "bad" : "muted";
+    note.textContent = usbNote ? t(usbNote.key, usbNote.vars) : "";
+  }
+  function setUsbNote(key, vars = {}, bad = false) {
+    usbNote = key ? { key, vars, bad } : null;
+    renderUsbNote();
+  }
+
   $("usb").addEventListener("click", async () => {
-    const say = (t) => { $("usbstatus").textContent = t; };
+    if (!result) return;
+    const job = busy.enter("copying");
+    if (job === null) return;
+    setUsbNote(null);
     try {
-      const port = await navigator.serial.requestPort();
-      await port.open({ baudRate: 115200, bufferSize: 65536 });
       const list = [...result.files].map(([path, bytes]) => ({ path, size: bytes.length, load: async () => bytes }));
-      await copyFiles(port, list, {
-        waiting: () => say(t("copy_waiting")),
-        progress: (p) => say(t("copy_progress", { path: p.path, index: p.index + 1, count: p.count })),
+      // the dialog, the port opened and (whatever happens) closed again, the errors with their own texts: usb-flow.js
+      const outcome = await copyOverUsb({
+        files: list,
+        hooks: {
+          waiting: () => setUsbNote("usb_waiting"),
+          progress: (p) => setUsbNote("usb_copying", progressView(p)),
+        },
       });
-      say(t("copy_done", { count: list.length }));
+      setUsbNote(outcome.cancelled ? null : "usb_done", { count: list.length });
     } catch (e) {
-      // the list was refused before anything was sent: say which rule it broke
-      const refused = e instanceof TransferError && ["bad_path", "file_too_big", "total_too_big", "too_many_files"].includes(e.code);
-      say(refused ? t("copy_fail_" + e.code, e.details) : t("copy_error", { message: e.message || e }));
+      const f = failureOf(e);
+      setUsbNote("usb_fail_" + f.code, f.details, true);
+      console.error(e);
+    } finally {
+      busy.leave(job);
     }
   });
 
@@ -444,19 +475,25 @@
     const url = URL.createObjectURL(new Blob([makeZip(result.files)], { type: "application/zip" }));
     el("a", { href: url, download: "murlocgotchi-dateien.zip" }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    $("usbstatus").textContent = t("zip_saved", { count: result.files.size });
+    setUsbNote("zip_saved", { count: result.files.size });
   });
 
   // a folder of the computer (Chrome and Edge)
   if (window.showDirectoryPicker) {
     $("savedir").hidden = false;
+    applyLock();
     $("savedir").addEventListener("click", async () => {
+      if (!result) return;
+      const job = busy.enter("saving");
+      if (job === null) return;
       try {
         const dir = await window.showDirectoryPicker({ mode: "readwrite" });
         const n = await writeFilesToDirectory(dir, result.files);
-        $("usbstatus").textContent = t("dir_written", { count: n, name: dir.name });
+        setUsbNote("dir_written", { count: n, name: dir.name });
       } catch (e) {
-        if (e.name !== "AbortError") $("usbstatus").textContent = t("copy_error", { message: e.message || e });
+        if (e.name !== "AbortError") setUsbNote("copy_error", { message: e.message || e }, true);
+      } finally {
+        busy.leave(job);
       }
     });
   }
