@@ -237,6 +237,49 @@ test("the report speaks the language that is set: German too", async () => {
   assert.equal(OPTIONS[0].label, "Accessories (hat, staff)");
 });
 
+test("a change of the language writes the texts of a plan again from its data, without reading the folder again", async () => {
+  const egg = (d) => model(d, "eggcreature01", standard("eggcreature01", clips("Stand (ID 0 variation 0)")));
+  const files = {
+    ...REAL_SHAPE,
+    ...egg("creature/egg2"), // a second egg: "same place" note
+    ...model("creature/stag", "stag", gltf({ buffers: ["stag.bin"] }), ["stag.png"]), // no rule
+    ...model("creature/fel", "murloc2_fel", standard("murloc2_fel")), // a rule that ignores it, with a reason that has numbers in it
+    "creature/a/murloc_sahauginskinwhite.gltf": gltf({ animations: MURLOC_CLIPS, buffers: ["gone1.bin", "gone2.bin", "gone3.bin", "gone4.bin"], images: [] }), // data files missing (and more)
+    "creature/b/murloc_sahauginskinorange.gltf": "{ nope", // not readable
+    "creature/c/murloc2_purple.gltf": gltf({ buffers: [], images: [] }), // no fitting clip
+    ...model("creature/m", "murloc_sahauginskinwhite", standard("murloc_sahauginskinwhite", MURLOC_CLIPS, "missing.png")), // a texture is missing: a warning
+    "sounds/a.ogg": "", "readme.txt": "", "dump.bin": "", "x.png": "",
+  };
+  const f = folder(files);
+  let reads = 0;
+  const p = await planImport(f.entries, { readText: async (e) => { reads += 1; return f.readText(e); } });
+  const readsBefore = reads;
+  const texts = (q) => ({
+    items: q.items.map((i) => [i.id, i.label, i.title, i.note, i.warnings]),
+    ignored: q.ignored.map((r) => [r.path, r.count, r.reason]),
+  });
+  assert.ok(p.items.some((i) => i.note) && p.items.some((i) => i.warnings.length) && p.ignored.length > 6, "the fixture has every kind of text");
+  // what the person did meanwhile stays: the ticks, the items themselves
+  const first = p.items[0];
+  first.checked = !first.checked;
+  const ticked = first.checked;
+  const english = texts(p);
+  useLang("de");
+  try {
+    p.relabel();
+    assert.deepEqual(texts(p), texts(await plan(files)), "as if the folder had been read in German");
+    assert.notDeepEqual(texts(p), english);
+    assert.equal(reads, readsBefore, "relabel() read no file (the German plan above has a reader of its own)");
+  } finally {
+    useLang("en");
+  }
+  assert.equal(p.items[0], first);
+  assert.equal(first.checked, ticked);
+  p.relabel();
+  assert.deepEqual(texts(p), english, "and back to the English texts");
+  assert.equal(reads, readsBefore);
+});
+
 test("the picked folder's own name is dropped from the paths, loose files stay in the root", () => {
   const file = (rel, name) => ({ name, size: 1, webkitRelativePath: rel });
   const a = entriesFromFiles([file("wow.export/creature/egg/x.gltf", "x.gltf"), file("wow.export/fonts/f.ttf", "f.ttf")]);

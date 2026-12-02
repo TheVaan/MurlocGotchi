@@ -249,10 +249,11 @@ function resolveRef(index, dir, uri) {
 
 /**
  * The checks of a model item against its glTF: sets `item.files` (what the handler needs), adds
- * `item.warnings` (a missing texture: it will be drawn grey) and returns a reason when the model
- * cannot be imported (a missing data file, no animation that fits a slot).
+ * `item.warnings` (a missing texture: it will be drawn grey) and returns a function that makes the reason when the
+ * model cannot be imported (a missing data file, no animation that fits a slot), else null. `later(fn)` registers what
+ * makes a text again in the language of the moment (see `planImport`: `plan.relabel()`).
  */
-function checkModel(item, summary, index) {
+function checkModel(item, summary, index, later) {
   item.summary = summary;
   item.files = [item.entry];
   const missingFiles = [];
@@ -261,8 +262,10 @@ function checkModel(item, summary, index) {
     if (e) item.files.push(e); else missingFiles.push(uri);
   }
   if (missingFiles.length) {
-    const more = missingFiles.length > 3 ? t("ignore_and_more", { count: missingFiles.length - 3 }) : "";
-    return t("ignore_file_missing", { files: missingFiles.slice(0, 3).join(", "), more });
+    return () => {
+      const more = missingFiles.length > 3 ? t("ignore_and_more", { count: missingFiles.length - 3 }) : "";
+      return t("ignore_file_missing", { files: missingFiles.slice(0, 3).join(", "), more });
+    };
   }
   item.missingTextures = [];
   for (const uri of summary.images) {
@@ -270,12 +273,17 @@ function checkModel(item, summary, index) {
     const e = resolveRef(index, item.entry.dir, uri);
     if (e) item.files.push(e); else item.missingTextures.push(decodeURIComponent(uri));
   }
-  if (item.missingTextures.length) item.warnings.push(t("warn_texture_missing", { names: item.missingTextures.join(", ") }));
+  if (item.missingTextures.length) {
+    const warning = () => t("warn_texture_missing", { names: item.missingTextures.join(", ") });
+    const at = item.warnings.length;
+    item.warnings.push(warning());
+    later(() => { item.warnings[at] = warning(); });
+  }
   const model = item.params.model;
   // without a standing animation there is no common picture section: a model needs at least one
   const standing = STAGES[model.stage].slots.filter((s) => !s.option && !s.apart);
   if (!standing.some((s) => pickClip(summary.animations, s))) {
-    return t("ignore_no_clip", { clip: standing[0].clip, count: summary.animations.length });
+    return () => t("ignore_no_clip", { clip: standing[0].clip, count: summary.animations.length });
   }
   return null;
 }
@@ -341,6 +349,9 @@ export function totals(items, options = defaultOptions(), perFrameMs = PRIOR_MS_
  *   (`checked` is the default of the checkbox: the first of a `group` is ticked, the others not);
  * - `ignored`: `[{ path, count, bytes, reason }]`, one row per model without a rule or with a problem and one per folder and file type of the rest;
  * - `stats`: `{ files, folders, bytes }`.
+ * The texts of the plan (labels, titles, notes, warnings, reasons) are in the language of the moment. A change of the
+ * language does not need the folder to be read again: `plan.relabel()` writes them once more in the current language,
+ * from the data the plan keeps (the names, the counts), without touching a file.
  */
 export async function planImport(entries, opts = {}) {
   const {
@@ -355,10 +366,15 @@ export async function planImport(entries, opts = {}) {
   const used = new Set();
   const items = [];
   const ignored = [];
+  // what writes a text again in the current language: `later(fn)`; `text(row, field, make)` sets a text and registers it
+  const relabelers = [];
+  const later = (fn) => relabelers.push(fn);
+  const text = (row, field, make) => { row[field] = make(); later(() => { row[field] = make(); }); };
   // a model that is ignored takes its own files along (`dir/stem` -> its row)
   const stems = new Map();
-  const ignoreModel = (e, reason) => {
-    const row = { path: e.path, count: 1, bytes: e.size, reason };
+  const ignoreModel = (e, makeReason) => {
+    const row = { path: e.path, count: 1, bytes: e.size };
+    text(row, "reason", makeReason);
     ignored.push(row);
     used.add(e);
     stems.set(`${e.dir}/${e.stem}`, row);
@@ -374,18 +390,22 @@ export async function planImport(entries, opts = {}) {
       if (m) { found = { rule, m }; break; }
     }
     if (!found) {
-      if (e.ext === ".gltf") ignoreModel(e, t("ignore_no_rule"));
+      if (e.ext === ".gltf") ignoreModel(e, () => t("ignore_no_rule"));
       continue;
     }
     if (found.m.ignore) {
-      if (e.ext === ".gltf") ignoreModel(e, found.m.ignore); else { ignored.push({ path: e.path, count: 1, bytes: e.size, reason: found.m.ignore }); used.add(e); }
+      const reason = () => found.rule.match(e).ignore; // asked again for the new language
+      if (e.ext === ".gltf") ignoreModel(e, reason);
+      else { const row = { path: e.path, count: 1, bytes: e.size }; text(row, "reason", reason); ignored.push(row); used.add(e); }
       continue;
     }
-    items.push({
+    const item = {
       id: e.path, rule: found.rule.id, kind: found.rule.kind, title: found.rule.title, handler: found.rule.handler,
       label: found.m.label, entry: e, files: [e], group: found.m.group, rank: found.m.rank ?? 0, params: found.m.params,
       note: found.m.note, warnings: [], checked: true, needsGltf: !!found.rule.needsGltf, skipUnusedTextures: !!found.rule.skipUnusedTextures,
-    });
+    };
+    later(() => { const again = found.rule.match(e); item.title = found.rule.title; item.label = again.label; item.note = again.note; });
+    items.push(item);
     used.add(e);
   }
 
@@ -398,13 +418,16 @@ export async function planImport(entries, opts = {}) {
       let reason = null;
       try {
         const summary = summarizeGltf(JSON.parse(await readText(item.entry)));
-        reason = checkModel(item, summary, index);
+        reason = checkModel(item, summary, index, later);
       } catch (err) {
-        reason = t("ignore_gltf_unreadable", { message: err.message });
+        reason = () => t("ignore_gltf_unreadable", { message: err.message });
       }
       for (const f of item.files ?? []) used.add(f);
       if (reason) {
-        ignored.push({ path: item.entry.path, count: item.files.length, bytes: item.files.reduce((s, f) => s + f.size, 0), reason: `${item.label}: ${reason}` });
+        // (the label of the item is made again before this row is: `later` keeps the order)
+        const row = { path: item.entry.path, count: item.files.length, bytes: item.files.reduce((s, f) => s + f.size, 0) };
+        text(row, "reason", () => `${item.label}: ${reason()}`);
+        ignored.push(row);
         continue;
       }
       await yieldNow();
@@ -421,7 +444,11 @@ export async function planImport(entries, opts = {}) {
     if (row) { row.count += 1; row.bytes += e.size; continue; }
     const key = `${e.dir}|${e.ext}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { path: `${e.dir ? e.dir + "/" : ""}*${e.ext}`, count: 0, bytes: 0, reason: reasonForExt(e.ext) }));
+    if (!g) {
+      groups.set(key, (g = { path: `${e.dir ? e.dir + "/" : ""}*${e.ext}`, count: 0, bytes: 0 }));
+      const ext = e.ext;
+      text(g, "reason", () => reasonForExt(ext));
+    }
     g.count += 1;
     g.bytes += e.size;
   }
@@ -436,16 +463,18 @@ export async function planImport(entries, opts = {}) {
     const owner = first.get(item.group);
     if (!owner) { first.set(item.group, item); continue; }
     item.checked = false;
-    item.note = t("note_same_place", { name: owner.entry.name });
+    text(item, "note", () => t("note_same_place", { name: owner.entry.name }));
   }
   const order = { creature: 0, icon: 1, font: 2 };
   kept.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || (a.entry.path < b.entry.path ? -1 : 1));
 
   const folders = new Set(sorted.map((e) => e.dir));
-  return {
+  const plan = {
     items: kept,
     ignored,
     index,
     stats: { files: sorted.length, folders: folders.size, bytes: sorted.reduce((s, e) => s + e.size, 0) },
   };
+  Object.defineProperty(plan, "relabel", { value: () => { for (const fn of relabelers) fn(); } });
+  return plan;
 }
