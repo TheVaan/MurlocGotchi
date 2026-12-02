@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import zlib from "node:zlib";
-import { checkFiles, copyFiles, crc32, frameFile, helloLine, MAX_FILE, MAX_FILES, MAX_TOTAL, TransferError } from "../usb-copy.js";
+import { checkFiles, copyFiles, crc32, frameFile, helloLine, Link, MAX_FILE, MAX_FILES, MAX_TOTAL, TransferError } from "../usb-copy.js";
 
 const text = bytes => new TextDecoder().decode(bytes);
 
@@ -241,4 +241,14 @@ test("stray MGOK lines do not hide the real answer: an error for a file is still
 test("while it waits for the answer to a file, a board that says nothing but MGOK is a timeout, not a hang", async () => {
   const { port } = fakeBoard({ helloAnswerDelayMs: 0, fileAnswerDelayMs: 100000 });
   await assert.rejects(copyFiles(port, [sample("bg/a0d.mgi", 10, 7)], {}, { helloWaitMs: 2000, fileWaitMs: 400, helloRetryMs: 100 }), (e) => e.code === "board" && e.details.reason === "timeout");
+});
+
+test("a port whose writer cannot be taken does not keep the reader locked", async () => {
+  // real streams: a stream refuses to be released or closed while it is locked, as the ones of Web Serial do
+  const readable = new ReadableStream();
+  const writable = new WritableStream();
+  const holder = writable.getWriter(); // the writer is taken already, so getWriter() in the Link throws
+  assert.throws(() => new Link({ readable, writable }), TypeError);
+  assert.equal(readable.locked, false, "the reader is let go of, the port can be closed");
+  holder.releaseLock();
 });
